@@ -2,6 +2,8 @@
 
 An Android app to watch, control and print to a Snapmaker U1 from your phone. Search for a model, slice it and send it to the printer, all in the app and without a computer. It works at home over Wi-Fi without an account, on the printer's own firmware.
 
+**Away from home too, if you want it.** The app can set up [Tailscale](https://tailscale.com), a free private connection, on your U1. Then you can watch the camera, get alerts, slice and start prints from anywhere, much like at home. It's optional, and the app walks you through it: see [Away from home](#away-from-home).
+
 Built with AI, directed and tested by a U1 owner. Not made by or connected with Snapmaker.
 
 <table>
