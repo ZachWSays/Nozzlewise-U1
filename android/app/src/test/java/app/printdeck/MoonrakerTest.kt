@@ -95,8 +95,9 @@ class MoonrakerTest {
         assertEquals("Printer screen", all.last().label); assertEquals("$web/screen/snapshot", all.last().snapshot); assertNull(all.last().h264)
         assertFalse(PrinterState(Printer("1", "x", "h", 1, camera = "gui"), webcams = all.reversed()).webcam!!.screen); assertNull(PrinterState(Printer("1", "x", "h", 1), webcams = listOf(all.last())).webcam)
         assertEquals(listOf("$web/webcam/snapshot.jpg", "$web:8080/?action=snapshot", "http://${s.hostName}:${s.port}/server/files/camera/monitor.jpg"), cams.map { it.snapshot })
-        assertEquals("no video at the stock file while nothing answers at /webcam", listOf("$web/webcam/stream.h264", null, null), cams.map { it.h264 })
-        assertEquals(listOf("$web/webcam/stream.mjpg?fps=10", "$web:8080/?action=stream", null), cams.map { it.mjpeg })
+        val file = if (BuildConfig.U1) null else "$web/webcam/stream" // the U1 edition only believes in video there once a picture came
+        assertEquals(listOf("$web/webcam/stream.h264", null, file?.plus(".h264")), cams.map { it.h264 })
+        assertEquals(listOf("$web/webcam/stream.mjpg?fps=10", "$web:8080/?action=stream", file?.plus(".mjpg?fps=10")), cams.map { it.mjpeg })
         assertEquals("Must home axis first", runCatching { m.gcode("G1 X5") }.exceptionOrNull()!!.message)
         assertTrue(m.fileUrl("parts/fan duct.gcode").toString().endsWith("/server/files/gcodes/parts/fan%20duct.gcode"))
         assertEquals(1, asked.count { "metadata" in it }); s.shutdown()
@@ -113,7 +114,9 @@ class MoonrakerTest {
             else -> page } }; s.start()
         // The web interface, port 80 on a printer, is at the same pretend server.
         val c = OkHttpClient.Builder().addInterceptor { x -> x.proceed(x.request().let { q -> if (q.url.port == 80) q.newBuilder().url(q.url.newBuilder().port(s.port).build()).build() else q }) }.build()
-        val m = Moonraker(Printer("1", "U1", s.hostName, s.port)) { c }; m.poll(); val web = "http://${s.hostName}"; val file = "$web:${s.port}/server/files/camera/monitor.jpg"
+        val m = Moonraker(Printer("1", "U1", s.hostName, s.port), true) { c }; m.poll(); val web = "http://${s.hostName}"; val file = "$web:${s.port}/server/files/camera/monitor.jpg"
+        // The owner's app never falls back to the stock picture, not even while neither the list nor the camera server answers.
+        Moonraker(Printer("1", "U1", s.hostName, s.port), false) { c }.let { o -> o.poll(); o.webcams().single().let { assertEquals("$web/webcam/snapshot.jpg", it.snapshot); assertEquals("$web/webcam/stream.h264", it.h264); assertFalse(it.stock) } }
         // Stock: no list, and a web page at every address it doesn't know.
         val one = m.webcams().single(); assertEquals(file, one.snapshot); assertTrue(one.stock); assertNull(one.h264); assertNull(one.mjpeg); assertFalse(one.screen); assertEquals(6, m.bytes(one.snapshot).size)
         m.wakeCamera(one); val said = JSONObject(told.poll(5, java.util.concurrent.TimeUnit.SECONDS)!!); assertEquals("camera.start_monitor", said.getString("method")); assertEquals("lan", said.getJSONObject("params").getString("domain"))

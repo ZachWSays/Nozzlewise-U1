@@ -49,6 +49,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.printdeck.BuildConfig
 import app.printdeck.LiveVideo
 import app.printdeck.MjpegReader
 import app.printdeck.PrinterState
@@ -104,7 +105,7 @@ fun Camera(s: PrinterState, cam: Webcam, modifier: Modifier = Modifier, fill: Bo
             }
             if (feed != Feed.Stills && misses >= (if (showing) 3 else 2)) { showing = false; at++; return }
             if (misses >= 3) broken = true
-            delay(if (feed == Feed.Stills && worked) (if (cam.screen || cam.stock) 250 else 700) else 1000)
+            delay(if (feed == Feed.Stills && worked) (if (cam.screen || BuildConfig.U1 && cam.stock) 250 else 700) else 1000)
         }
     }
 

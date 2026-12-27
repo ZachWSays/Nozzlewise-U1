@@ -41,8 +41,8 @@ data class Webcam(val name: String, val snapshot: String, val flipH: Boolean, va
 data class GFile(val path: String, val modified: Double, val size: Long)
 data class ConsoleLine(val text: String, val command: Boolean, val time: Double)
 
-/** Client for one printer's Moonraker API. */
-class Moonraker(private val p: Printer, private val http: () -> OkHttpClient) {
+/** Client for one printer's Moonraker API. [stockCamera]: whether to fall back to the slow camera of Snapmaker's own firmware. Only the U1 edition does; the owner's app always asks for real video. */
+class Moonraker(private val p: Printer, private val stockCamera: Boolean = BuildConfig.U1, private val http: () -> OkHttpClient) {
     private var objects: List<String>? = null
     private var meta: Meta? = null
     private var metaTried = ""
@@ -286,7 +286,7 @@ class Moonraker(private val p: Printer, private val http: () -> OkHttpClient) {
         if (!isU1) return cams.sortedBy { it.screen }
         // Snapmaker's own firmware lists no camera. It keeps one picture in a file, new as long as someone asks for it. The extended firmware has a camera server with
         // real video, unless it was told to use Snapmaker's. Stock answers every address it doesn't know with its web page, so what comes back has to be looked at.
-        val real = cams.filterNot { it.screen }; val video = if (real.isEmpty() || real.any { STOCK_U1 in it.snapshot }) isPicture("$u1Default/snapshot.jpg") else true
+        val real = cams.filterNot { it.screen }; val video = if (stockCamera && (real.isEmpty() || real.any { STOCK_U1 in it.snapshot })) isPicture("$u1Default/snapshot.jpg") else true
         // With remote screen switched on in the firmware the picture is there, listed as a webcam or not.
         val screen = cams.filter { it.screen }.ifEmpty { Webcam("gui", "${p.web}/screen/snapshot", false, false, 0).let { if (isPicture(it.snapshot)) listOf(it) else emptyList() } }
         return real.ifEmpty { listOf(Webcam("Camera", if (video) "$u1Default/snapshot.jpg" else "${p.base}/server$STOCK_U1", false, false, 0)) }
