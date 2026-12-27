@@ -2,7 +2,7 @@
 
 An Android app to watch, control and print to a Snapmaker U1 from your phone. Search for a model, slice it and send it to the printer, all in the app and without a computer. It works at home over Wi-Fi without an account, on the printer's own firmware.
 
-Not made by or connected with Snapmaker.
+Built with AI, directed and tested by a U1 owner. Not made by or connected with Snapmaker.
 
 <table>
 <tr>
