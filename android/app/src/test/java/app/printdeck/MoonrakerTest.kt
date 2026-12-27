@@ -95,13 +95,33 @@ class MoonrakerTest {
         assertEquals("Printer screen", all.last().label); assertEquals("$web/screen/snapshot", all.last().snapshot); assertNull(all.last().h264)
         assertFalse(PrinterState(Printer("1", "x", "h", 1, camera = "gui"), webcams = all.reversed()).webcam!!.screen); assertNull(PrinterState(Printer("1", "x", "h", 1), webcams = listOf(all.last())).webcam)
         assertEquals(listOf("$web/webcam/snapshot.jpg", "$web:8080/?action=snapshot", "http://${s.hostName}:${s.port}/server/files/camera/monitor.jpg"), cams.map { it.snapshot })
-        assertEquals(listOf("$web/webcam/stream.h264", null, "$web/webcam/stream.h264"), cams.map { it.h264 })
-        assertEquals(listOf("$web/webcam/stream.mjpg?fps=10", "$web:8080/?action=stream", "$web/webcam/stream.mjpg?fps=10"), cams.map { it.mjpeg })
+        assertEquals("no video at the stock file while nothing answers at /webcam", listOf("$web/webcam/stream.h264", null, null), cams.map { it.h264 })
+        assertEquals(listOf("$web/webcam/stream.mjpg?fps=10", "$web:8080/?action=stream", null), cams.map { it.mjpeg })
         assertEquals("Must home axis first", runCatching { m.gcode("G1 X5") }.exceptionOrNull()!!.message)
         assertTrue(m.fileUrl("parts/fan duct.gcode").toString().endsWith("/server/files/gcodes/parts/fan%20duct.gcode"))
         assertEquals(1, asked.count { "metadata" in it }); s.shutdown()
     }
 
+    @Test fun `the camera is found on Snapmaker's own firmware and on the extended one`() = runBlocking {
+        val jpg = okio.Buffer().write(byteArrayOf(-1, -40, -1, -32, 0, 16)); val page = MockResponse().setHeader("Content-Type", "text/html").setBody("\n<!DOCTYPE html><html>Fluidd</html>")
+        var server = false; var screen = false; var list = ""; val told = java.util.concurrent.LinkedBlockingQueue<String>(); val s = MockWebServer()
+        s.dispatcher = object : Dispatcher() { override fun dispatch(r: RecordedRequest): MockResponse = when (r.path) {
+            "/printer/objects/list" -> MockResponse().setBody("""{"result":{"objects":["print_stats","machine_state_manager","print_task_config"]}}"""); "/printer/objects/query" -> MockResponse().setBody("""{"result":{"status":$status}}""")
+            "/server/webcams/list" -> MockResponse().setBody("""{"result":{"webcams":[$list]}}"""); "/server/files/camera/monitor.jpg" -> MockResponse().setBody(jpg.clone())
+            "/websocket" -> MockResponse().withWebSocketUpgrade(object : okhttp3.WebSocketListener() { override fun onClosing(w: okhttp3.WebSocket, code: Int, reason: String) { w.close(code, null) }; override fun onMessage(w: okhttp3.WebSocket, t: String) { told += t; w.send("""{"jsonrpc":"2.0","id":7,"result":{"state":"success"}}""") } })
+            "/webcam/snapshot.jpg" -> if (server) MockResponse().setBody(jpg.clone()) else page; "/screen/snapshot" -> if (screen) MockResponse().setBody(jpg.clone()) else page
+            else -> page } }; s.start()
+        // The web interface, port 80 on a printer, is at the same pretend server.
+        val c = OkHttpClient.Builder().addInterceptor { x -> x.proceed(x.request().let { q -> if (q.url.port == 80) q.newBuilder().url(q.url.newBuilder().port(s.port).build()).build() else q }) }.build()
+        val m = Moonraker(Printer("1", "U1", s.hostName, s.port)) { c }; m.poll(); val web = "http://${s.hostName}"; val file = "$web:${s.port}/server/files/camera/monitor.jpg"
+        // Stock: no list, and a web page at every address it doesn't know.
+        val one = m.webcams().single(); assertEquals(file, one.snapshot); assertTrue(one.stock); assertNull(one.h264); assertNull(one.mjpeg); assertFalse(one.screen); assertEquals(6, m.bytes(one.snapshot).size)
+        m.wakeCamera(one); val said = JSONObject(told.poll(5, java.util.concurrent.TimeUnit.SECONDS)!!); assertEquals("camera.start_monitor", said.getString("method")); assertEquals("lan", said.getJSONObject("params").getString("domain"))
+        list = """{"name":"case","snapshot_url":"/server/files/camera/monitor.jpg"}"""; m.webcams().single().let { assertEquals("Case", it.label); assertNull(it.h264) }
+        server = true; assertEquals("$web/webcam/stream.h264", m.webcams().single().h264); list = ""; screen = true
+        m.webcams().let { l -> assertEquals(listOf("$web/webcam/snapshot.jpg", "$web/screen/snapshot"), l.map { it.snapshot }); assertEquals("$web/webcam/stream.h264", l[0].h264) }
+        s.shutdown()
+    }
     @Test fun `a filter request the device refused is taken back before asking again`() = runBlocking {
         val s = MockWebServer(); repeat(3) { s.enqueue(MockResponse().setBody("""{"result":"ok"}""")) }; s.start()
         val m = Moonraker(Printer("1", "x", s.hostName, s.port)) { OkHttpClient() }

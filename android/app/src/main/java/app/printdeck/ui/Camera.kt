@@ -104,7 +104,7 @@ fun Camera(s: PrinterState, cam: Webcam, modifier: Modifier = Modifier, fill: Bo
             }
             if (feed != Feed.Stills && misses >= (if (showing) 3 else 2)) { showing = false; at++; return }
             if (misses >= 3) broken = true
-            delay(if (feed == Feed.Stills && worked) (if (cam.screen) 250 else 700) else 1000)
+            delay(if (feed == Feed.Stills && worked) (if (cam.screen || cam.stock) 250 else 700) else 1000)
         }
     }
 

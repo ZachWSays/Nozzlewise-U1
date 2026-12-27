@@ -546,7 +546,7 @@ class Repo(private val ctx: Context) {
                         set(id) { it.copy(link = Link.Online, offlineSince = 0, booting = false, power = if (it.printer.plug != null && it.powerStep == null) Power.On else it.power, away = false, snap = snap, meta = c.currentMeta(), error = "", macros = c.macros, isU1 = c.isU1, whiteOnly = c.whiteOnly, withWhite = c.withWhite) }
                         keepLit(id)
                         // Snapmaker's own camera service goes to sleep a while after it was last asked for pictures.
-                        if ((visible.value || snap.phase == Phase.Printing && settings.value.watch) && clock - wokeAt > 60_000) state(id)?.webcam?.let { wokeAt = clock; c.wakeCamera(it) }
+                        if ((visible.value || snap.phase == Phase.Printing && settings.value.watch) && clock - wokeAt > (if (visible.value) 12_000 else 60_000)) state(id)?.webcam?.let { wokeAt = clock; c.wakeCamera(it) }
                         // At home again after using remote access, or that was only a short break: the direct way is better.
                         if (lan != null && way == Way.Away && clock - backAt > 120_000) { backAt = clock; if (lan.here.value?.place in state(id)?.printer?.places.orEmpty()) ways.remove(id) }
                         state(id)?.printer?.let { if (c.isU1 && it.name == "Lava") edit(it.copy(name = "Snapmaker U1")) } // its factory network name

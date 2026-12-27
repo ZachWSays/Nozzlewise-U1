@@ -34,6 +34,8 @@ class ApiError(val code: Int, message: String) : IOException(message)
 data class Webcam(val name: String, val snapshot: String, val flipH: Boolean, val flipV: Boolean, val rotation: Int, val h264: String? = null, val mjpeg: String? = null) {
     /** The U1's own touchscreen, which the extended firmware offers as if it were a camera. Fine to look at, useless for judging a print. */
     val screen get() = "/screen/" in snapshot
+    /** Snapmaker's own file with the newest picture. */
+    val stock get() = "/files/camera/monitor.jpg" in snapshot
     val label get() = if (screen) "Printer screen" else pretty(name)
 }
 data class GFile(val path: String, val modified: Double, val size: Long)
@@ -282,14 +284,17 @@ class Moonraker(private val p: Printer, private val http: () -> OkHttpClient) {
         val cams = list.filter { it.optBoolean("enabled", true) }.mapNotNull(::camera)
         val u1Default = "${p.web}/webcam"
         if (!isU1) return cams.sortedBy { it.screen }
-        // Snapmaker's own entry is a file refreshed about once a second. The extended firmware's camera server has real video.
-        val real = cams.filterNot { it.screen }
+        // Snapmaker's own firmware lists no camera. It keeps one picture in a file, new as long as someone asks for it. The extended firmware has a camera server with
+        // real video, unless it was told to use Snapmaker's. Stock answers every address it doesn't know with its web page, so what comes back has to be looked at.
+        val real = cams.filterNot { it.screen }; val video = if (real.isEmpty() || real.any { STOCK_U1 in it.snapshot }) isPicture("$u1Default/snapshot.jpg") else true
         // With remote screen switched on in the firmware the picture is there, listed as a webcam or not.
-        val screen = cams.filter { it.screen }.ifEmpty { Webcam("gui", "${p.web}/screen/snapshot", false, false, 0).let { if (runCatching { bytes(it.snapshot) }.getOrNull()?.isNotEmpty() == true) listOf(it) else emptyList() } }
-        return real.ifEmpty { listOf(Webcam("Camera", "$u1Default/snapshot.jpg", false, false, 0)) }
-            .map { if (it.h264 == null && (STOCK_U1 in it.snapshot || it.snapshot.startsWith(u1Default + "/"))) it.copy(h264 = "$u1Default/stream.h264", mjpeg = "$u1Default/stream.mjpg?fps=10") else it }
+        val screen = cams.filter { it.screen }.ifEmpty { Webcam("gui", "${p.web}/screen/snapshot", false, false, 0).let { if (isPicture(it.snapshot)) listOf(it) else emptyList() } }
+        return real.ifEmpty { listOf(Webcam("Camera", if (video) "$u1Default/snapshot.jpg" else "${p.base}/server$STOCK_U1", false, false, 0)) }
+            .map { if (video && it.h264 == null && (STOCK_U1 in it.snapshot || it.snapshot.startsWith(u1Default + "/"))) it.copy(h264 = "$u1Default/stream.h264", mjpeg = "$u1Default/stream.mjpg?fps=10") else it }
             .sortedBy { STOCK_U1 in it.snapshot } + screen
     }
+
+    private suspend fun isPicture(u: String) = runCatching { bytes(u) }.getOrNull().let { it != null && it.size > 2 && it.indexOfFirst { b -> b > 32 || b < 0 }.let { n -> n >= 0 && it[n] != '<'.code.toByte() && it[n] != '{'.code.toByte() } }
 
     private fun camera(c: JSONObject): Webcam? {
         val stream = c.str("stream_url"); val service = c.str("service")
@@ -334,7 +339,7 @@ class Moonraker(private val p: Printer, private val http: () -> OkHttpClient) {
         if (p.apiKey.isNotBlank()) b.header("X-Api-Key", p.apiKey)
         http().newWebSocket(b.build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send("""{"jsonrpc":"2.0","method":"camera.start_monitor","params":{"domain":"lan","interval":1,"req_id":7},"id":7}""")
+                webSocket.send("""{"jsonrpc":"2.0","method":"camera.start_monitor","params":{"domain":"lan","interval":0,"req_id":7},"id":7}""")
             }
             override fun onMessage(webSocket: WebSocket, text: String) { if ("\"id\":" in text.replace(" ", "")) webSocket.close(1000, null) }
         })
