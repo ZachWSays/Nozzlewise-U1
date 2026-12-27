@@ -1,6 +1,6 @@
 # Nozzlewise for U1
 
-An Android app to watch, control and print to a Snapmaker U1 from your phone. It works at home over Wi-Fi without an account, on the printer's own firmware.
+An Android app to watch, control and print to a Snapmaker U1 from your phone. Search for a model, slice it and send it to the printer, all in the app and without a computer. It works at home over Wi-Fi without an account, on the printer's own firmware.
 
 Not made by or connected with Snapmaker.
 
@@ -32,12 +32,17 @@ The print states in these pictures are made up.
 
 Nozzlewise tells you when there is a new version.
 
-## What it does
+## From search to print, on your phone
+
+1. **Search.** The **3Drop** tab opens [three-drop.com](https://three-drop.com), which searches several model sites at once. Tap download on a model and it opens in the **Slice** tab. Some sites ask you to sign in first. You can also open an STL, 3MF or ZIP from your phone, or share one to Nozzlewise from another app.
+2. **Slice.** Place the model, turn it, change its size or make copies. Choose supports, walls, infill and which nozzle prints each colour, then slice. This happens on the phone itself, with OrcaSlicer's presets for the U1 and all four nozzle sizes. You can also import your own printer from Orca.
+3. **Print.** Look through the layers, send the file to the U1 and start it. Nozzlewise first checks that the right filament is loaded.
+
+## What else it does
 
 - Shows the camera, progress, temperatures and what is loaded in each nozzle.
 - Pauses, resumes and cancels prints, moves the printer, sets temperatures, fans and the light.
 - Tells you when a print finishes, pauses or goes wrong. Everything is checked on the phone; nothing goes through a server of ours.
-- Slices STL and 3MF files on the phone with OrcaSlicer's presets for the U1, several colours included. You can also import your own printer from Orca.
 - Knows whether each nozzle is standard or high flow, and slices for it.
 
 ## Away from home
