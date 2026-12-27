@@ -1,0 +1,273 @@
+package app.printdeck
+
+import android.opengl.GLES30
+import android.opengl.GLSurfaceView
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+import kotlin.math.atan
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.tan
+
+/** Where the owner looks from. [yaw] 0 is from the front of the printer, [pitch] 90 from straight above. Angles in degrees, the rest in mm. */
+data class Eye(val yaw: Double, val pitch: Double, val far: Double, val x: Double, val y: Double, val z: Double) {
+    private val a = Math.toRadians(yaw); private val b = Math.toRadians(pitch)
+    /** From what is looked at towards the eye. */
+    val back = doubleArrayOf(sin(a) * cos(b), -cos(a) * cos(b), sin(b))
+    private val right = doubleArrayOf(cos(a), sin(a), 0.0)
+    private val up = doubleArrayOf(-sin(a) * sin(b), cos(a) * sin(b), cos(b))
+    private val at = doubleArrayOf(x + back[0] * far, y + back[1] * far, z + back[2] * far)
+
+    fun orbit(dx: Double, dy: Double) = copy(yaw = (yaw - dx * 0.35) % 360, pitch = (pitch + dy * 0.35).coerceIn(-80.0, 89.0))
+    /** Two fingers: [dx] and [dy] are pixels on a view [high] pixels high. */
+    fun pinch(zoom: Double, dx: Double, dy: Double, high: Int): Eye {
+        val s = 2 * far * TAN / high
+        return copy(far = (far / zoom).coerceIn(15.0, 1500.0), x = (x - (right[0] * dx - up[0] * dy) * s).coerceIn(-600.0, 600.0), y = (y - (right[1] * dx - up[1] * dy) * s).coerceIn(-600.0, 600.0), z = (z + up[2] * dy * s).coerceIn(-100.0, 500.0))
+    }
+
+    /** What turns printer coordinates into places on the screen, column by column as OpenGL wants it. */
+    fun matrix(aspect: Double): FloatArray {
+        val near = max(1.0, far * 0.04); val end = far + 1500
+        val rows = arrayOf(row(right, 1 / (TAN * aspect)), row(up, 1 / TAN), row(back, (end + near) / (near - end)).also { it[3] += 2 * end * near / (near - end) }, row(back, -1.0))
+        return FloatArray(16) { rows[it % 4][it / 4].toFloat() }
+    }
+    private fun row(v: DoubleArray, k: Double) = doubleArrayOf(v[0] * k, v[1] * k, v[2] * k, -(v[0] * at[0] + v[1] * at[1] + v[2] * at[2]) * k)
+
+    /** The line of sight through a point on the screen, as where it starts and which way it goes. */
+    fun ray(px: Double, py: Double, wide: Int, high: Int): Pair<DoubleArray, DoubleArray> {
+        val u = (2 * px / wide - 1) * TAN * wide / high; val v = (1 - 2 * py / high) * TAN
+        return at to DoubleArray(3) { right[it] * u + up[it] * v - back[it] }
+    }
+    /** Where that line meets the bed, or null when it doesn't in any useful place. */
+    fun onBed(px: Double, py: Double, wide: Int, high: Int): Pair<Double, Double>? {
+        val (o, d) = ray(px, py, wide, high); val t = -o[2] / d[2]
+        return if (t.isFinite() && t > 0 && t < 3000) o[0] + d[0] * t to o[1] + d[1] * t else null
+    }
+
+    companion object {
+        private val TAN = tan(Math.toRadians(17.5))
+        /** Far enough back to see a ball of this size around a point. */
+        fun seeing(x: Double, y: Double, z: Double, radius: Double, aspect: Double, yaw: Double = -25.0, pitch: Double = 35.0) =
+            Eye(yaw, pitch, (radius / sin(atan(TAN * minOf(1.0, aspect)))).coerceIn(15.0, 1500.0), x, y, z)
+    }
+}
+
+/** Turns the model file's coordinates into the printer's for one copy, column by column. */
+fun Turned.matrix(percent: Double, at: Spot): FloatArray {
+    val k = percent / 100; val m = turn.m; val move = doubleArrayOf(at.x - low[0] * k, at.y - low[1] * k, -low[2] * k)
+    return FloatArray(16) { i -> val c = i / 4; val r = i % 4; (if (r == 3) (if (c == 3) 1.0 else 0.0) else if (c == 3) move[r] else m[r * 3 + c] * k).toFloat() }
+}
+
+/** The face of the model under a line of sight, as the way it points on the bed, or null. */
+fun Mesh.face(t: Turned, percent: Double, spots: List<Spot>, o: DoubleArray, d: DoubleArray): DoubleArray? = faceAt(t, percent, spots, o, d)?.second
+/** The same, with which triangle it is. */
+fun Mesh.faceAt(t: Turned, percent: Double, spots: List<Spot>, o: DoubleArray, d: DoubleArray): Pair<Int, DoubleArray>? {
+    val k = percent / 100; val m = t.turn.m
+    fun back(v: DoubleArray) = DoubleArray(3) { m[it] * v[0] + m[3 + it] * v[1] + m[6 + it] * v[2] }
+    val (triangle, _) = spots.mapNotNull { s -> hit(back(doubleArrayOf((o[0] - s.x) / k + t.low[0], (o[1] - s.y) / k + t.low[1], o[2] / k + t.low[2])), back(d)) }.minByOrNull { it.second } ?: return null
+    val n = facing(FloatArray(9) { xyz.get(9 * triangle + it) }); if (n.all { it == 0f }) return null
+    val w = doubleArrayOf(t.turn.x(n[0].toDouble(), n[1].toDouble(), n[2].toDouble()), t.turn.y(n[0].toDouble(), n[1].toDouble(), n[2].toDouble()), t.turn.z(n[0].toDouble(), n[1].toDouble(), n[2].toDouble()))
+    return triangle to if (w[0] * d[0] + w[1] * d[1] + w[2] * d[2] > 0) DoubleArray(3) { -w[it] } else w // some files have their triangles inside out
+}
+
+/**
+ * Everything in one picture. Colours are 0xRRGGBB. [tints] are those of the model's filaments, or none to draw it all in [body]. With [spools], by nozzle,
+ * the layers are in the colours they print in. [tower] is the room kept for the tower.
+ */
+class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null)
+
+object Shaders {
+    const val MODEL = """#version 300 es
+precision highp float;
+layout(location=0) in vec3 aAt;
+layout(location=1) in float aTone;
+uniform mat4 uEye, uPlace;
+out vec3 vAt;
+flat out int vTone;
+void main() { vec4 p = uPlace * vec4(aAt, 1.0); vAt = p.xyz; vTone = int(aTone + 0.5); gl_Position = uEye * p; }"""
+    /** The way each triangle faces is worked out from its slope on the screen, so the file's own arrows needn't be right or kept. */
+    const val FACET = """#version 300 es
+precision highp float;
+in vec3 vAt;
+flat in int vTone;
+uniform vec3 uTints[32], uBack;
+out vec4 color;
+void main() {
+  vec3 n = normalize(cross(dFdx(vAt), dFdy(vAt)));
+  if (dot(n, uBack) < 0.0) n = -n;
+  float l = 0.38 + 0.42 * max(dot(n, uBack), 0.0) + 0.24 * max(dot(n, normalize(vec3(-0.35, -0.45, 0.82))), 0.0);
+  color = vec4(uTints[vTone] * l, 1.0);
+}"""
+    const val FLAT = """#version 300 es
+precision highp float;
+uniform vec3 uColor;
+out vec4 color;
+void main() { color = vec4(uColor, 1.0); }"""
+    /** One printed line, stretched from a small four-sided bar with a point at each end. */
+    const val LINE = """#version 300 es
+precision highp float;
+layout(location=0) in vec4 aCorner;
+layout(location=1) in vec4 aEnds;
+layout(location=2) in vec4 aShape;
+uniform mat4 uEye;
+uniform vec3 uBack, uKinds[16], uSpools[4];
+uniform float uTop, uDim;
+uniform int uByNozzle;
+out vec3 vColor;
+void main() {
+  vec2 run = aEnds.zw - aEnds.xy;
+  float far = length(run);
+  vec2 d = far > 0.0 ? run / far : vec2(1.0, 0.0);
+  vec2 s = vec2(-d.y, d.x);
+  vec3 size = aShape.xyz * ${Toolpath.STEP};
+  float out_ = aCorner.x * 2.0 - 1.0;
+  vec2 p = mix(aEnds.xy, aEnds.zw, aCorner.x) + (s * aCorner.y + d * out_ * aCorner.w) * size.y * 0.5;
+  float z = size.x + (aCorner.z - 1.0) * size.z * 0.5;
+  vec3 n = normalize(vec3(s * aCorner.y + d * out_ * aCorner.w, aCorner.z));
+  float l = 0.45 + 0.3 * max(dot(n, uBack), 0.0) + 0.3 * max(dot(n, normalize(vec3(-0.35, -0.45, 0.82))), 0.0);
+  int w = int(aShape.w + 0.5);
+  vColor = (uByNozzle == 1 ? uSpools[(w >> 4) & 3] : uKinds[w & 15]) * l * (size.x < uTop ? uDim : 1.0);
+  gl_Position = uEye * vec4(p, z, 1.0);
+}"""
+    const val PLAIN = """#version 300 es
+precision highp float;
+in vec3 vColor;
+out vec4 color;
+void main() { color = vec4(vColor, 1.0); }"""
+
+    /** The bar's corners as triangles: which end, sideways, up, and whether it is the point beyond the end. The points come last and can be left out. */
+    val BAR: FloatArray = run {
+        val ring = listOf(-1f to 0f, 0f to 1f, 1f to 0f, 0f to -1f); val out = ArrayList<Float>()
+        fun add(end: Float, r: Pair<Float, Float>, tip: Float) { out += listOf(end, r.first, r.second, tip) }
+        for (i in 0..3) { val a = ring[i]; val b = ring[(i + 1) % 4]; add(0f, a, 0f); add(1f, a, 0f); add(1f, b, 0f); add(0f, a, 0f); add(1f, b, 0f); add(0f, b, 0f) }
+        for (e in 0..1) for (i in 0..3) { add(e.toFloat(), ring[i], 0f); add(e.toFloat(), ring[(i + 1) % 4], 0f); add(e.toFloat(), 0f to 0f, 1f) }
+        out.toFloatArray()
+    }
+
+    /** The bed's grid: a line every 10 mm, counted from the front left corner, and the edges. */
+    fun grid(b: Bed): FloatArray {
+        val out = ArrayList<Float>()
+        fun line(x0: Double, y0: Double, x1: Double, y1: Double) { out += listOf(x0.toFloat(), y0.toFloat(), 0f, x1.toFloat(), y1.toFloat(), 0f) }
+        for (i in 0..(b.wide / 10).toInt()) line(b.left + i * 10, b.front, b.left + i * 10, b.back)
+        for (i in 0..(b.deep / 10).toInt()) line(b.left, b.front + i * 10, b.right, b.front + i * 10)
+        line(b.right, b.front, b.right, b.back); line(b.left, b.back, b.right, b.back)
+        return out.toFloatArray()
+    }
+    fun sheet(b: Bed) = floatArrayOf(b.left.toFloat(), b.front.toFloat(), -0.15f, b.right.toFloat(), b.front.toFloat(), -0.15f, b.left.toFloat(), b.back.toFloat(), -0.15f, b.right.toFloat(), b.back.toFloat(), -0.15f)
+    /** A filament's colour, with very dark ones lifted: pure black shows no light or shadow, so no shape. */
+    fun lit(c: Int): Int { val v = listOf(c shr 16 and 255, c shr 8 and 255, c and 255); val up = (56 - v.max()).coerceAtLeast(0); return v.fold(0) { a, x -> (a shl 8) or (x + up) } }
+    fun rgb(c: Int) = floatArrayOf((c shr 16 and 255) / 255f, (c shr 8 and 255) / 255f, (c and 255) / 255f)
+}
+
+/** Draws [scene] each time it is asked to. All of it runs on OpenGL's own thread. */
+class SceneDrawer(private val broken: () -> Unit) : GLSurfaceView.Renderer {
+    @Volatile var scene: Scene? = null
+    private var model = 0; private var flat = 0; private var line = 0
+    private var bar = 0; private var body = 0; private var bodyOf: java.nio.FloatBuffer? = null; private var tones = 0
+    private var plate = 0; private var plateOf: Bed? = null; private var gridPoints = 0
+    private var lines = IntArray(0); private var linesOf: Toolpath? = null
+    private var wide = 1; private var high = 1; private var dead = false
+
+    private class Failed(why: String) : Exception(why)
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        // A new surface has lost everything that was put in the graphics memory.
+        bodyOf = null; plateOf = null; linesOf = null; lines = IntArray(0); body = 0; tones = 0; plate = 0; dead = false
+        guard {
+            model = program(Shaders.MODEL, Shaders.FACET); flat = program(Shaders.MODEL, Shaders.FLAT); line = program(Shaders.LINE, Shaders.PLAIN)
+            bar = buffer(floats(Shaders.BAR))
+        }
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+    }
+    override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { wide = w; high = h; GLES30.glViewport(0, 0, w, h) }
+
+    override fun onDrawFrame(gl: GL10?) {
+        val s = scene
+        val c = Shaders.rgb(s?.paper ?: 0); GLES30.glClearColor(c[0], c[1], c[2], 1f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        if (s != null && !dead) guard { draw(s) }
+    }
+    private fun guard(f: () -> Unit) { try { f() } catch (e: Failed) { android.util.Log.e("PrintDeck", "3D view: ${e.message}"); dead = true; broken() } }
+
+    private fun draw(s: Scene) {
+        val eye = s.eye.matrix(wide.toDouble() / high); val back = FloatArray(3) { s.eye.back[it].toFloat() }
+        if (plateOf != s.bed) {
+            drop(plate); val g = Shaders.grid(s.bed); gridPoints = g.size / 3; plate = buffer(floats(Shaders.sheet(s.bed) + g)); plateOf = s.bed
+        }
+        // Whatever isn't shown any more gives its graphics memory back first.
+        if (s.path == null && linesOf != null) { lines.forEach(::drop); lines = IntArray(0); linesOf = null }
+        if (s.mesh == null && bodyOf != null) { drop(body); drop(tones); body = 0; tones = 0; bodyOf = null }
+
+        GLES30.glUseProgram(flat); set(flat, "uEye", eye); set(flat, "uPlace", STILL)
+        points(plate)
+        if (s.eye.pitch > 0) { color(flat, s.plate); GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4) } // from below, the bed would hide the print
+        color(flat, s.line); GLES30.glDrawArrays(GLES30.GL_LINES, 4, gridPoints)
+
+        s.tower?.let { r ->
+            val f = r.map { it.toFloat() }; val b = buffer(floats(floatArrayOf(f[0], f[1], 0.05f, f[2], f[1], 0.05f, f[2], f[3], 0.05f, f[0], f[3], 0.05f, f[0], f[1], 0.05f)))
+            points(b); color(flat, s.body); GLES30.glDrawArrays(GLES30.GL_LINE_STRIP, 0, 5); drop(b)
+        }
+
+        s.mesh?.let { m ->
+            val look = if (s.tints.isEmpty()) null else m.make?.drawn; val xyz = look?.xyz ?: m.xyz
+            if (bodyOf !== xyz) {
+                drop(body); drop(tones); body = 0; tones = 0; bodyOf = null; body = buffer(xyz, xyz.capacity() * 4)
+                if (look != null) tones = java.nio.ByteBuffer.allocateDirect(look.tone.size * 3).let { b -> for (v in look.tone) { b.put(v); b.put(v); b.put(v) }; b.rewind(); buffer(b, b.capacity()) }
+                bodyOf = xyz
+            }
+            GLES30.glUseProgram(model); set(model, "uEye", eye); GLES30.glUniform3fv(at(model, "uBack"), 1, back, 0); (s.tints.takeIf { look != null }?.map(Shaders::lit) ?: listOf(s.body)).take(32).flatMap { Shaders.rgb(it).toList() }.toFloatArray().let { GLES30.glUniform3fv(at(model, "uTints"), it.size / 3, it, 0) }
+            points(body)
+            if (tones != 0) { GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, tones); GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 1, GLES30.GL_UNSIGNED_BYTE, false, 0, 0) } else GLES30.glVertexAttrib1f(1, 0f)
+            for (p in s.copies) { set(model, "uPlace", p); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, xyz.capacity() / 3) }
+            GLES30.glDisableVertexAttribArray(1)
+        }
+        s.path?.let { p ->
+            if (linesOf !== p) { lines.forEach(::drop); lines = IntArray(0); linesOf = null; lines = IntArray(p.chunks.size) { buffer(p.chunks[it], p.chunks[it].capacity()) }; linesOf = p }
+            val shown = p.starts[s.layer + 1]
+            GLES30.glUseProgram(line); set(line, "uEye", eye); GLES30.glUniform3fv(at(line, "uBack"), 1, back, 0)
+            GLES30.glUniform3fv(at(line, "uKinds"), Toolpath.kinds.size, COLORS, 0)
+            GLES30.glUniform1i(at(line, "uByNozzle"), if (s.spools.isEmpty()) 0 else 1)
+            if (s.spools.isNotEmpty()) FloatArray(12) { i -> Shaders.rgb(Shaders.lit(s.spools.getOrElse(i / 3) { 0x808080 }))[i % 3] }.let { GLES30.glUniform3fv(at(line, "uSpools"), 4, it, 0) }
+            GLES30.glUniform1f(at(line, "uTop"), p.heights[s.layer] - 0.02f); GLES30.glUniform1f(at(line, "uDim"), if (s.layer == p.layers - 1) 1f else 0.55f)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, bar); GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 4, GLES30.GL_FLOAT, false, 16, 0)
+            GLES30.glEnableVertexAttribArray(1); GLES30.glEnableVertexAttribArray(2); GLES30.glVertexAttribDivisor(1, 1); GLES30.glVertexAttribDivisor(2, 1)
+            val corners = if (shown > 1_200_000) 24 else 48
+            for (i in lines.indices) {
+                val n = (shown - i * Toolpath.CHUNK).coerceAtMost(Toolpath.CHUNK); if (n <= 0) break
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, lines[i])
+                GLES30.glVertexAttribPointer(1, 4, GLES30.GL_FLOAT, false, Toolpath.EACH, 0); GLES30.glVertexAttribPointer(2, 4, GLES30.GL_UNSIGNED_SHORT, false, Toolpath.EACH, 16)
+                GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLES, 0, corners, n)
+            }
+            GLES30.glVertexAttribDivisor(1, 0); GLES30.glVertexAttribDivisor(2, 0); GLES30.glDisableVertexAttribArray(1); GLES30.glDisableVertexAttribArray(2)
+        }
+    }
+
+    private fun at(p: Int, name: String) = GLES30.glGetUniformLocation(p, name)
+    private fun set(p: Int, name: String, m: FloatArray) = GLES30.glUniformMatrix4fv(at(p, name), 1, false, m, 0)
+    private fun color(p: Int, c: Int) = GLES30.glUniform3fv(at(p, "uColor"), 1, Shaders.rgb(c), 0)
+    private fun points(b: Int) { GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, b); GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 12, 0) }
+    private fun drop(b: Int) { if (b != 0) GLES30.glDeleteBuffers(1, intArrayOf(b), 0) }
+    private fun floats(a: FloatArray) = Mesh.room(a.size).apply { put(a); rewind() }
+    private fun buffer(b: java.nio.FloatBuffer) = buffer(b, b.capacity() * 4)
+    private fun buffer(b: java.nio.Buffer, bytes: Int): Int {
+        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
+        val id = IntArray(1); GLES30.glGenBuffers(1, id, 0); GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, id[0])
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, bytes, b, GLES30.GL_STATIC_DRAW)
+        if (GLES30.glGetError() != GLES30.GL_NO_ERROR) { drop(id[0]); throw Failed("no room for $bytes bytes") }
+        return id[0]
+    }
+    private fun program(vertex: String, fragment: String): Int {
+        val p = GLES30.glCreateProgram(); val ok = IntArray(1)
+        for ((kind, text) in listOf(GLES30.GL_VERTEX_SHADER to vertex, GLES30.GL_FRAGMENT_SHADER to fragment)) {
+            val s = GLES30.glCreateShader(kind); GLES30.glShaderSource(s, text); GLES30.glCompileShader(s); GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
+            if (ok[0] == 0) throw Failed(GLES30.glGetShaderInfoLog(s)); GLES30.glAttachShader(p, s); GLES30.glDeleteShader(s)
+        }
+        GLES30.glLinkProgram(p); GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0); if (ok[0] == 0) throw Failed(GLES30.glGetProgramInfoLog(p))
+        return p
+    }
+    private companion object {
+        val STILL = FloatArray(16) { if (it % 5 == 0) 1f else 0f }
+        val COLORS = Toolpath.kinds.flatMap { Shaders.rgb(it.second).toList() }.toFloatArray()
+    }
+}

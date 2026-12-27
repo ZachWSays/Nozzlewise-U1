@@ -1,0 +1,525 @@
+package app.printdeck
+
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.app.Service
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.SharedPreferences
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.Process
+import android.provider.OpenableColumns
+import com.u1.slicer.NativeLibrary
+import com.u1.slicer.data.SliceConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import kotlin.math.abs
+
+/**
+ * A complete Orca profile, made ready for the engine, and the few facts about the printer it wants repeated next to it.
+ *
+ * The engine only takes beds that start at zero or above. A bed with its zero in the middle is moved up for the slice,
+ * and [putBack] moves the finished G-code to where the printer expects it.
+ */
+class SliceProfile(json: String) {
+    private val all = JSONObject(json)
+    private val corners = all.getJSONArray("printable_area").strings().map { p -> p.split('x').let { it[0].toDouble() to it[1].toDouble() } }
+    private val moveX = -minOf(0.0, corners.minOf { it.first }); private val moveY = -minOf(0.0, corners.minOf { it.second })
+    val moved = moveX != 0.0 || moveY != 0.0
+    val left = (corners.minOf { it.first } + moveX).toFloat(); val right = (corners.maxOf { it.first } + moveX).toFloat()
+    val front = (corners.minOf { it.second } + moveY).toFloat(); val back = (corners.maxOf { it.second } + moveY).toFloat()
+    val height = all.getString("printable_height").toFloat()
+    private val nozzles = all.getJSONArray("nozzle_diameter").strings().map { it.toFloat() }
+    val nozzleCount get() = nozzles.size
+    /** The nozzles the last file from [putBack] switches to, counted from 0, and the grams it says each one uses. */
+    var tools: Set<Int> = emptySet(); private set
+    var grams: List<Double> = emptyList(); private set
+    /** Whether something in that file was printed where the tower stands, or the tower where it shouldn't. */
+    var clash = false; private set
+    private val start = own("machine_start_gcode"); private val end = own("machine_end_gcode")
+
+    /** What stops this printer from being used, or null. */
+    val trouble: String? = when {
+        corners.size != 4 || corners.toSet().size != 4 || corners.any { (x, y) -> x !in listOf(corners.minOf { it.first }, corners.maxOf { it.first }) || y !in listOf(corners.minOf { it.second }, corners.maxOf { it.second }) } -> "Only printers with a rectangular bed work here."
+        all.optString("gcode_flavor") != "klipper" -> "Only Klipper printers work here. In Orca this one's G-code flavour is ${all.optString("gcode_flavor")}."
+        nozzles.size !in 1..4 || nozzles.toSet().size != 1 -> "Only printers with one to four nozzles of the same size work here."
+        moved && GCODE.any { k -> all.optString(k).let { it.contains(POSITION) || (k != "machine_start_gcode" && k != "machine_end_gcode" && it.contains(MOVE)) } } -> "This printer's own G-code uses positions on the bed. With the bed's zero in the middle, Nozzlewise can't move those safely."
+        else -> null
+    }
+
+    /** The profile as the engine takes it. */
+    fun forEngine() = JSONObject(all.toString()).put("machine_start_gcode", start.replace("\\", "\\\\")).put("machine_end_gcode", end.replace("\\", "\\\\"))
+        .put("printable_area", JSONArray(listOf(left to front, right to front, right to back, left to back).map { "${it.first}x${it.second}" })).toString()
+
+    /**
+     * The engine's "generic" route takes every setting from the profile file. Its Snapmaker U1 route would replace many
+     * of them with values fixed in its code, and could never match the desktop slicer. It checks that these agree with the file.
+     */
+    fun config() = SliceConfig(
+        machineTarget = "GENERIC_KLIPPER", extruderCount = nozzles.size, nozzleDiameter = nozzles[0],
+        bedSizeX = right, bedSizeY = back, maxPrintHeight = height, machineStartGcode = start, machineEndGcode = end,
+    )
+
+    /** The bed where the printer has it. */
+    val bed = Bed(corners.minOf { it.first }, corners.minOf { it.second }, corners.maxOf { it.first }, corners.maxOf { it.second }, height.toDouble())
+    fun place(spots: List<Spot>) = FloatArray(spots.size * 2) { i -> spots[i / 2].let { if (i % 2 == 0) it.x + moveX else it.y + moveY }.toFloat() }
+    /** Whether the owner's process asks for objects that can be skipped. */
+    val labelled = all.optString("exclude_object") == "1"
+
+    /** The printer's own start and end code is written for its real coordinates, so it is marked to be left alone. */
+    private fun own(key: String) = unescape(all.optString(key)).let { "$OWN\n$it\n$NOT_OWN" }
+
+    /** Some presets hold line breaks as "\\n". The engine turns those into real ones as it reads, and compares after that. */
+    private fun unescape(s: String) = Regex("\\\\(.)", RegexOption.DOT_MATCHES_ALL).replace(s) { when (val c = it.groupValues[1]) { "n" -> "\n"; "r" -> "\r"; else -> c } }
+
+    /**
+     * Moves the finished G-code from the engine's coordinates to the printer's, and names the [copies] in it.
+     * [picture] is what [Preview.block] made, for the top of the file.
+     * False means that something, usually a brim, skirt or support, is printed over the edge of the bed.
+     */
+    fun putBack(from: File, to: File, copies: List<Copy> = emptyList(), picture: String? = null, tower: DoubleArray? = null, sweep: Sweep? = null): Boolean {
+        var x = bed.left; var y = bed.front; var inside = true; var kind = ""; clash = false; grams = emptyList()
+        fun check(l: String) {
+            if (l.length < 4 || l[0] != 'G' || l[1] !in '0'..'3' || l[2] != ' ') return
+            XY.findAll(l.substringBefore(';')).forEach { m -> m.groupValues[2].toDoubleOrNull()?.let { if (m.groupValues[1] == "X") x = it else y = it } }
+            val over = x < bed.left - 0.05 || x > bed.right + 0.05 || y < bed.front - 0.05 || y > bed.back + 0.05
+            val wrong = tower != null && kind != "Skirt" && kind != "Custom" && kind != "" && (x > tower[0] - 0.05 && y > tower[1] - 0.05 && x < tower[2] + 0.05 && y < tower[3] + 0.05) != (kind == "Prime tower")
+            if ((over || wrong) && PRINTS.containsMatchIn(l)) { if (over) inside = false; if (wrong) clash = true }
+        }
+        val area = corners.joinToString(",") { "${num(it.first)}x${num(it.second)}" }
+        var own = false; val seen = HashSet<Int>()
+        to.bufferedWriter().use { w ->
+            val labels = if (copies.isEmpty()) null else Labels(copies) { w.write(it); w.write("\n") }
+            fun write(l: String) { if (!own) { check(l); sweep?.line(l) }; if (labels == null || own) { w.write(l); w.write("\n") } else labels.line(l) }
+            from.bufferedReader().useLines { lines ->
+                for (l in lines) {
+                    if (l.length > 1 && l[0] == 'T' && l[1] in '0'..'9') TOOL.find(l)?.let { seen += it.groupValues[1].toInt() }
+                    if (l.startsWith(";TYPE:")) kind = l.substring(6).trim()
+                    if (l.startsWith(GRAMS)) grams = l.substring(GRAMS.length).split(',').map { it.trim().toDoubleOrNull() ?: 0.0 }
+                    if (l == OWN) { labels?.finish(); own = true; continue }
+                    if (l == NOT_OWN) { own = false; continue }
+                    write(when {
+                        own -> l
+                        moved && l.startsWith("G") && MOVE.containsMatchIn(l) -> l.substringBefore(';').let { XY.replace(it) { m -> m.groupValues[1] + num(m.groupValues[2].toDouble() - if (m.groupValues[1] == "X") moveX else moveY) } + l.substring(it.length) }
+                        moved && l.startsWith("; printable_area = ") -> "; printable_area = $area"
+                        moved && l.startsWith("; bed_shape = ") -> "; bed_shape = $area"
+                        l.startsWith("; machine_start_gcode = ") || l.startsWith("; machine_end_gcode = ") -> l.replace("$OWN\\n", "").replace("\\n$NOT_OWN", "")
+                        l == "; exclude_object = 0" && copies.isNotEmpty() -> "; exclude_object = 1"
+                        else -> l
+                    })
+                    if (picture != null && l == "; HEADER_BLOCK_END") { w.write("\n"); w.write(picture) }
+                }
+            }
+        }
+        if (sweep != null && (sweep.hit || !sweep.whole)) clash = true
+        tools = seen
+        return inside
+    }
+
+    companion object {
+        private const val GRAMS = "; filament used [g] ="
+        private val TOOL = Regex("^T(\\d+)\\s*(;.*)?$")
+        private val PRINTS = Regex(" [XY][^;]* E\\d*\\.?\\d")
+        private const val OWN = "; PRINTER'S OWN CODE"; private const val NOT_OWN = "; END OF PRINTER'S OWN CODE"
+        val GCODE = listOf("machine_start_gcode", "machine_end_gcode", "before_layer_change_gcode", "layer_change_gcode", "change_filament_gcode", "machine_pause_gcode", "template_custom_gcode",
+            "time_lapse_gcode", "printing_by_object_gcode", "change_extrusion_role_gcode", "filament_start_gcode", "filament_end_gcode")
+        private val POSITION = Regex("first_layer_print_|first_layer_center|\\bposition\\[|print_bed_(min|max|size)")
+        private val MOVE = Regex("(?m)^\\s*G[0-3] .*[XY]")
+        private val XY = Regex("(?<= )([XY])(-?[\\d.]+)")
+        private fun num(v: Double) = Labels.num(v)
+    }
+}
+
+object Stl {
+    /** Binary STL says how many triangles it has, at 50 bytes each after an 84 byte start; the text kind opens with "solid". */
+    fun looksRight(head: ByteArray, size: Long): Boolean {
+        if (size > 84 && head.size >= 84) {
+            val n = (0..3).sumOf { (head[80 + it].toLong() and 0xFF) shl (8 * it) }
+            if (n > 0 && abs(size - (84 + n * 50)) <= 512) return true // some programs add a little at the end
+        }
+        return String(head, Charsets.ISO_8859_1).trimStart().startsWith("solid", true) && String(head, Charsets.ISO_8859_1).contains("facet")
+    }
+}
+
+/**
+ * What a slice was made for: whose presets, how many nozzles that printer has and which ones print, counted from 0, with what material,
+ * and the room everything takes up, as x and y from and to and the height.
+ */
+class Cut(val title: String, val preset: String, val nozzles: Int, val with: Map<Int, String>, val room: List<Double>)
+
+/** [each] is the grams for every nozzle, where the engine said. */
+data class Sliced(val seconds: Double, val grams: Double, val metres: Double, val layers: Int, val took: Double, val cut: Cut? = null, val each: List<Double> = emptyList()) {
+    /** What the printer would say about this file. */
+    fun meta(path: String) = cut?.let { c -> Meta(path, estimated = seconds, layers = layers, filamentMm = metres * 1000, filamentG = grams, materials = List(c.nozzles) { c.with[it] ?: c.with.values.first() }, used = List(c.nozzles) { if (it in c.with) (each.getOrNull(it)?.takeIf { c.with.size > 1 } ?: grams).coerceAtLeast(0.01) else 0.0 }) }
+}
+
+sealed interface SliceState {
+    data object Idle : SliceState
+    data class Working(val percent: Int, val stage: String) : SliceState
+    data class Done(val result: Sliced) : SliceState
+    data class Failed(val why: String) : SliceState
+}
+
+/** How a model in several colours is printed. [nozzles] has the nozzle, from 0, for each filament in the file, and [filaments] the preset for each nozzle. */
+data class Colouring(val nozzles: Map<Int, Int> = emptyMap(), val filaments: Map<Int, String> = emptyMap(), val one: Boolean = false)
+
+/** The model on the bench. */
+class Model(val name: String, val mesh: Mesh)
+
+/** Holds the model being prepared, and runs one slice at a time in [SliceService]'s own process. */
+class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainScope()) {
+    val state = MutableStateFlow<SliceState>(SliceState.Idle)
+    val model = MutableStateFlow<Model?>(null)
+    val pose = MutableStateFlow(Pose())
+    /** The model measured the way it is turned. For a moment after a turn it is still the turn before. */
+    val turned = MutableStateFlow<Turned?>(null)
+    val opening = MutableStateFlow(false)
+    /** The nozzle to print with, counted from 0, on a printer with several. Null until one is picked, which prints with the first. */
+    val nozzle = MutableStateFlow<Int?>(null)
+    /** What the owner chose for the colours of this model. The rest follows from what is loaded. */
+    val colouring = MutableStateFlow(Colouring())
+    /** The colours of the slice that is running or done, which stay as they are when a spool is changed. */
+    val sliced = MutableStateFlow<Colouring?>(null)
+    private var cut: Cut? = null
+    private val prefs = ctx.getSharedPreferences("slicing", Context.MODE_PRIVATE)
+    /** Walls and infill, chosen for each model. */
+    val inside = MutableStateFlow(Inside())
+    /** Where the finished slice prints on nothing, if it seems to. Only looked for while supports are off. */
+    val hanging = MutableStateFlow<Hanging?>(null)
+    private var supported = false
+    /** Whether to use supports is chosen for each model. The kind, once chosen, stays. */
+    val supports = MutableStateFlow(kinds())
+    private fun <T> SharedPreferences.kept(name: String, f: SharedPreferences.(String) -> T): T? = "supports $name".let { if (contains(it)) f(it) else null }
+    /** The models that were opened before, the newest first, and which of them is on the bench. */
+    val shelf = Shelf(File(ctx.filesDir, "models")); val recent = MutableStateFlow<List<Kept>>(emptyList())
+    private var here: Kept? = null
+    /** True when the model came back the way it was set up last time. */
+    val again = MutableStateFlow(false)
+    /** The other models on the plate, and where the one on the bench comes among them. */
+    val rest = MutableStateFlow<List<Item>>(emptyList()); val seat = MutableStateFlow(0)
+    private var beside = false
+    /** Whether the models on the plate are printed one after another, on a printer that can. */
+    val byPart = MutableStateFlow(false)
+    fun oneByOne(on: Boolean) { if (on != byPart.value) { cancel(); byPart.value = on; if (on) colouring.value = colouring.value.copy(one = false) } }
+    /** Everything on the plate in order, or null while the one on the bench is still being measured. */
+    fun items(): List<Item>? {
+        val m = model.value ?: return null; val p = pose.value; val t = turned.value?.takeIf { it.turn === p.turn } ?: return null
+        return rest.value.toMutableList().apply { add(seat.value.coerceIn(0, size), Item(m, here, t, p.copy(x = 0.0, y = 0.0))) }
+    }
+    /** Puts another model of the plate on the bench, to change it. What is printed stays the same. */
+    fun turnTo(n: Int) {
+        val all = items() ?: return; if (n == seat.value || n !in all.indices || opening.value) return
+        remember(); val i = all[n]; here = i.kept?.let { k -> recent.value.find { it.id == k.id } ?: k }; turned.value = i.turned; model.value = i.model
+        pose.value = pose.value.let { i.pose.copy(x = it.x, y = it.y) }; seat.value = n; rest.value = all.filterIndexed { j, _ -> j != n }; again.value = false
+    }
+    fun takeOff(n: Int) {
+        if (rest.value.isEmpty() || state.value is SliceState.Working) return
+        if (n == seat.value) turnTo(if (n == 0) 1 else n - 1); if (n == seat.value) return
+        // The choices for the others move along with them.
+        val of = colouring.value; val to = of.nozzles.filterKeys { it != n + 1 }.mapKeys { (k, _) -> if (k > n + 1) k - 1 else k }
+        cancel(); rest.value = rest.value.filterIndexed { j, _ -> j != if (n < seat.value) n else n - 1 }; if (n < seat.value) seat.value -= 1
+        colouring.value = if (rest.value.isEmpty()) Colouring(one = here?.setup?.optBoolean("one") == true) else of.copy(nozzles = to)
+    }
+    private var arrived: Triple<File, String, List<Offer>>? = null
+    val trouble = MutableStateFlow<String?>(null)
+    /** The finished layers, once they have been read back. */
+    val path = MutableStateFlow<Toolpath?>(null)
+    val pathTrouble = MutableStateFlow<String?>(null)
+    private val dir = File(ctx.cacheDir, "slice")
+    val gcode get() = File(dir, SliceService.FINISHED)
+    private var link: ServiceConnection? = null
+    private var job: Job? = null
+    private var turning: Job? = null
+
+    /** The models in the file that arrived last, when there is something to choose or to know first. */
+    val offers = MutableStateFlow<List<Offer>>(emptyList())
+
+    init {
+        scope.launch { recent.value = withContext(Dispatchers.IO) { shelf.all() } }
+        scope.launch { combine(pose, supports, inside, colouring) { _ -> }.collectLatest { delay(700); remember() } }
+    }
+    /** Writes down how the model on the bench is set up, for the next time it is opened. */
+    private fun remember() {
+        val k = here ?: return; val s = Setup(if (rest.value.isEmpty()) pose.value else pose.value.copy(x = 0.0, y = 0.0), supports.value.on, inside.value, if (rest.value.isEmpty()) colouring.value.one else k.setup?.optBoolean("one") == true); val o = if (s.plain) null else s.toJson(); if (o?.toString() == k.setup?.toString()) return
+        here = k.copy(setup = o); scope.launch { recent.value = withContext(Dispatchers.IO) { shelf.set(k.id, o); shelf.all() } }
+    }
+    /** [with] puts it beside what is there. */
+    fun open(k: Kept, with: Boolean = false) = work(with) {
+        val f = File(ctx.cacheDir, "opening"); shelf.file(k).copyTo(f, overwrite = true)
+        val room = File(ctx.cacheDir, "arrived"); offers.value = emptyList(); room.deleteRecursively(); room.mkdirs(); val to = File(room, "file"); if (!f.renameTo(to)) throw java.io.IOException("the phone may be full")
+        val all = Arrivals.look(to, k.fileName, room); arrived = Triple(to, k.fileName, all)
+        (all.getOrNull(k.index) ?: throw NoModel("This model can't be found in its file any more.")).let(::bench)
+    }
+    fun forget(k: Kept) { if (here?.id == k.id) here = null; scope.launch { recent.value = withContext(Dispatchers.IO) { shelf.remove(k.id); shelf.all() } } }
+    fun startFresh() { change { Pose() }; again.value = false; if (rest.value.isNotEmpty()) return; support(supports.value.copy(on = null)); fill(Inside()); colour(Colouring()) }
+    /** Reads this model and puts it on the shelf. Not being able to keep it is no reason not to print it. */
+    private fun bench(o: Offer): Pair<Model, Kept?> {
+        val m = Model(o.name, o.read()); val (f, name, all) = arrived ?: return m to null
+        return m to try { shelf.keep(f, name, all.indexOf(o), o.name, System.currentTimeMillis()) } catch (e: java.io.IOException) { null }
+    }
+    /** After a backup was put back. */
+    fun reload() { supports.value = kinds().copy(on = supports.value.on) }
+    private fun kinds() = Supports(null, prefs.kept("tree") { getBoolean(it, false) }, prefs.kept("bed only") { getBoolean(it, false) }, prefs.kept("angle") { getInt(it, 30) })
+
+    /** Puts the model in this file on the bench, asks through [offers] which one is meant, or says in [trouble] why it can't. */
+    fun open(uri: Uri, with: Boolean = rest.value.isNotEmpty()) = work(with) {
+        val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Model.stl"
+        val f = File(ctx.cacheDir, "opening")
+        (ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("it isn't there any more")).use { Arrivals.copy(it, f, Arrivals.MOST_BYTES) }
+        look(f, name)
+    }
+    /** The same for a file that Nozzlewise fetched itself. It is taken away from where it is. */
+    fun open(f: File, name: String) = work(rest.value.isNotEmpty()) { look(f, name) }
+
+    private fun look(from: File, name: String): Pair<Model, Kept?>? {
+        val room = File(ctx.cacheDir, "arrived"); offers.value = emptyList(); room.deleteRecursively(); room.mkdirs()
+        val f = File(room, "file"); if (!from.renameTo(f)) throw java.io.IOException("the phone may be full")
+        val all = Arrivals.look(f, name, room); arrived = Triple(f, name, all)
+        // A slice that is running is only given up when the owner says so.
+        if (all.size == 1 && all[0].note == null && state.value !is SliceState.Working) return bench(all[0])
+        offers.value = all; return null
+    }
+    fun choose(o: Offer) { if (!opening.value) { offers.value = emptyList(); work(beside) { bench(o) } } }
+    fun chooseNone() { offers.value = emptyList() }
+
+    private fun work(with: Boolean, f: () -> Pair<Model, Kept?>?) {
+        if (opening.value) return
+        opening.value = true; trouble.value = null; beside = with
+        scope.launch {
+            trouble.value = try {
+                withContext(Dispatchers.IO) { f() }?.let { (m, k) ->
+                    val before = if (with) items() else emptyList(); if (before == null && model.value != null) throw NoModel("The model before this one was still being measured. Try again.")
+                    remember(); val was = k?.setup?.let(Setup::from) ?: Setup(); val more = !before.isNullOrEmpty(); val there = pose.value
+                    cancel(); rest.value = before.orEmpty(); seat.value = rest.value.size; here = k; turned.value = null; model.value = m; pose.value = if (more) was.pose.copy(x = there.x, y = there.y) else was.pose; again.value = if (more) was.pose != Pose(turn = was.pose.turn) || !was.pose.turn.none else !was.plain
+                    // On a plate, supports and print settings are for all of it and stay.
+                    if (more && rest.value.size == 1) colouring.value = Colouring(one = !byPart.value)
+                    if (!more) { byPart.value = false; colouring.value = Colouring(one = was.one); supports.value = supports.value.copy(on = was.supports); inside.value = was.inside }
+                    turn()
+                    recent.value = withContext(Dispatchers.IO) { shelf.all() }
+                }
+                null
+            } catch (e: NoModel) { e.message
+            } catch (e: Mesh.TooDetailed) { "This model is too detailed for a phone. Try a simpler version of it."
+            } catch (e: OutOfMemoryError) { "The phone doesn't have enough free memory for this model."
+            } catch (e: java.io.IOException) { "Couldn't open the file: ${e.message}"
+            } catch (e: SecurityException) { "Android wouldn't let Nozzlewise read this file. Copy it to Downloads and choose it there."
+            } finally { opening.value = false }
+        }
+    }
+
+    /** Any change makes an earlier result wrong, so it is dropped. */
+    fun change(f: (Pose) -> Pose) {
+        val was = pose.value; val now = f(was); if (now == was) return
+        cancel(); pose.value = now
+        if (now.turn !== was.turn) turn()
+    }
+    fun support(now: Supports) {
+        if (now == supports.value) return
+        cancel(); supports.value = now
+        prefs.edit().apply { now.tree?.let { putBoolean("supports tree", it) }; now.bedOnly?.let { putBoolean("supports bed only", it) }; now.angle?.let { putInt("supports angle", it) } }.apply()
+    }
+    fun fill(now: Inside) { if (now != inside.value) { cancel(); inside.value = now } }
+    /** Which nozzles were high flow for the slice there is now. */
+    var fitted: List<Boolean>? = null
+
+    fun useNozzle(n: Int?) { if (n != nozzle.value) { cancel(); nozzle.value = n } }
+    fun colour(now: Colouring) { if (now != colouring.value) { cancel(); colouring.value = now } }
+    private fun turn() {
+        val m = model.value ?: return; val t = pose.value.turn
+        turning?.cancel()
+        turning = scope.launch { val r = withContext(Dispatchers.Default) { Turned.of(m.mesh, t) }; if (pose.value.turn === t && model.value === m) turned.value = r }
+    }
+
+    /** [tints] are the colours of the spools by nozzle, where known, for the picture in the file. [with] says how to print the model's colours; null prints it in one. */
+    fun slice(from: JSONObject, preset: String = "", tints: List<Int?> = emptyList(), with: Colouring? = null, plate: Plate? = null) {
+        val colours = with?.nozzles; val all = items() ?: return
+        if (if (plate == null) all.size > 1 else !same(plate.items, all)) return // an older layout
+        if (plate != null && (plate.apart != null) != byPart.value) return
+        val m = plate?.model ?: model.value ?: return; val p = pose.value.let { if (plate == null) it else Pose(x = it.x, y = it.y) }; val t = plate?.turned ?: turned.value ?: return
+        if (state.value is SliceState.Working) return
+        val profile = inside.value.into(supports.value.into(from)); supported = profile.optString("enable_support") == "1"; val picked = nozzle.value ?: 0
+        cancel(); sliced.value = with; state.value = SliceState.Working(0, "Getting the model ready")
+        job = scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    dir.deleteRecursively(); dir.mkdirs()
+                    cut = prepare(dir, m, t, p, profile, preset, tints, colours, picked, plate)
+                }
+            }.onSuccess { state.value = SliceState.Working(0, "Starting the slicer"); start() }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    state.value = SliceState.Failed(if (it is PresetTrouble) it.message!! else "Couldn't get the model ready: ${it.message}")
+                }
+        }
+    }
+
+    /** Lets the owner look at the layers. Without them the result is still good, so a failure here only takes the picture away. */
+    private fun show() {
+        job = scope.launch {
+            try { path.value = withContext(Dispatchers.IO) { Toolpath.read(gcode) } } catch (e: Toolpath.TooDetailed) { pathTrouble.value = "This print has too many lines to draw on a phone. The file itself is fine."
+            } catch (e: OutOfMemoryError) { pathTrouble.value = "The phone doesn't have enough free memory to draw the layers. The file itself is fine."
+            } catch (e: java.io.IOException) { pathTrouble.value = "The layers couldn't be read back: ${e.message}" }
+            // Only a suggestion, so if it can't be worked out nothing is said.
+            val p = path.value; if (p != null && !supported) try { hanging.value = withContext(Dispatchers.Default) { Hanging.of(p) } } catch (e: OutOfMemoryError) { }
+        }
+    }
+
+    /** The process of a slice that was just stopped can take this one down with it, so one that ends before it gets going is tried [again]. */
+    private fun start(again: Boolean = true) {
+        val began = System.currentTimeMillis(); var going = false
+        val replies = Messenger(Handler(Looper.getMainLooper()) { m ->
+            if (link == null) return@Handler true
+            val d = m.data; going = true
+            when (m.what) {
+                SliceService.PROGRESS -> state.value = SliceState.Working(d.getInt("percent"), d.getString("stage").orEmpty())
+                SliceService.DONE -> { stop(); state.value = SliceState.Done(Sliced(d.getDouble("seconds"), d.getDouble("grams"), d.getDouble("metres"), d.getInt("layers"), d.getDouble("took"), cut?.let { c -> Cut(c.title, c.preset, c.nozzles, c.with.filterKeys { it in d.getIntArray("tools")!! }, c.room) }, d.getDoubleArray("each")!!.toList())); show() }
+                SliceService.FAILED -> { stop(); state.value = SliceState.Failed(d.getString("why").orEmpty()) }
+            }
+            true
+        })
+        val c = object : ServiceConnection {
+            override fun onServiceConnected(n: ComponentName, b: IBinder) {
+                if (link !== this) return
+                val m = Message.obtain(null, SliceService.SLICE).apply { replyTo = replies; data = Bundle().apply { putString("dir", dir.path) } }
+                runCatching { Messenger(b).send(m) }.onFailure { onServiceDisconnected(n) }
+            }
+            override fun onServiceDisconnected(n: ComponentName) {
+                if (link !== this) return
+                stop() // or Android would start it again
+                if (again && !going) { job = scope.launch { delay(600); start(false) }; return }
+                state.value = SliceState.Failed(why(began))
+            }
+        }
+        link = c
+        if (!ctx.bindService(Intent(ctx, SliceService::class.java), c, Context.BIND_AUTO_CREATE)) { stop(); state.value = SliceState.Failed("Android wouldn't start the slicer. Try again.") }
+    }
+
+    companion object {
+        private const val PLAIN = 0xF2C14E
+        fun same(a: List<Item>, b: List<Item>) = a.size == b.size && a.zip(b).all { (x, y) -> x.model === y.model && x.turned === y.turned && x.pose == y.pose }
+
+        /** Puts everything [SliceService] needs into [dir]. [profile] is changed where the job needs it. [colours] is the nozzle for each filament of the model, or null for [picked] alone. */
+        fun prepare(dir: File, m: Model, t: Turned, p: Pose, profile: JSONObject, preset: String, tints: List<Int?>, colours: Map<Int, Int>?, picked: Int, plate: Plate? = null): Cut {
+            if (plate != null) { profile.put("print_sequence", if (plate.apart != null) "by object" else "by layer"); if (plate.apart != null && Apart.of(profile) != plate.apart) throw PresetTrouble("The settings changed meanwhile. Try again.") }
+            val f = SliceProfile(profile.toString()); f.trouble?.let { throw PresetTrouble(it) }
+            val at = Placed.of(t, p, f.bed); at.trouble?.let { throw PresetTrouble(it) }
+            val tool = if (f.nozzleCount > 1) picked.coerceIn(0, f.nozzleCount - 1) else 0; val make = m.mesh.make
+            val plan = make?.filaments?.associateWith { n -> (colours?.get(n) ?: tool).coerceIn(0, f.nozzleCount - 1) }.orEmpty(); val tools = plan.values.toSet().ifEmpty { setOf(tool) }
+            val tower = if (tools.size > 1 && plate?.apart == null) Tower.of(profile, at, f.bed, tools.size, profile.optString("enable_support") == "1") ?: throw PresetTrouble(Tower.NO_ROOM) else null
+            tower?.into(profile, f.nozzleCount, f.place(listOf(Spot(tower.x, tower.y))))
+            // A plain model in one colour goes the way it always has.
+            val parts = make?.takeIf { it.cuts || tools.size > 1 }; val file = if (parts != null || plate != null) "model.3mf" else "model.stl"
+            if (plate != null) plate.write(File(dir, file), plate.items.indices.map { plan[it + 1] ?: tool }) else if (parts != null) parts.write(File(dir, file), t, p.percent, plan) else m.mesh.write(File(dir, file), t, p.percent)
+            // A print without its picture is still a good print.
+            try {
+                val drawn = make?.drawn?.takeIf { tools.size > 1 }
+                val colour = if (drawn != null) make.filaments.map { n -> plan.getValue(n).let(tints::getOrNull) ?: make.colour(n) ?: PLAIN } else listOf(tints.getOrNull(tool) ?: PLAIN)
+                File(dir, SliceService.PICTURE).writeText(Preview.of(drawn?.xyz ?: m.mesh.xyz, t, p.percent / 100, at.spots, drawn?.tone, colour).block(Preview.sizes(profile.optString("thumbnails"))))
+            } catch (e: OutOfMemoryError) { File(dir, SliceService.PICTURE).delete() }
+            File(dir, "profile.json").writeText(profile.toString())
+            File(dir, "place.json").writeText(JSONObject().put("model", file).put("nozzles", JSONArray(tools.sorted())).put("size", JSONArray(at.size.toList())).put("spots", JSONArray(at.spots.map { JSONArray(listOf(it.x, it.y)) }))
+                .put("copies", JSONArray((plate?.copies(at.spots[0]) ?: Copy.all(m.name, t, p, at)).map { it.toJson() })).apply { tower?.let { put("tower", JSONArray(it.room.toList())) }; plate?.apart?.let { put("apart", JSONArray(listOf(it.radius, it.rod))) } }.toString())
+            val room = listOf(at.spots.minOf { it.x }, at.spots.maxOf { it.x } + at.size[0], at.spots.minOf { it.y }, at.spots.maxOf { it.y } + at.size[1], at.size[2]); val r = tower?.room
+            return Cut(m.name.substringBeforeLast('.'), preset, f.nozzleCount, tools.sorted().associateWith { n -> profile.optJSONArray("filament_type")?.strings()?.getOrNull(n) ?: profile.optString("filament_type") },
+                if (r == null) room else listOf(minOf(room[0], r[0]), maxOf(room[1], r[2]), minOf(room[2], r[1]), maxOf(room[3], r[3]), room[4]))
+        }
+    }
+
+    /** What Android says ended the slicing process. */
+    private fun why(since: Long): String {
+        val end = if (Build.VERSION.SDK_INT >= 30) runCatching {
+            ctx.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(ctx.packageName, 0, 5).find { it.processName.endsWith(":slicer") && it.timestamp >= since }
+        }.getOrNull() else null
+        return if (end?.reason == ApplicationExitInfo.REASON_LOW_MEMORY) "The phone ran out of memory for this model. Close other apps and try again, or use a simpler model."
+        else "The slicer stopped unexpectedly" + (end?.description?.let { " ($it)" } ?: "") + ". Print watching isn't affected."
+    }
+
+    fun cancel() { job?.cancel(); stop(); sliced.value = null; path.value = null; pathTrouble.value = null; hanging.value = null; state.value = SliceState.Idle }
+
+    /** Letting go of the service ends its process, and with it the slice and all its memory. */
+    private fun stop() { link?.let { link = null; runCatching { ctx.unbindService(it) } } }
+}
+
+/**
+ * Slices in a process of its own ("android:process" in the manifest): the engine needs a lot of memory and can crash,
+ * and neither may stop print watching. The process serves one slice and then ends, so nothing piles up.
+ */
+class SliceService : Service() {
+    private val inbox by lazy {
+        Messenger(Handler(Looper.getMainLooper()) { m ->
+            if (m.what == SLICE) { val to = m.replyTo; val dir = File(m.data.getString("dir")!!); Thread(null, { run(dir, to) }, "slice", 16L shl 20).start() }
+            true
+        })
+    }
+
+    override fun onBind(intent: Intent): IBinder = inbox.binder
+    override fun onDestroy() { super.onDestroy(); Process.killProcess(Process.myPid()) }
+
+    private fun run(dir: File, to: Messenger) {
+        fun tell(what: Int, fill: Bundle.() -> Unit) { runCatching { to.send(Message.obtain(null, what).apply { data = Bundle().apply(fill) }) } }
+        fun fail(why: String) = tell(FAILED) { putString("why", why) }
+        runCatching {
+            if (!NativeLibrary.isLoaded) return fail("The slicer can't run on this device. It needs a 64-bit ARM phone.")
+            val began = System.nanoTime()
+            val engine = NativeLibrary()
+            val profile = File(dir, "profile.json")
+            val p = SliceProfile(profile.readText())
+            p.trouble?.let { return fail(it) }
+            val ready = File(dir, "engine.json"); ready.writeText(p.forEngine())
+            val place = JSONObject(File(dir, "place.json").readText()); val size = place.getJSONArray("size").doubles(); val tools = place.getJSONArray("nozzles").doubles().map { it.toInt() }.toSet()
+            val file = place.getString("model")
+            if (!engine.loadModel(File(dir, file).path)) return fail("The slicer couldn't read this model. It may be damaged.")
+            val m = engine.getModelInfo() ?: return fail("The slicer couldn't measure this model.")
+            // A model the engine read differently would be put, and labelled, in the wrong place.
+            if (listOf(m.sizeX, m.sizeY, m.sizeZ).zip(size).any { (a, b) -> abs(a - b) > 0.05 + b / 1000 }) return fail("The slicer measured this model differently from Nozzlewise. The file may be damaged.")
+            val spots = place.getJSONArray("spots").let { a -> List(a.length()) { i -> a.getJSONArray(i).let { Spot(it.getDouble(0), it.getDouble(1)) } } }
+            if (!engine.setModelInstances(p.place(spots))) return fail("The slicer couldn't place this model on the bed.")
+            if (!engine.loadProfile(ready.path)) return fail("The slicer didn't accept the printer profile.")
+            // In a 3MF, every part already says which nozzle it is for.
+            val tool = tools.first()
+            if (tool > 0 && file == "model.stl" && !(engine.nativeSetVolumeExtruder(0, 0, tool + 1) && engine.nativeGetVolumeExtruder(0, 0) == tool + 1)) return fail("The slicer couldn't use nozzle ${tool + 1}.")
+            engine.progressListener = { percent, stage -> tell(PROGRESS) { putInt("percent", percent); putString("stage", stage) } }
+            val r = engine.slice(p.config())
+            if (r == null || !r.success) return fail(r?.errorMessage?.ifBlank { null }?.let { if ("printable volume" in it) OVER else if ("collisions" in it) CLOSE else if ("empty initial layer" in it) FLOATS else it } ?: "The slicer gave no reason.")
+            val made = File(dir, "output.gcode"); val finished = File(dir, FINISHED)
+            val sweep = place.optJSONArray("apart")?.doubles()?.let { (r, rod) -> Sweep(place.getJSONArray("copies").objects().map(Copy::from), r, rod) }
+            val inside = p.putBack(made, finished, if (p.labelled) place.getJSONArray("copies").objects().map(Copy::from) else emptyList(), File(dir, PICTURE).takeIf { it.exists() }?.readText(), place.optJSONArray("tower")?.doubles()?.toDoubleArray(), sweep); made.delete()
+            if (!inside) { finished.delete(); return fail(OVER) }
+            // Another nozzle would be hot for another filament, so this is never taken on trust.
+            if (p.nozzleCount > 1 && (p.tools.isEmpty() || !tools.containsAll(p.tools))) { finished.delete(); return fail("The slicer made a file for nozzle ${p.tools.sorted().joinToString { "${it + 1}" }.ifEmpty { "?" }} instead of nozzle ${tools.sorted().joinToString { "${it + 1}" }}, so it was thrown away.") }
+            if (p.clash) { finished.delete(); return fail(if (sweep != null) CLOSE else "The model and the tower beside it would touch. Move the model a little, or turn supports off, and slice again.") }
+            tell(DONE) {
+                putDouble("seconds", r.estimatedTimeSeconds.toDouble()); putDouble("grams", r.estimatedFilamentGrams.toDouble()); putDouble("metres", r.estimatedFilamentMm / 1000.0)
+                putInt("layers", r.totalLayers); putIntArray("tools", (if (p.nozzleCount > 1) p.tools else tools).toIntArray()); putDoubleArray("each", p.grams.toDoubleArray()); putDouble("took", (System.nanoTime() - began) / 1e9)
+            }
+        }.onFailure { fail("The slicer stopped: ${it.message ?: it.javaClass.simpleName}") }
+    }
+
+    companion object {
+        private const val FLOATS = "Almost nothing of this model touches the bed, so the first layer would be empty. Lay it on a flat face, turn it, or turn supports on."
+        private const val CLOSE = "The print head would come too close to a model that is already finished. Print these layer by layer, or take one off."
+        private const val OVER = "Something would be printed over the edge of the bed, probably the brim, skirt or supports around the model. Move the model further in, or make it smaller."
+        const val PICTURE = "picture.txt"
+        const val SLICE = 1; const val PROGRESS = 2; const val DONE = 3; const val FAILED = 4; const val FINISHED = "finished.gcode"
+    }
+}

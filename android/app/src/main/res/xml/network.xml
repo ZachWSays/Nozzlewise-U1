@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Klipper speaks plain HTTP. Every request goes to the in-app proxy on loopback and then through Tailscale's encrypted tunnel. -->
+<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>

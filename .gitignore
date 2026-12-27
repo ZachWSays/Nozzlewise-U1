@@ -1,0 +1,14 @@
+# Never upload the signing key or its password
+*.jks
+*.keystore
+signing*.properties
+# Private or made by a build
+local.properties
+.gradle/
+build/
+build-u1/
+*.apk
+.kotlin/
+.idea/
+.claude/
+.DS_Store

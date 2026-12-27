@@ -1,0 +1,13 @@
+-keep class go.** { *; }
+-keep class tailnet.** { *; }
+-keep class ai.onnxruntime.** { *; }
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-keep class com.u1.slicer.** { *; }
+-dontwarn com.jcraft.jsch.**
+-dontwarn org.ietf.jgss.**
+-dontwarn org.newsclub.**
+-dontwarn com.sun.jna.**
+-dontwarn org.apache.logging.**
+-dontwarn org.slf4j.**

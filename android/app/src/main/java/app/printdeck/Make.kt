@@ -1,0 +1,216 @@
+package app.printdeck
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedWriter
+import java.io.File
+import java.io.OutputStreamWriter
+import java.nio.FloatBuffer
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.tan
+
+/** What a shape in a model is for, with the word Bambu Studio and Orca have for it. A zone isn't printed itself: what is inside it gets its colour. */
+enum class Role(val word: String) { Solid("normal_part"), Cut("negative_part"), Zone("modifier_part") }
+
+/** One shape as its file has it, placed by [at]: three rows of a turn, then the shift. [filament] counts from 1, as files do. [paint] is for each triangle, see [Paint]. */
+class Piece(val role: Role, val filament: Int, val xyz: FloatArray, val corners: IntArray, val paint: Array<String?>?, val at: DoubleArray) {
+    val mirrored get() = at.let { m -> m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]) < 0 }
+    companion object { /** As the file has it. */ val HERE = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0) }
+}
+
+/** What a model is made of, when that is more than one plain shape in one colour. [named] holds the colours the file gives its filaments. */
+class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn? = null) {
+    val cuts = pieces.any { it.role == Role.Cut }
+    /** The filaments the model uses, by their number in the file. */
+    val filaments: List<Int> = if (given != null) (1..given.tone.max() + 1).toList() else pieces.filter { it.role != Role.Cut }.flatMap { p -> p.paint?.toSet()?.filterNotNull()?.flatMap(Paint::filaments)?.filter { it > 0 }.orEmpty() + p.filament }.distinct().sorted()
+    fun colour(filament: Int) = named.getOrNull(filament - 1)
+    /** The model to draw in its colours. */
+    val drawn: Drawn by lazy { given ?: Drawn.of(this) }
+
+    /** Writes the model as the pose wants it, with its lower corner at zero, and [nozzles] (from 0) in place of the file's filaments. Nothing else from the file goes along. */
+    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>) = write(to, listOf(Put("model", pieces, t, percent / 100, listOf(Spot(0.0, 0.0))) { nozzles[it] ?: 0 }))
+
+    /** One object in the engine's file: its pieces, turned and scaled, once at each of [spots]. */
+    class Put(val name: String, val pieces: List<Piece>, val turned: Turned, val scale: Double, val spots: List<Spot>, val tool: (Int) -> Int)
+
+    companion object {
+        fun write(to: File, puts: List<Put>) {
+        val first = IntArray(puts.size); var n = 1; puts.forEachIndexed { i, p -> first[i] = n; n += p.pieces.size + 1 }
+        fun whole(i: Int) = first[i] + puts[i].pieces.size
+        ZipOutputStream(to.outputStream().buffered(1 shl 16)).use { z ->
+            z.setLevel(Deflater.BEST_SPEED)
+            fun file(name: String, f: BufferedWriter.() -> Unit) { z.putNextEntry(ZipEntry(name)); BufferedWriter(OutputStreamWriter(z, Charsets.UTF_8), 1 shl 16).apply { f(); flush() }; z.closeEntry() }
+            file("[Content_Types].xml") { write("""<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>""") }
+            file("_rels/.rels") { write("""<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>""") }
+            file("3D/3dmodel.model") {
+                // The engine only reads parts and paint from files that say they come from Bambu Studio.
+                write("""<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-01.10.00.00</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><resources>""")
+                puts.forEachIndexed { o, u -> val pieces = u.pieces; val whole = whole(o)
+                pieces.forEachIndexed { i, p -> shape(first[o] + i, p, u.turned, u.scale) { u.tool(it) + 1 } }
+                write("<object id=\"$whole\" type=\"model\"><components>")
+                pieces.forEachIndexed { i, p -> write("<component objectid=\"${first[o] + i}\" transform=\"${if (p.mirrored) "-1" else "1"} 0 0 0 1 0 0 0 1 0 0 0\"/>") }
+                write("</components></object>") }
+                write("</resources><build>")
+                puts.forEachIndexed { o, u -> u.spots.forEach { s -> write("<item objectid=\"${whole(o)}\" transform=\"1 0 0 0 1 0 0 0 1 ${Labels.num(s.x)} ${Labels.num(s.y)} 0\" printable=\"1\"/>") } }
+                write("</build></model>")
+            }
+            file("Metadata/model_settings.config") {
+                write("<?xml version=\"1.0\" encoding=\"UTF-8\"?><config>"); puts.forEachIndexed { o, u -> val pieces = u.pieces; fun nozzle(f: Int) = u.tool(f) + 1
+                write("<object id=\"${whole(o)}\"><metadata key=\"name\" value=\"${u.name}\"/><metadata key=\"extruder\" value=\"${nozzle(pieces.first { it.role == Role.Solid }.filament)}\"/>")
+                pieces.forEachIndexed { i, p -> write("<part id=\"${first[o] + i}\" subtype=\"${p.role.word}\"><metadata key=\"name\" value=\"part\"/><metadata key=\"matrix\" value=\"${if (p.mirrored) "-1" else "1"} 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\"/><metadata key=\"extruder\" value=\"${nozzle(p.filament)}\"/></part>") }
+                write("</object>") }
+                write("<plate><metadata key=\"plater_id\" value=\"1\"/>")
+                puts.forEachIndexed { o, u -> u.spots.indices.forEach { write("<model_instance><metadata key=\"object_id\" value=\"${whole(o)}\"/><metadata key=\"instance_id\" value=\"$it\"/></model_instance>") } }
+                write("</plate></config>")
+            }
+        }
+    }
+
+    /** Points in the same place become one: the engine follows a surface from triangle to triangle by the points they share. */
+    private fun BufferedWriter.shape(id: Int, p: Piece, t: Turned, k: Double, nozzle: (Int) -> Int) {
+        val n = p.xyz.size / 3; val v = FloatArray(n * 3); val flip = if (p.mirrored) -1f else 1f // turned back by the component, so that paint still fits its triangles
+        for (i in 0 until n) {
+            val (x, y, z) = p.point(i); val m = t.turn
+            v[3 * i] = ((m.x(x, y, z) - t.low[0]) * k).toFloat() * flip + 0f; v[3 * i + 1] = ((m.y(x, y, z) - t.low[1]) * k).toFloat() + 0f; v[3 * i + 2] = ((m.z(x, y, z) - t.low[2]) * k).toFloat() + 0f
+        }
+        val size = Integer.highestOneBit(max(16, n * 2)) * 2; val table = IntArray(size) { -1 }; val same = IntArray(n); val number = IntArray(n); var kept = 0
+        write("<object id=\"$id\" type=\"model\"><mesh><vertices>")
+        for (i in 0 until n) {
+            var h = v[3 * i].toRawBits() * 73856093 xor v[3 * i + 1].toRawBits() * 19349663 xor v[3 * i + 2].toRawBits() * 83492791; h = (h xor (h ushr 15)) and size - 1
+            while (table[h].let { it >= 0 && (v[3 * it] != v[3 * i] || v[3 * it + 1] != v[3 * i + 1] || v[3 * it + 2] != v[3 * i + 2]) }) h = h + 1 and size - 1
+            if (table[h] < 0) { table[h] = i; number[i] = kept++; write("<vertex x=\"${v[3 * i]}\" y=\"${v[3 * i + 1]}\" z=\"${v[3 * i + 2]}\"/>") }
+            same[i] = number[table[h]]
+        }
+        write("</vertices><triangles>")
+        val painted = HashMap<String, String>()
+        for (f in 0 until p.corners.size / 3) {
+            val a = same[p.corners[3 * f]]; val b = same[p.corners[3 * f + 1]]; val c = same[p.corners[3 * f + 2]]; if (a == b || b == c || a == c) continue
+            write("<triangle v1=\"$a\" v2=\"$b\" v3=\"$c\"")
+            p.paint?.get(f)?.let { s -> painted.getOrPut(s) { Paint.mapped(s) { if (it == 0) 0 else nozzle(it) } } }?.takeIf { it.isNotEmpty() }?.let { write(" paint_color=\"$it\"") }
+            write("/>")
+        }
+        write("</triangles></mesh></object>")
+    }
+    }
+}
+
+fun Piece.point(i: Int): Triple<Double, Double, Double> {
+    val x = xyz[3 * i]; val y = xyz[3 * i + 1]; val z = xyz[3 * i + 2]
+    return Triple(x * at[0] + y * at[3] + z * at[6] + at[9], x * at[1] + y * at[4] + z * at[7] + at[10], x * at[2] + y * at[5] + z * at[8] + at[11])
+}
+
+/**
+ * What was painted on one triangle, as Orca, Bambu Studio and PrusaSlicer write it: a tree in hexadecimal digits, read from the end. The low two bits of
+ * a digit say how many sides are halved. With none, the high two bits are the filament, 0 for the part's own, and 3 means the next digit has it, less 3.
+ * Otherwise they are the side to start from, and the smaller triangles follow, the last first. See TriangleSelector.cpp in OrcaSlicer.
+ */
+object Paint {
+    private class Bad : Exception()
+    private class Digits(val s: String) {
+        var i = s.length; fun next() = if (i == 0) throw Bad() else Character.digit(s[--i], 16).also { if (it < 0) throw Bad() }
+        fun leaf(code: Int) = if (code shr 2 < 3) code shr 2 else next().let { if (it == 15) next() + 18 else it + 3 }
+    }
+    /** Every filament in [s], with 0 for the part's own. Paint that can't be read counts as none. */
+    fun filaments(s: String): Set<Int> = try { val d = Digits(s); val out = HashSet<Int>(); var left = 1; while (left > 0) { val c = d.next(); left--; if (c and 3 == 0) out += d.leaf(c) else left += (c and 3) + 1 }; out } catch (e: Bad) { emptySet() }
+
+    /** The same paint with other filaments. */
+    fun mapped(s: String, to: (Int) -> Int): String = try {
+        val d = Digits(s); val out = StringBuilder(); var left = 1
+        while (left > 0) { val c = d.next(); left--; if (c and 3 != 0) { left += (c and 3) + 1; out.append(DIGITS[c]) } else { val f = to(d.leaf(c)); if (f < 3) out.append(DIGITS[f shl 2]) else out.append('C').append(DIGITS[f - 3]) } }
+        out.reverse().toString()
+    } catch (e: Bad) { "" }
+    private const val DIGITS = "0123456789ABCDEF"
+
+    /** Calls [leaf] with each small triangle, nine numbers, and its filament. */
+    fun split(s: String, triangle: DoubleArray, leaf: (DoubleArray, Int) -> Unit) {
+        val d = Digits(s); var steps = 0
+        fun go(t: DoubleArray) {
+            val c = d.next(); val sides = c and 3; if (sides == 0) return leaf(t, d.leaf(c)); if (++steps > 100_000) throw Bad()
+            val from = if (sides == 3) 0 else c shr 2; if (from > 2) throw Bad()
+            fun corner(i: Int) = DoubleArray(3) { t[3 * ((from + i) % 3) + it] }
+            fun half(p: DoubleArray, q: DoubleArray) = DoubleArray(3) { (p[it] + q[it]) / 2 }
+            val a = corner(0); val b = corner(1); val e = corner(2)
+            val parts = when (sides) {
+                1 -> half(b, e).let { m -> listOf(a + b + m, m + e + a) }
+                2 -> { val m = half(a, b); val n = half(e, a); listOf(a + m + n, m + b + n, b + e + n) }
+                else -> { val m = half(a, b); val n = half(b, e); val o = half(e, a); listOf(a + m + o, m + b + n, n + e + o, m + n + o) }
+            }
+            for (i in parts.indices.reversed()) go(parts[i])
+        }
+        try { go(triangle) } catch (e: Bad) { }
+    }
+}
+
+/** Triangles to draw, with the place in [Make.filaments] of each one's colour. Painted ones are cut up as the paint is, so there can be more of them than in the model. */
+class Drawn(val xyz: FloatBuffer, val tone: ByteArray) {
+    companion object {
+        private const val MOST = 1_500_000
+        fun of(m: Make): Drawn {
+            val place = m.filaments.withIndex().associate { (i, f) -> f to i.toByte() }; val solid = m.pieces.filter { it.role == Role.Solid }; val counts = HashMap<String, Int>()
+            // Paint so fine that there would be too much to draw is shown by its triangle's first colour.
+            fun leaves(s: String) = counts.getOrPut(s) { var n = 0; Paint.split(s, DoubleArray(9)) { _, _ -> n++ }; n }
+            var all = 0L; for (p in solid) for (f in 0 until p.corners.size / 3) all += p.paint?.get(f)?.let { max(1, leaves(it)) } ?: 1
+            val plain = solid.sumOf { it.corners.size / 3 }; val fine = all <= max(MOST, plain); val n = if (fine) all.toInt() else plain
+            val xyz = Mesh.room(n * 9); val tone = ByteArray(n); var at = 0; val t = DoubleArray(9)
+            for (p in solid) for (f in 0 until p.corners.size / 3) {
+                for (c in 0..2) p.point(p.corners[3 * f + c]).let { (x, y, z) -> t[3 * c] = x; t[3 * c + 1] = y; t[3 * c + 2] = z }
+                fun put(q: DoubleArray, filament: Int) { for (v in q) xyz.put(v.toFloat()); tone[at++] = place[if (filament == 0) p.filament else filament] ?: 0 }
+                val s = p.paint?.get(f)
+                if (s == null || leaves(s) == 0) put(t, 0) else if (fine) Paint.split(s, t, ::put) else put(t, Paint.filaments(s).firstOrNull { it > 0 } ?: 0)
+            }
+            return Drawn(xyz.apply { rewind() }, tone)
+        }
+    }
+}
+
+/**
+ * The block printed beside a model in several colours, where each nozzle gets its filament flowing before it goes to the model. [x] and [y] are its
+ * lower left corner in the printer's own millimetres, and [room] is what is kept free for it with its brim: from x, y, to x, y.
+ */
+class Tower(val x: Double, val y: Double, val room: DoubleArray) {
+    /** Tells the engine about it. [at] is the same place in the engine's coordinates. */
+    fun into(p: JSONObject, nozzles: Int, at: FloatArray): JSONObject = p.put("enable_prime_tower", "1").put("wipe_tower_rotation_angle", "0").put("print_sequence", "by layer")
+        // Newer presets ask for a ribbed tower, whose size isn't known here. The cone keeps a tall one steady too.
+        .apply { if (optString("wipe_tower_wall_type") == "rib") { put("wipe_tower_wall_type", "cone"); if (first("wipe_tower_cone_angle", 0.0) <= 0) put("wipe_tower_cone_angle", "15") } }
+        .put("wipe_tower_x", JSONArray(List(nozzles) { "${at[0]}" })).put("wipe_tower_y", JSONArray(List(nozzles) { "${at[1]}" }))
+
+    companion object {
+        const val NO_ROOM = "There's no room beside the model for the tower that gets each nozzle flowing. Move the model towards a corner, make it smaller, print fewer copies, or print it in one colour."
+        private const val APART = 8.0
+        private fun JSONObject.first(k: String, other: Double) = (optJSONArray(k)?.optString(0) ?: optString(k)).trimEnd('%').toDoubleOrNull() ?: other
+
+        /** How wide and deep it gets, without its brim, worked out as the engine's WipeTower2.cpp does. */
+        fun size(p: JSONObject, colours: Int, height: Double): Pair<Double, Double> {
+            val wide = p.first("prime_tower_width", 60.0); val line = p.first("nozzle_diameter", 0.4) * 1.25; val inner = wide - 3 * line
+            val layer = min(p.first("layer_height", 0.2), p.first("initial_layer_print_height", 0.2)); val area = layer * (line - layer * (1 - Math.PI / 4))
+            val each = ((p.first("prime_volume", 45.0) / area / inner).toInt() + 2) * line * p.first("wipe_tower_extra_spacing", 100.0) / 100
+            val deep = (colours - 1) * each + 2 * line
+            // It stands on a cone that is wider the taller it gets.
+            val r = tan(Math.toRadians(p.first("wipe_tower_cone_angle", 0.0) / 2)) * height; val w = 0.66 * wide; val across = hypot(w / 2, deep / 2)
+            val stretch = if (r > across) { val s = (r - across) * 0.5 * deep / across; (w / 2 + s * w / deep + s * deep / w) / (w / 2) } else 1.0
+            return max(wide, 2 * r * stretch) to max(deep, 2 * r)
+        }
+
+        /** The nearest free place to the model, or null when the bed has none. */
+        fun of(p: JSONObject, at: Placed, bed: Bed, colours: Int, supports: Boolean): Tower? {
+            val wide = p.first("prime_tower_width", 60.0); val (w, d) = size(p, colours, at.size[2]); val brim = p.first("prime_tower_brim_width", 3.0).let { if (it < 0) 8.0 else it } + 1
+            val rw = w + 2 * brim; val rd = d + 2 * brim
+            val side = APART + (if (supports) 6 else 0) + if (p.optString("brim_type").let { it == "no_brim" || it.isEmpty() }) 0.0 else p.first("brim_width", 0.0)
+            val x0 = at.spots.minOf { it.x } - side; val x1 = at.spots.maxOf { it.x } + at.size[0] + side; val y0 = at.spots.minOf { it.y } - side; val y1 = at.spots.maxOf { it.y } + at.size[1] + side
+            // The start code cleans the nozzle along the front edge.
+            val left = bed.left + 2; val right = bed.right - 2 - rw; val front = bed.front + 12; val back = bed.back - 2 - rd; if (right < left || back < front) return null
+            fun steps(a: Double, b: Double, also: List<Double>) = generateSequence(a) { it + 5 }.takeWhile { it < b }.toList() + b + also.filter { it in a..b }
+            val spot = steps(left, right, listOf(x0 - rw, x1)).flatMap { x -> steps(front, back, listOf(y0 - rd, y1)).map { y -> x to y } }
+                .filter { (x, y) -> x + rw <= x0 + 1e-6 || x >= x1 - 1e-6 || y + rd <= y0 + 1e-6 || y >= y1 - 1e-6 }
+                .minByOrNull { (x, y) -> hypot(x + rw / 2 - (x0 + x1) / 2, y + rd / 2 - (y0 + y1) / 2) } ?: return null
+            val deep = (d - deepest(p, colours)) / 2
+            return Tower(spot.first + brim + (w - wide) / 2, spot.second + brim + deep, doubleArrayOf(spot.first, spot.second, spot.first + rw, spot.second + rd))
+        }
+        private fun deepest(p: JSONObject, colours: Int) = size(p, colours, 0.0).second
+    }
+}

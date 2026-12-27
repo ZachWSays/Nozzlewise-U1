@@ -1,1 +1,44 @@
-# Nozzlewise-U1
+# Nozzlewise for U1
+
+An Android app to watch, control and print to a Snapmaker U1 from your phone. It works at home over Wi-Fi without an account, on the printer's own firmware.
+
+Not made by or connected with Snapmaker.
+
+## Install
+
+1. On an Android phone (Android 8 or newer, 64-bit ARM), download the `.apk` file from the newest [release](https://github.com/ZachWSays/Nozzlewise-U1/releases) and open it. Allow installing from that source when Android asks.
+2. Switch the U1 on and connect the phone to the same Wi-Fi.
+3. Open the app and tap **Find my printer**, then **Connect**.
+
+Nozzlewise tells you when there is a new version.
+
+## What it does
+
+- Shows the camera, progress, temperatures and what is loaded in each nozzle.
+- Pauses, resumes and cancels prints, moves the printer, sets temperatures, fans and the light.
+- Tells you when a print finishes, pauses or goes wrong. Everything is checked on the phone; nothing goes through a server of ours.
+- Slices STL and 3MF files on the phone with OrcaSlicer's presets for the U1, several colours included. You can also import your own printer from Orca.
+- Knows whether each nozzle is standard or high flow, and slices for it.
+
+## Away from home
+
+This is optional. The app can install [Tailscale](https://tailscale.com), a free private connection, on the printer. Open **Settings**, then **Remote access**, and follow the steps there. You need the printer's Root Access for a minute, which is under Settings, Maintenance on its screen.
+
+This changes the printer's software. A firmware update removes it, and you can install it again. **Remove from the printer** undoes all of it. What is installed is in `android/app/src/u1/assets/remote/nozzlewise.sh`; the Tailscale program comes from Tailscale's own site and is checked before use.
+
+On paxx12's extended firmware, the app switches on the Tailscale that firmware already has.
+
+## Build
+
+You need JDK 21 and the Android SDK.
+
+```bash
+cd android
+./gradlew :app:testReleaseUnitTest :app:assembleRelease
+```
+
+Without a `signing-u1.properties` file the result is signed with your own debug key, so it can't update an app from the releases page. `./build-tailnet.sh` rebuilds the Tailscale library in `android/app/libs`.
+
+## Licence
+
+AGPL-3.0, see `LICENSE`. Parts by others are listed in `licenses/`. The slicing engine is [Your One Slicer for Android](https://github.com/taylormadearmy/u1-slicer-for-android), built on Snapmaker Orca and OrcaSlicer. The camera check uses the [PrintGuard](licenses/PrintGuard-models.md) model.

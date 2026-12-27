@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.PrintDeck" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+    </style>
+    <color name="ink">#1E1429</color>
+    <color name="tan">#E4CDA4</color>
+</resources>

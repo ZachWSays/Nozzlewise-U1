@@ -1,0 +1,355 @@
+package app.printdeck
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.BufferedSink
+import okio.source
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class Unauthorized : IOException("Moonraker refused this phone")
+class ApiError(val code: Int, message: String) : IOException(message)
+
+/** [h264] and [mjpeg] are live streams to try, best first; [snapshot] always works. */
+data class Webcam(val name: String, val snapshot: String, val flipH: Boolean, val flipV: Boolean, val rotation: Int, val h264: String? = null, val mjpeg: String? = null) {
+    /** The U1's own touchscreen, which the extended firmware offers as if it were a camera. Fine to look at, useless for judging a print. */
+    val screen get() = "/screen/" in snapshot
+    val label get() = if (screen) "Printer screen" else pretty(name)
+}
+data class GFile(val path: String, val modified: Double, val size: Long)
+data class ConsoleLine(val text: String, val command: Boolean, val time: Double)
+
+/** Client for one printer's Moonraker API. */
+class Moonraker(private val p: Printer, private val http: () -> OkHttpClient) {
+    private var objects: List<String>? = null
+    private var meta: Meta? = null
+    private var metaTried = ""
+    var macros: List<String> = emptyList(); private set
+    var isU1 = false; private set
+    /** Lights that have only a white channel, such as the U1's chamber light. */
+    var whiteOnly: Set<String> = emptySet(); private set
+    /** Lights with a separate white channel next to the colours. */
+    var withWhite: Set<String> = emptySet(); private set
+
+    private fun url(path: String, vararg q: Pair<String, String>): HttpUrl =
+        (p.base + path).toHttpUrl().newBuilder().apply { q.forEach { addQueryParameter(it.first, it.second) } }.build()
+
+    private suspend fun call(req: Request.Builder, slow: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
+        if (p.apiKey.isNotBlank()) req.header("X-Api-Key", p.apiKey)
+        val c = if (slow) http().newBuilder().readTimeout(10, TimeUnit.MINUTES).build() else http()
+        c.newCall(req.build()).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            if (r.header("X-PrintDeck-Unreachable") != null) throw IOException(text)
+            val o = runCatching { JSONObject(text) }.getOrNull()
+            if (r.code == 401) throw Unauthorized()
+            if (!r.isSuccessful) throw ApiError(r.code, o?.optJSONObject("error")?.str("message")?.let(::readable) ?: "The printer answered ${r.code}")
+            o ?: throw ApiError(r.code, "Unexpected answer from the printer")
+        }
+    }
+
+    private suspend fun get(path: String, vararg q: Pair<String, String>) = call(Request.Builder().url(url(path, *q)))
+    private suspend fun post(path: String, vararg q: Pair<String, String>, body: JSONObject = JSONObject(), slow: Boolean = false) =
+        call(Request.Builder().url(url(path, *q)).post(body.toString().toRequestBody(JSON)), slow)
+
+    /** One full reading of the printer. */
+    suspend fun poll(): Snapshot {
+        val names = objects ?: try {
+            get("/printer/objects/list").getJSONObject("result").getJSONArray("objects").strings().also { list ->
+                objects = list
+                macros = list.filter { it.startsWith("gcode_macro ") }.map { it.removePrefix("gcode_macro ") }.filterNot { it.startsWith("_") }.sorted()
+                isU1 = "machine_state_manager" in list && "print_task_config" in list
+                // The U1's own light is white only (lava/printer.cfg in Snapmaker's u1-klipper), also when the question below gets lost.
+                if (isU1) { whiteOnly = list.filter { it == "led cavity_led" }.toSet(); withWhite = whiteOnly }
+                if (list.any { it.startsWith("led ") || it.startsWith("neopixel ") || it.startsWith("dotstar ") }) runCatching { lightChannels(list) }
+            }
+        } catch (e: ApiError) {
+            return down()
+        }
+        val want = JSONObject()
+        names.filter { n -> n in WANTED || WANTED_PREFIX.any { n.startsWith(it) } || Light.isLight(n) || AirFilter.isFilter(n) }.forEach { want.put(it, JSONObject.NULL) }
+        val s = try {
+            post("/printer/objects/query", body = JSONObject().put("objects", want)).getJSONObject("result").getJSONObject("status")
+        } catch (e: ApiError) {
+            objects = null // Klipper restarted; its object list may have changed
+            return down()
+        }
+        val file = s.optJSONObject("print_stats")?.str("filename").orEmpty()
+        if (file.isNotEmpty() && file != meta?.filename && metaTried != file) {
+            metaTried = file
+            meta = runCatching { metadata(file) }.getOrNull()
+        }
+        val snap = Snapshot.parse(s, meta)
+        if (snap.phase == Phase.Down) objects = null
+        return snap
+    }
+
+    private suspend fun lightChannels(list: List<String>) {
+        val conf = post("/printer/objects/query", body = JSONObject().put("objects", JSONObject().put("configfile", org.json.JSONArray(listOf("settings")))))
+            .getJSONObject("result").getJSONObject("status").getJSONObject("configfile").getJSONObject("settings")
+        fun section(l: String) = conf.optJSONObject(l) ?: conf.optJSONObject(l.lowercase())
+        val leds = list.filter { it.startsWith("led ") }.mapNotNull { l -> section(l)?.let { l to it } }
+        whiteOnly = leds.filter { (_, c) -> c.has("white_pin") && listOf("red_pin", "green_pin", "blue_pin").none(c::has) }.map { it.first }.toSet()
+        withWhite = leds.filter { (_, c) -> c.has("white_pin") }.map { it.first }.toSet() +
+            list.filter { l -> l.startsWith("neopixel ") && section(l)?.opt("color_order")?.toString()?.contains('W') == true }
+    }
+
+    private suspend fun down(): Snapshot {
+        val info = get("/server/info").getJSONObject("result")
+        val state = info.str("klippy_state")
+        val msg = runCatching { get("/printer/info").getJSONObject("result").str("state_message") }.getOrDefault("")
+        return Snapshot(phase = if (state == "startup" || state == "ready") Phase.Starting else Phase.Down, message = msg.ifBlank { "Klipper isn't running on the printer" })
+    }
+
+    private var noHistory = false
+    /** The newest print in the printer's history, or null if it keeps none. */
+    suspend fun latestJob(): Job? {
+        if (noHistory) return null
+        return try {
+            get("/server/history/list", "limit" to "1", "order" to "desc").getJSONObject("result").getJSONArray("jobs").objects().firstOrNull()
+                ?.let { Job(it.str("job_id"), it.str("status"), it.str("filename"), it.num("total_duration")) } ?: Job("none", "none", "", 0.0)
+        } catch (e: ApiError) { if (e.code == 404) noHistory = true; null }
+    }
+
+    /** What the printer's updater found last, or [again] after a new look, which only reads but can take minutes. Null if it has no updater. */
+    suspend fun updates(again: Boolean = false): PrinterUpdates? = try {
+        PrinterUpdates.from((if (again) post("/machine/update/refresh", slow = true) else get("/machine/update/status")).getJSONObject("result"))
+    } catch (e: ApiError) { if (e.code == 404 && !again) null else throw e }
+
+    /** Older prints, the newest first, from [start] on. */
+    suspend fun jobs(start: Int, many: Int): List<PastPrint> = get("/server/history/list", "limit" to "$many", "start" to "$start", "order" to "desc").getJSONObject("result").getJSONArray("jobs").objects().map(PastPrint::from)
+    suspend fun totals(): Totals? = get("/server/history/totals").getJSONObject("result").optJSONObject("job_totals")?.let { Totals(it.num("total_jobs").toInt(), it.num("total_print_time"), it.num("total_filament_used")) }
+
+    /** Puts a G-code file on the printer and answers with the name it got there. The printer checks that it arrived whole, and refuses it otherwise. */
+    suspend fun upload(file: File, name: String, progress: (Int) -> Unit): String {
+        val sum = withContext(Dispatchers.IO) { MessageDigest.getInstance("SHA-256").also { d -> file.inputStream().use { i -> val b = ByteArray(65536); while (true) { val n = i.read(b); if (n < 0) break; d.update(b, 0, n) } } }.digest().joinToString("") { "%02x".format(it) } }
+        val body = object : RequestBody() {
+            override fun contentType() = "application/octet-stream".toMediaType()
+            override fun contentLength() = file.length()
+            override fun writeTo(sink: BufferedSink) = file.source().use { s ->
+                val all = file.length().coerceAtLeast(1); var sent = 0L
+                while (true) { val n = s.read(sink.buffer, 65536); if (n < 0) break; sink.emitCompleteSegments(); sent += n; progress((sent * 100 / all).toInt()) }
+            }
+        }
+        val form = MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("root", "gcodes").addFormDataPart("checksum", sum).addFormDataPart("file", name, body).build()
+        val req = Request.Builder().url(url("/server/files/upload")).post(form); if (p.apiKey.isNotBlank()) req.header("X-Api-Key", p.apiKey)
+        // The printer reads through the whole file before it answers, which takes a Raspberry Pi a while.
+        val c = http().newBuilder().writeTimeout(1, TimeUnit.MINUTES).readTimeout(5, TimeUnit.MINUTES).build().newCall(req.build())
+        val (code, text) = suspendCancellableCoroutine { k ->
+            k.invokeOnCancellation { c.cancel() }
+            c.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) { if (k.isActive) k.resumeWithException(e) }
+                override fun onResponse(call: Call, response: Response) {
+                    val r = runCatching { response.use { r -> r.body?.string().orEmpty().let { if (r.header("X-PrintDeck-Unreachable") != null) throw IOException(it) else r.code to it } } }
+                    if (k.isActive) r.fold({ k.resume(it) }, { k.resumeWithException(it) })
+                }
+            })
+        }
+        if (code == 401) throw Unauthorized()
+        if (code !in 200..299) throw ApiError(code, when (code) {
+            413 -> "The printer has no room for this file. Delete some old ones first."
+            422 -> "The file was damaged on the way. Send it again."
+            else -> runCatching { JSONObject(text).getJSONObject("error").str("message") }.getOrNull()?.let(::readable)?.ifBlank { null } ?: "The printer answered $code"
+        })
+        return runCatching { JSONObject(text).let { it.optJSONObject("result") ?: it }.getJSONObject("item").str("path") }.getOrNull()?.ifBlank { null } ?: name
+    }
+
+    /** How far the printer can move, as x and y from and to and the height, or null if it doesn't say. */
+    suspend fun reach(): List<Double>? {
+        val t = post("/printer/objects/query", body = JSONObject().put("objects", JSONObject().put("toolhead", org.json.JSONArray(listOf("axis_minimum", "axis_maximum")))))
+            .getJSONObject("result").getJSONObject("status").optJSONObject("toolhead") ?: return null
+        val low = t.optJSONArray("axis_minimum").doubles(); val high = t.optJSONArray("axis_maximum").doubles()
+        return if (low.size < 3 || high.size < 3) null else listOf(low[0], high[0], low[1], high[1], high[2])
+    }
+
+    /**
+     * Tells a U1 that the next file is made for these nozzles, counted from 0. The U1 can send a file's filaments to other nozzles, and what
+     * was set for an earlier file may still stand. It also only feeds and prepares nozzles it was told about, as its own screen does.
+     * Answers why it can't be done, or null. Other printers need nothing.
+     */
+    suspend fun useNozzles(all: Set<Int>): String? {
+        if (!isU1) return null
+        if (poll().busy) return "Another print is running."
+        gcode(all.sorted().let { l -> l.joinToString("") { "SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=$it MAP_EXTRUDER=$it\n" } + "SET_PRINT_USED_EXTRUDERS EXTRUDERS=${l.joinToString(",")}" })
+        val map = poll().spools?.map; return all.sorted().find { map?.getOrNull(it) != it }?.let { "The printer didn't accept nozzle ${it + 1}." }
+    }
+
+    /**
+     * Writes down what is loaded at the U1's nozzle [n], with the command its own app uses; what is null stays as it is. Nothing
+     * heats or moves. The printer drops its flow tuning for that nozzle, as it should for another filament, so never during a print.
+     */
+    suspend fun setSpool(n: Int, reel: Reel?, colour: Int?): String? {
+        val now = poll(); val slot = now.spools?.slots?.getOrNull(n)
+        if (!isU1 || slot == null) return "The printer didn't say what's loaded. It may still be starting up."
+        if (now.busy) return "It's printing. This can be changed after the print."
+        if (!slot.present) return "Nothing is loaded in nozzle ${n + 1}."
+        if (slot.tagged) return "The printer read this spool's own tag, so it can't be changed here."
+        gcode("SET_PRINT_FILAMENT_CONFIG CONFIG_EXTRUDER='$n'" + (reel?.let { " FILAMENT_TYPE='${it.type}' FILAMENT_SUBTYPE='${it.kind}' VENDOR='${Filaments.GENERIC}'" } ?: "") + (colour?.let { " FILAMENT_COLOR_RGBA='%06XFF'".format(it) } ?: ""))
+        val new = poll().spools?.slots?.getOrNull(n)
+        return if ((reel == null || new?.type == reel.type && new.kind == reel.kind) && (colour == null || new?.color == colour)) null else "The printer didn't take the change. Try again."
+    }
+
+    /** Tells the U1 that nozzle [n] is high flow or standard, as its own screen does. It is a note: nothing heats or moves. */
+    suspend fun setFlow(n: Int, high: Boolean): String? {
+        val now = poll(); if (!isU1 || now.nozzles[n]?.high == null) return "The printer didn't say what nozzles it has. It may still be starting up."
+        if (now.busy) return "It's printing. This can be changed after the print."
+        gcode("SET_NOZZLE_PROPERTIES EXTRUDER=${if (n == 0) "extruder" else "extruder$n"} VOLUME_TYPE=${if (high) Fitted.HIGH else "standard"}")
+        return if (poll().nozzles[n]?.high == high) null else "The printer didn't take the change. Try again."
+    }
+
+    fun currentMeta() = meta
+    suspend fun metadata(file: String) = Meta.from(get("/server/files/metadata", "filename" to file).getJSONObject("result"), file)
+    suspend fun files() = get("/server/files/list", "root" to "gcodes").getJSONArray("result").objects()
+        .map { GFile(it.str("path"), it.num("modified"), it.num("size").toLong()) }.sortedByDescending { it.modified }
+    suspend fun deleteFile(path: String) = call(Request.Builder().url(fileUrl(path)).delete())
+    fun fileUrl(path: String): HttpUrl = (p.base + "/server/files/gcodes").toHttpUrl().newBuilder().apply { path.split('/').forEach(::addPathSegment) }.build()
+
+    suspend fun start(file: String) {
+        val r = post("/printer/print/start", "filename" to file, slow = true).optJSONObject("result")
+        if (r?.str("state") == "error") throw ApiError(400, r.str("message").ifBlank { "The printer refused to start" }) // the U1 says no this way
+    }
+    suspend fun pause() = post("/printer/print/pause", slow = true)
+    suspend fun resume() = post("/printer/print/resume", slow = true)
+    suspend fun cancel() = post("/printer/print/cancel", slow = true)
+    suspend fun emergencyStop() = post("/printer/emergency_stop")
+    suspend fun skip(part: String) = gcode("EXCLUDE_OBJECT NAME=$part")
+    suspend fun firmwareRestart() = post("/printer/firmware_restart").also { objects = null }
+    /** Uses the same call as the U1's touchscreen, which acts at once and leaves the saved run-on time alone. */
+    suspend fun coverFan(fan: String, percent: Int, c: TopCover) {
+        val r = try {
+            post("/printer/control/purifier", body = JSONObject().put("fan", fan).put("speed", percent).put("skip_delay", 1)).optJSONObject("result")
+        } catch (e: ApiError) {
+            if (e.code != 404) throw e
+            val delay = if (fan == "exhaust") c.exhaustDelay else c.circulationDelay
+            gcode(if (percent > 0) "SET_PURIFIER FAN=$fan SPEED=${percent / 100.0}" else "SET_PURIFIER FAN=$fan SPEED=0 DELAY_OFF=0\nSET_PURIFIER FAN=$fan DELAY_OFF=$delay")
+            null
+        }
+        if (r?.str("state") == "error") throw ApiError(400, r.str("message").removePrefix("[purifier] ").ifBlank { "The top cover refused that" })
+    }
+
+    sealed interface Shutdown { data object Accepted : Shutdown; data object Unclear : Shutdown; data class Refused(val why: String) : Shutdown }
+
+    /** Shuts down the computer Klipper runs on. It may answer, or close the connection because it is already going down. */
+    suspend fun shutdownHost(): Shutdown = try {
+        post("/machine/shutdown"); Shutdown.Accepted
+    } catch (e: ApiError) { Shutdown.Refused(e.message.orEmpty()) } catch (e: Unauthorized) { Shutdown.Refused(e.message.orEmpty()) } catch (e: IOException) {
+        if (listOf("EOF", "reset by peer", "closed", "unexpected end").any { it in e.message.orEmpty() }) Shutdown.Accepted else Shutdown.Unclear
+    }
+
+    /** Whether anything at all still answers at this address. */
+    suspend fun answers(): Boolean = try { withContext(Dispatchers.IO) { http().newBuilder().callTimeout(4, TimeUnit.SECONDS).build().newCall(Request.Builder().url(p.base + "/server/info").build()).execute().use { it.header("X-PrintDeck-Unreachable") == null } } } catch (e: IOException) { false }
+
+    suspend fun filter(f: AirFilter, on: Boolean) {
+        val pin = f.pin.substringAfter(' ')
+        if (on && f.asked && !f.running) {
+            // The device turned down an earlier request. It only listens to a change, so take the request back first.
+            gcode("SET_PIN PIN=$pin VALUE=0")
+            kotlinx.coroutines.delay(2_500)
+        }
+        gcode("SET_PIN PIN=$pin VALUE=${if (on) 1 else 0}")
+    }
+
+    suspend fun light(l: Light, rgbw: List<Double>) {
+        val (r, g, b, w) = (if (l.coarse) rgbw.map(Light::toCoarse) else rgbw).map { String.format(java.util.Locale.US, "%.3f", it.coerceIn(0.0, 1.0)) }
+        gcode("SET_LED LED=${l.name} RED=$r GREEN=$g BLUE=$b WHITE=$w SYNC=0")
+    }
+
+    suspend fun gcode(script: String) = post("/printer/gcode/script", body = JSONObject().put("script", script), slow = true)
+    suspend fun console() = get("/server/gcode_store", "count" to "150").getJSONObject("result").getJSONArray("gcode_store").objects()
+        .map { ConsoleLine(it.str("message"), it.str("type") == "command", it.num("time")) }
+
+    suspend fun webcams(): List<Webcam> {
+        val list = runCatching { get("/server/webcams/list").getJSONObject("result").getJSONArray("webcams").objects() }.getOrDefault(emptyList())
+        val cams = list.filter { it.optBoolean("enabled", true) }.mapNotNull(::camera)
+        val u1Default = "${p.web}/webcam"
+        if (!isU1) return cams.sortedBy { it.screen }
+        // Snapmaker's own entry is a file refreshed about once a second. The extended firmware's camera server has real video.
+        val real = cams.filterNot { it.screen }
+        // With remote screen switched on in the firmware the picture is there, listed as a webcam or not.
+        val screen = cams.filter { it.screen }.ifEmpty { Webcam("gui", "${p.web}/screen/snapshot", false, false, 0).let { if (runCatching { bytes(it.snapshot) }.getOrNull()?.isNotEmpty() == true) listOf(it) else emptyList() } }
+        return real.ifEmpty { listOf(Webcam("Camera", "$u1Default/snapshot.jpg", false, false, 0)) }
+            .map { if (it.h264 == null && (STOCK_U1 in it.snapshot || it.snapshot.startsWith(u1Default + "/"))) it.copy(h264 = "$u1Default/stream.h264", mjpeg = "$u1Default/stream.mjpg?fps=10") else it }
+            .sortedBy { STOCK_U1 in it.snapshot } + screen
+    }
+
+    private fun camera(c: JSONObject): Webcam? {
+        val stream = c.str("stream_url"); val service = c.str("service")
+        val shot = c.str("snapshot_url").ifBlank { stream.takeIf { "action=stream" in it }?.replace("action=stream", "action=snapshot").orEmpty() }
+        if (shot.isBlank()) return null
+        val cam = Webcam(c.str("name").ifBlank { "Camera" }, resolve(shot), c.optBoolean("flip_horizontal"), c.optBoolean("flip_vertical"), c.optInt("rotation"))
+        val path = stream.substringBefore('?').trimEnd('/')
+        val plain = service.startsWith("mjpegstreamer") || service.isBlank() || "action=stream" in stream || Regex("\\.mjpe?g$").containsMatchIn(path)
+        return when {
+            // paxx12's stream-http and camera-streamer both keep these next to their WebRTC page.
+            path.endsWith("/webrtc") || path.endsWith("/player") -> resolve(path.substringBeforeLast('/')).let { cam.copy(h264 = "$it/stream.h264", mjpeg = "$it/stream.mjpg?fps=10") }
+            stream.isNotBlank() && plain -> cam.copy(mjpeg = resolve(stream))
+            else -> cam
+        }
+    }
+
+    /** A call for a live stream. Its read timeout only fires if the camera goes silent. */
+    fun open(u: String): okhttp3.Call {
+        val b = Request.Builder().url(u)
+        if (p.apiKey.isNotBlank() && u.startsWith(p.base)) b.header("X-Api-Key", p.apiKey)
+        return http().newCall(b.build())
+    }
+
+    /** Webcam addresses are usually relative, or point at the printer itself as "localhost". */
+    private fun resolve(u: String): String = when {
+        u.startsWith("http") -> u.replace(Regex("^(https?)://(localhost|127\\.0\\.0\\.1)(?=[:/]|$)"), "$1://${p.host}")
+        u.startsWith("/server/") -> p.base + u
+        u.startsWith("/") -> p.web + u
+        else -> "${p.web}/$u"
+    }
+
+    suspend fun bytes(u: String): ByteArray = withContext(Dispatchers.IO) {
+        val b = Request.Builder().url(u).header("Cache-Control", "no-cache")
+        if (p.apiKey.isNotBlank() && (u.startsWith(p.base) || u.startsWith("${p.web}/screen/"))) b.header("X-Api-Key", p.apiKey)
+        http().newCall(b.build()).execute().use { r -> if (!r.isSuccessful) throw ApiError(r.code, "No picture from the camera (${r.code})"); r.body!!.bytes() }
+    }
+
+    /** Snapmaker's stock camera service sleeps unless something asks for pictures over the websocket. */
+    fun wakeCamera(c: Webcam) {
+        if (!isU1 || STOCK_U1 !in c.snapshot) return
+        val b = Request.Builder().url("${p.base}/websocket")
+        if (p.apiKey.isNotBlank()) b.header("X-Api-Key", p.apiKey)
+        http().newWebSocket(b.build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"jsonrpc":"2.0","method":"camera.start_monitor","params":{"domain":"lan","interval":1,"req_id":7},"id":7}""")
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) { if ("\"id\":" in text.replace(" ", "")) webSocket.close(1000, null) }
+        })
+    }
+
+    companion object {
+        private const val STOCK_U1 = "/files/camera/monitor.jpg"
+        private val JSON = "application/json".toMediaType()
+        private val WANTED = setOf("print_stats", "virtual_sdcard", "webhooks", "heater_bed", "toolhead", "gcode_move", "fan", "exclude_object", "exception_manager",
+            "purifier", "dragonbreath", "print_task_config", "temperature_sensor cavity", "extruder", "extruder1", "extruder2", "extruder3", "extruder4", "extruder5")
+        private val WANTED_PREFIX = listOf("heater_generic ", "filament_switch_sensor ", "filament_motion_sensor ")
+
+        /** Klipper wraps G-code errors in a Python dict; show only its message. */
+        fun readable(m: String) = (Regex("""['"]message['"]:\s*(['"])(.*?)\1\s*[,}]""").find(m)?.groupValues?.get(2) ?: m).replace("\\n", "\n").trim()
+
+        fun isTimeout(e: Throwable) = e is SocketTimeoutException
+    }
+}

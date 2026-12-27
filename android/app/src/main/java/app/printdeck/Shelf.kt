@@ -1,0 +1,60 @@
+package app.printdeck
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+
+/** How a model was set up when it was last on the bench. Colours follow the spools, so of those only "all in one" is kept. */
+data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val inside: Inside = Inside(), val one: Boolean = false) {
+    fun toJson(): JSONObject = JSONObject().put("turn", JSONArray(pose.turn.m.toList())).put("percent", pose.percent).put("copies", pose.copies).put("x", pose.x).put("y", pose.y).put("one", one).apply {
+        supports?.let { put("supports", it) }; inside.walls?.let { put("walls", it) }; inside.infill?.let { put("infill", it) }; inside.pattern?.let { put("pattern", it) }
+        inside.layer?.let { put("layer", it) }; inside.brim?.let { put("brim", it) }; inside.brimWidth?.let { put("brimWidth", it) }
+    }
+    val plain get() = pose.turn.none && pose.percent == 100.0 && pose.copies == 1 && pose.x == 0.0 && pose.y == 0.0 && supports == null && inside == Inside() && !one
+
+    companion object {
+        fun from(o: JSONObject): Setup? {
+            val m = o.optJSONArray("turn").doubles(); val percent = o.optDouble("percent", 100.0)
+            if (m.size != 9 || m.any { !it.isFinite() } || !(percent in 0.1..100_000.0)) return null
+            fun num(k: String) = if (o.has(k)) o.optDouble(k).takeIf { it.isFinite() } else null
+            return Setup(Pose(Turn(m.toDoubleArray()), percent, o.optInt("copies", 1).coerceIn(1, 99), num("x") ?: 0.0, num("y") ?: 0.0), if (o.has("supports")) o.optBoolean("supports") else null,
+                Inside(num("walls")?.toInt(), num("infill")?.toInt(), o.optString("pattern").ifEmpty { null }, num("layer"), o.optString("brim").ifEmpty { null }, num("brimWidth")), o.optBoolean("one"))
+        }
+    }
+}
+
+/** A model that was opened before. [file] is what its file is kept as, [index] which of the models in it this is. */
+data class Kept(val file: String, val index: Int, val fileName: String, val name: String, val at: Long, val setup: JSONObject?) {
+    val id get() = "$file $index"
+    fun toJson(): JSONObject = JSONObject().put("file", file).put("index", index).put("fileName", fileName).put("name", name).put("at", at).put("setup", setup)
+    companion object { fun from(o: JSONObject) = Kept(o.getString("file"), o.getInt("index"), o.str("fileName"), o.str("name"), o.optLong("at"), o.optJSONObject("setup")) }
+}
+
+/** The last models that were opened, with their files and how they were set up. The oldest make room for new ones. */
+class Shelf(private val dir: File, private val most: Int = 15, private val bytes: Long = 400_000_000) {
+    private val list = File(dir, "list.json")
+
+    @Synchronized fun all(): List<Kept> = runCatching { JSONArray(list.readText()).objects().map(Kept::from) }.getOrDefault(emptyList()).filter { File(dir, it.file).exists() }
+    fun file(k: Kept) = File(dir, k.file)
+
+    /** Puts model [index] of this file at the front. Answers with what is known of it, or null when the file is too big to keep. */
+    @Synchronized fun keep(f: File, fileName: String, index: Int, name: String, now: Long): Kept? {
+        if (f.length() > bytes / 2) return null
+        dir.mkdirs(); val sum = MessageDigest.getInstance("SHA-256"); f.inputStream().use { s -> val b = ByteArray(1 shl 16); while (true) { val n = s.read(b); if (n < 0) break; sum.update(b, 0, n) } }
+        val id = sum.digest().take(12).joinToString("") { "%02x".format(it) }; val to = File(dir, id)
+        if (!to.exists() || to.length() != f.length()) { val part = File(dir, "part"); f.copyTo(part, overwrite = true); if (!part.renameTo(to)) { part.delete(); return null } }
+        val was = all(); val k = Kept(id, index, fileName, name, now, was.find { it.file == id && it.index == index }?.setup)
+        // A file with several models is only kept once, so it only counts once.
+        val room = ArrayList<Kept>(); val files = HashMap<String, Long>()
+        for (x in listOf(k) + was.filter { it.id != k.id }) { val size = if (x.file in files) 0 else file(x).length(); if (room.size < most && files.values.sum() + size <= bytes) { room += x; files[x.file] = file(x).length() } }
+        write(room); return k
+    }
+    @Synchronized fun set(id: String, setup: JSONObject?) { val l = all(); if (l.any { it.id == id && it.setup?.toString() != setup?.toString() }) write(l.map { if (it.id == id) it.copy(setup = setup) else it }) }
+    @Synchronized fun remove(id: String) = write(all().filter { it.id != id })
+
+    private fun write(l: List<Kept>) {
+        dir.mkdirs(); val part = File(dir, "list.new"); part.writeText(JSONArray(l.map { it.toJson() }).toString()); part.renameTo(list)
+        val used = l.map { it.file }.toSet(); dir.listFiles().orEmpty().forEach { if (it.name !in used && it != list) it.delete() }
+    }
+}

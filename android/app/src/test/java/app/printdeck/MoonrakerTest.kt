@@ -1,0 +1,122 @@
+package app.printdeck
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class MoonrakerTest {
+    private val status = """{"webhooks":{"state":"ready"},"print_stats":{"state":"printing","filename":"parts/fan duct.gcode","print_duration":3600,"total_duration":3700,"filament_used":12.5,"message":"",
+      "info":{"total_layer":null,"current_layer":null},"exception":{"id":532,"index":0,"code":2,"message":"detected noodle","level":2}},
+      "virtual_sdcard":{"progress":0.4,"file_position":600},"toolhead":{"extruder":"extruder1","homed_axes":"xyz","position":[1,2,3.4,0]},
+      "gcode_move":{"speed_factor":1.1,"extrude_factor":1.0,"gcode_position":[1,2,3.4,0],"homing_origin":[0,0,0.05,0]},"heater_bed":{"temperature":60.2,"target":60},
+      "extruder":{"temperature":150,"target":150},"extruder1":{"temperature":219.9,"target":220},"filament_switch_sensor e0_runout":{"enabled":true,"filament_detected":false},
+      "exception_manager":{"exceptions":[]}}"""
+
+    @Test fun `a U1's light is white only even when its settings can't be read`() = runBlocking {
+        for (u1 in listOf(true, false)) { val s = MockWebServer(); s.dispatcher = object : Dispatcher() { override fun dispatch(r: RecordedRequest) = when {
+            r.path == "/printer/objects/list" -> MockResponse().setBody("""{"result":{"objects":["print_stats","webhooks","led cavity_led"${if (u1) ",\"machine_state_manager\",\"print_task_config\"" else ""}]}}""")
+            "configfile" in r.body.readUtf8() -> MockResponse().setResponseCode(500)
+            else -> MockResponse().setBody("""{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"standby"},"led cavity_led":{"color_data":[[0,0,0,1]]}}}}""")
+        } }; s.start(); val m = Moonraker(Printer("1", "U1", s.hostName, s.port)) { OkHttpClient() }; assertTrue(m.poll().lights.single().on)
+            assertEquals(if (u1) setOf("led cavity_led") else emptySet<String>(), m.whiteOnly); s.shutdown() }
+    }
+
+    @Test fun `writes down a spool on the U1`() = runBlocking {
+        val s = MockWebServer(); val sent = ArrayList<String>(); var state = "standby"; var deaf = false
+        val type = mutableListOf("PCTG", "PLA", "NONE", "PETG"); val sub = mutableListOf("NONE", "Matte", "NONE", ""); val vendor = mutableListOf("Generic", "Snapmaker", "NONE", "Generic"); val colour = mutableListOf("000000FF", "FFFFFFFF", "FFFFFFFF", "F7F617FF")
+        fun j(l: List<Any>) = org.json.JSONArray(l)
+        s.dispatcher = object : Dispatcher() { override fun dispatch(r: RecordedRequest): MockResponse = when (r.requestUrl!!.encodedPath) {
+            "/printer/objects/list" -> MockResponse().setBody("""{"result":{"objects":["print_stats","webhooks","machine_state_manager","print_task_config"]}}""")
+            "/printer/gcode/script" -> { val g = JSONObject(r.body.readUtf8()).getString("script"); sent += g; val a = Regex("(\\w+)='([^']*)'").findAll(g).associate { it.groupValues[1] to it.groupValues[2] }; val n = a.getValue("CONFIG_EXTRUDER").toInt()
+                if (!deaf) { a["FILAMENT_TYPE"]?.let { type[n] = it; sub[n] = a.getValue("FILAMENT_SUBTYPE"); vendor[n] = a.getValue("VENDOR") }; a["FILAMENT_COLOR_RGBA"]?.let { colour[n] = it } }; MockResponse().setBody("""{"result":"ok"}""") }
+            else -> MockResponse().setBody("""{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"$state"},"print_task_config":{"filament_type":${j(type)},"filament_sub_type":${j(sub)},"filament_vendor":${j(vendor)},"filament_color_rgba":${j(colour)},"filament_exist":[true,true,false,true],"filament_official":[false,true,false,false]}}}}""")
+        } }
+        s.start(); val m = Moonraker(Printer("1", "U1", s.hostName, s.port)) { OkHttpClient() }
+        assertNull(m.setSpool(0, Reel("TPU", "95A HF"), null)); assertEquals("SET_PRINT_FILAMENT_CONFIG CONFIG_EXTRUDER='0' FILAMENT_TYPE='TPU' FILAMENT_SUBTYPE='95A HF' VENDOR='Generic'", sent.single())
+        assertEquals("TPU 95A HF", m.poll().spools!!.slots[0].title); assertEquals(0, m.poll().spools!!.slots[0].color)
+        assertNull(m.setSpool(3, null, 0x8E24AA)); assertEquals("SET_PRINT_FILAMENT_CONFIG CONFIG_EXTRUDER='3' FILAMENT_COLOR_RGBA='8E24AAFF'", sent.last()); assertEquals("PETG", m.poll().spools!!.slots[3].title)
+        // A tagged spool, an empty nozzle and a print in progress are left alone.
+        assertTrue(m.setSpool(1, null, 0)!!.contains("tag")); assertTrue(m.setSpool(2, null, 0)!!.contains("Nothing")); state = "printing"; assertTrue(m.setSpool(0, null, 0)!!.contains("printing")); state = "paused"; assertTrue(m.setSpool(0, null, 0)!!.contains("printing")); assertEquals(2, sent.size)
+        state = "standby"; deaf = true; assertTrue(m.setSpool(0, Reel("PLA"), null)!!.contains("didn't take")); deaf = false
+        // Everything on the list comes back as it was sent, and the slicer's check knows its material.
+        for (r in Filaments.all) { assertNull(r.name, m.setSpool(0, r, null)); assertEquals(r.name, m.poll().spools!!.slots[0].title) }
+        assertEquals(23, Filaments.all.map { it.name }.distinct().size); assertEquals("Snapmaker Matte PLA", m.poll().spools!!.slots[1].title)
+        for (c in Filaments.colours) assertEquals(c, Filaments.colour(c.rgb)); assertEquals("Purple", Filaments.colourName(0x8D23A9)); assertEquals("#123456", Filaments.colourName(0x123456))
+        assertEquals(listOf("Silk PLA", "Support for PLA", "TPU 95A", "PETG HF", "PCTG"), listOf(Filaments.name("PLA", "Silk"), Filaments.name("PLA", "Support"), Filaments.name("TPU", "95A"), Filaments.name("PETG", "HF"), Filaments.name("PCTG", "")))
+        s.shutdown()
+    }
+
+    @Test fun `the U1's own record of its nozzles is read and changed, but never during a print`() = runBlocking {
+        val s = MockWebServer(); val sent = ArrayList<String>(); val high = arrayOf(false, true); var state = "standby"; var old = false
+        s.dispatcher = object : Dispatcher() { override fun dispatch(r: RecordedRequest): MockResponse = when (r.requestUrl!!.encodedPath) {
+            "/printer/objects/list" -> MockResponse().setBody("""{"result":{"objects":["print_stats","webhooks","machine_state_manager","print_task_config","extruder","extruder1"]}}""")
+            "/printer/gcode/script" -> { val g = JSONObject(r.body.readUtf8()).getString("script"); sent += g; high[if ("extruder1" in g) 1 else 0] = "high_flow" in g; MockResponse().setBody("""{"result":"ok"}""") }
+            else -> {
+                fun e(n: Int) = """{"temperature":25,"target":0,"nozzle_diameter":${if (n == 0) 0.4 else 0.6}""" + (if (old) "}" else ""","nozzle_volume_type":"${if (high[n]) "high_flow" else "standard"}"}""")
+                MockResponse().setBody("""{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"$state"},"extruder":${e(0)},"extruder1":${e(1)}}}}""") }
+        } }
+        s.start(); val m = Moonraker(Printer("1", "U1", s.hostName, s.port)) { OkHttpClient() }
+        assertEquals(mapOf(0 to Fitted(0.4, false), 1 to Fitted(0.6, true)), m.poll().nozzles)
+        assertNull(m.setFlow(0, true)); assertEquals("SET_NOZZLE_PROPERTIES EXTRUDER=extruder VOLUME_TYPE=high_flow", sent.last()); assertNull(m.setFlow(1, false)); assertEquals("SET_NOZZLE_PROPERTIES EXTRUDER=extruder1 VOLUME_TYPE=standard", sent.last())
+        state = "printing"; assertTrue(m.setFlow(0, false)!!.contains("printing")); state = "standby"; old = true; assertEquals(null, m.poll().nozzles[0]!!.high); assertNotNull(m.setFlow(0, false)); assertEquals(2, sent.size)
+        val p = Printer("1", "U1", "h", 7125, highFlow = setOf(3, 1), hardened = setOf(2)); assertEquals(p, Printer.from(p.toJson())); s.shutdown()
+    }
+
+    @Test fun `reads a printing U1`() = runBlocking {
+        val s = MockWebServer(); val asked = ArrayList<String>()
+        s.dispatcher = object : Dispatcher() {
+            override fun dispatch(r: RecordedRequest): MockResponse {
+                asked += "${r.method} ${r.path}"
+                return MockResponse().setBody(when (r.requestUrl!!.encodedPath) {
+                    "/printer/objects/list" -> """{"result":{"objects":["print_stats","webhooks","virtual_sdcard","machine_state_manager","print_task_config","gcode_macro LOAD","gcode_macro _HIDDEN"]}}"""
+                    "/printer/objects/query" -> { assertTrue(JSONObject(r.body.readUtf8()).getJSONObject("objects").has("print_stats")); """{"result":{"status":$status}}""" }
+                    "/server/files/metadata" -> """{"result":{"estimated_time":7200,"gcode_start_byte":100,"gcode_end_byte":1100,"layer_height":0.2,"first_layer_height":0.2,"layer_count":50,"thumbnails":[{"width":32,"relative_path":".thumbs/s.png"},{"width":300,"relative_path":".thumbs/b.png"}]}}"""
+                    "/server/webcams/list" -> """{"result":{"webcams":[{"name":"gui","enabled":true,"service":"iframe","stream_url":"/screen/","snapshot_url":"/screen/snapshot"},{"name":"case","snapshot_url":"/webcam/snapshot.jpg","stream_url":"/webcam/webrtc","service":"webrtc-camerastreamer","enabled":true},{"name":"stock","snapshot_url":"/server/files/camera/monitor.jpg"},{"name":"usb","service":"mjpegstreamer-adaptive","stream_url":"http://localhost:8080/?action=stream"}]}}"""
+                    else -> return MockResponse().setResponseCode(400).setBody("""{"error":{"code":400,"message":"{'error': 'WebRequestError', 'message': 'Must home axis first'}"}}""")
+                })
+            }
+        }
+        s.start()
+        val m = Moonraker(Printer("1", "U1", s.hostName, s.port)) { OkHttpClient() }
+        val r = m.poll()
+        assertEquals(Phase.Printing, r.phase); assertEquals(0.5, r.progress, 1e-9); assertEquals(3600.0, r.remaining!!, 1.0)
+        assertEquals(17, r.layer); assertEquals(50, r.layers); assertEquals(listOf("Nozzle 1", "Nozzle 2", "Bed"), r.heaters.map { it.label })
+        assertEquals("extruder1", r.activeTool); assertEquals(0.05, r.zOffset, 1e-9); assertEquals(listOf("E0 runout"), r.filamentOut)
+        assertEquals("The printer's camera sees spaghetti", r.faults.single().message)
+        assertTrue(m.isU1); assertEquals(listOf("LOAD"), m.macros); assertEquals("parts/.thumbs/b.png", m.currentMeta()!!.thumb)
+        val web = "http://${s.hostName}"; val all = m.webcams(); val cams = all.dropLast(1)
+        // The touchscreen can be looked at but never stands in for the camera, wherever it is listed.
+        assertEquals("Printer screen", all.last().label); assertEquals("$web/screen/snapshot", all.last().snapshot); assertNull(all.last().h264)
+        assertFalse(PrinterState(Printer("1", "x", "h", 1, camera = "gui"), webcams = all.reversed()).webcam!!.screen); assertNull(PrinterState(Printer("1", "x", "h", 1), webcams = listOf(all.last())).webcam)
+        assertEquals(listOf("$web/webcam/snapshot.jpg", "$web:8080/?action=snapshot", "http://${s.hostName}:${s.port}/server/files/camera/monitor.jpg"), cams.map { it.snapshot })
+        assertEquals(listOf("$web/webcam/stream.h264", null, "$web/webcam/stream.h264"), cams.map { it.h264 })
+        assertEquals(listOf("$web/webcam/stream.mjpg?fps=10", "$web:8080/?action=stream", "$web/webcam/stream.mjpg?fps=10"), cams.map { it.mjpeg })
+        assertEquals("Must home axis first", runCatching { m.gcode("G1 X5") }.exceptionOrNull()!!.message)
+        assertTrue(m.fileUrl("parts/fan duct.gcode").toString().endsWith("/server/files/gcodes/parts/fan%20duct.gcode"))
+        assertEquals(1, asked.count { "metadata" in it }); s.shutdown()
+    }
+
+    @Test fun `a filter request the device refused is taken back before asking again`() = runBlocking {
+        val s = MockWebServer(); repeat(3) { s.enqueue(MockResponse().setBody("""{"result":"ok"}""")) }; s.start()
+        val m = Moonraker(Printer("1", "x", s.hostName, s.port)) { OkHttpClient() }
+        fun sent() = JSONObject(s.takeRequest().body.readUtf8()).getString("script")
+        m.filter(AirFilter("output_pin dragonbreath_filter", asked = true, reason = "off"), true)
+        assertEquals("SET_PIN PIN=dragonbreath_filter VALUE=0", sent()); assertEquals("SET_PIN PIN=dragonbreath_filter VALUE=1", sent())
+        m.filter(AirFilter("output_pin dragonbreath_filter", asked = true, reason = "requested"), false); assertEquals("SET_PIN PIN=dragonbreath_filter VALUE=0", sent()); s.shutdown()
+    }
+
+    @Test fun `401 asks for a key and a stopped Klipper is not an error`() = runBlocking {
+        val s = MockWebServer(); s.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+        s.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":{"code":503,"message":"Klippy Host not connected"}}"""))
+        s.enqueue(MockResponse().setBody("""{"result":{"klippy_connected":false,"klippy_state":"disconnected"}}""")); s.enqueue(MockResponse().setResponseCode(503).setBody("{}"))
+        s.start(); val m = Moonraker(Printer("1", "x", s.hostName, s.port, "k")) { OkHttpClient() }
+        assertTrue(runCatching { m.poll() }.exceptionOrNull() is Unauthorized); assertEquals("k", s.takeRequest().getHeader("X-Api-Key"))
+        assertEquals(Phase.Down, m.poll().phase); s.shutdown()
+    }
+}

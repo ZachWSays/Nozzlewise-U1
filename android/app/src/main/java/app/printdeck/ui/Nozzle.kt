@@ -1,0 +1,177 @@
+package app.printdeck.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import app.printdeck.Filaments
+import app.printdeck.Heater
+import app.printdeck.Inside
+import app.printdeck.PrinterState
+import app.printdeck.Reel
+import app.printdeck.Slot
+import app.printdeck.Tint
+import app.printdeck.repo
+import app.printdeck.tool
+import kotlinx.coroutines.launch
+
+private enum class Page(val title: String) { All(""), Filament("Filament"), Colour("Colour"), Heat("Temperature"), Tip("Nozzle") }
+
+/** What opens from a toolhead: the filament the printer has on record for it, its colour, and the nozzle's temperature. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NozzleSheet(s: PrinterState, h: Heater, close: () -> Unit) =
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainer) { NozzleMenu(s, h, close) }
+
+@Composable
+fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
+    val repo = LocalContext.current.repo; val scope = rememberCoroutineScope()
+    val h = s.snap?.heaters?.find { it.name == first.name } ?: first
+    val n = h.tool ?: 0; val slot = s.snap?.spools?.slots?.getOrNull(n)
+    var page by remember { mutableStateOf(Page.All) }
+    var saving by remember { mutableStateOf(false) }; var trouble by remember { mutableStateOf<String?>(null) }
+    fun save(reel: Reel?, colour: Int?) {
+        page = Page.All; saving = true; trouble = null
+        scope.launch { try { trouble = repo.setSpool(s.printer.id, n, reel, colour) } finally { saving = false } }
+    }
+    BackHandler(page != Page.All) { page = Page.All }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+        if (page == Page.All) Text(h.label, Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), style = MaterialTheme.typography.titleLarge)
+        else Row(Modifier.fillMaxWidth().padding(8.dp, 0.dp, 24.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ page = Page.All }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+            Text(if (page == Page.Tip) h.label else "${h.label} ${page.title.lowercase()}", style = MaterialTheme.typography.titleLarge)
+        }
+        when (page) {
+            Page.All -> {
+                // The printer resets its flow tuning for a nozzle when its filament is changed, so not in the middle of a print.
+                val locked = when { slot == null -> "The printer hasn't said what is loaded here."; !slot.present -> "Nothing is loaded here."; slot.tagged -> "Read from the spool's own tag, so it can't be changed here."; s.snap.busy -> "Filament and colour can be changed after the print."; else -> null }
+                val known = slot?.present == true && slot.type.isNotEmpty()
+                Line("Filament", if (slot?.present == false) "Empty" else if (known) slot!!.title else "Not set", locked == null && !saving) { page = Page.Filament }
+                HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+                Line("Colour", slot?.color?.takeIf { known }?.let(Filaments::colourName) ?: if (known) "Not set" else "", locked == null && known && !saving, slot?.color?.takeIf { known }) { page = Page.Colour }
+                HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+                Line("Temperature", "${Math.round(h.temp)}°, " + if (h.target > 0) "set to ${Math.round(h.target)}°" else "off", true) { page = Page.Heat }
+                if (s.isU1) {
+                    HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+                    val f = s.snap?.nozzles?.get(n)
+                    Line("Nozzle", listOfNotNull(f?.size?.takeIf { it > 0 }?.let { "${Inside.trim(it)} mm" }, if (n in s.printer.highFlow) "high flow" else "standard flow", if (n in s.printer.hardened) "hardened" else null).joinToString(", "), true) { page = Page.Tip }
+                }
+                if (saving) LinearProgressIndicator(Modifier.fillMaxWidth().padding(24.dp, 12.dp).semantics { contentDescription = "Saving on the printer" })
+                trouble?.let { Text(it, Modifier.padding(24.dp, 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                locked?.let { Quiet(it, Modifier.padding(24.dp, 8.dp)) }
+            }
+            Page.Filament -> FilamentList(slot) { save(it, null) }
+            Page.Colour -> Colours(slot?.color) { save(null, it) }
+            Page.Tip -> Column(Modifier.padding(24.dp, 8.dp), Arrangement.spacedBy(12.dp)) {
+                val high = n in s.printer.highFlow; val told = s.snap?.nozzles?.get(n)?.high != null; val busy = told && s.snap?.busy == true
+                fun flow(to: Boolean) { if (to == high || saving) return; saving = true; trouble = null; scope.launch { try { trouble = repo.setFlow(s.printer.id, n, to) } finally { saving = false } } }
+                Text("Flow", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(!high, { flow(false) }, { Text("Standard") }, enabled = !busy && !saving); FilterChip(high, { flow(true) }, { Text("High flow") }, enabled = !busy && !saving)
+                }
+                Quiet(if (busy) "It's printing. This can be changed after the print." else if (told) "Saved on the printer too. Slicing uses the speeds that go with it." else "Slicing uses the speeds that go with it. Choose the one that is really fitted.")
+                if (saving) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "Saving on the printer" })
+                trouble?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                val hard = n in s.printer.hardened
+                Row(Modifier.fillMaxWidth().toggleable(hard, role = Role.Switch) { repo.setHardened(s.printer.id, n, it) }.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("Hardened", style = MaterialTheme.typography.titleMedium); Quiet("For filaments with carbon or glass fibre, which wear down other nozzles. The printer can't tell, so it's kept in this app.") }
+                    Switch(hard, null)
+                }
+            }
+            Page.Heat -> Column(Modifier.padding(24.dp, 8.dp), Arrangement.spacedBy(16.dp)) {
+                val t = rememberTarget(h); fun set(v: Int) { close(); setTemperature(repo, s, h, v) }
+                TargetFields(h, t, ::set)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (h.target > 0) Secondary("Turn off", Modifier.weight(1f)) { set(0) }
+                    Primary("Set", Modifier.weight(1f), enabled = t.value.isNotEmpty()) { set(t.value.toInt()) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Line(name: String, now: String, enabled: Boolean, dot: Int? = null, open: () -> Unit) =
+    Row(Modifier.fillMaxWidth().clickable(enabled, role = Role.Button, onClick = open).heightIn(min = 60.dp).padding(24.dp, 8.dp).alpha(if (enabled) 1f else 0.6f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.bodyLarge)
+        Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically) {
+            dot?.let { Box(Modifier.size(20.dp).background(rgb(it), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)) }
+            Text(now, Modifier.weight(1f, false), color = LocalQuiets.current.text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+        }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.alpha(if (enabled) 1f else 0f))
+    }
+
+@Composable
+private fun FilamentList(slot: Slot?, pick: (Reel) -> Unit) = Column(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(4.dp)) {
+    val c = MaterialTheme.colorScheme
+    Filaments.all.chunked(2).forEach { two -> Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
+        two.forEach { r ->
+            val on = slot != null && r.type == slot.type && r.kind == slot.kind
+            Row(Modifier.weight(1f).clip(corner(0.5f)).background(if (on) c.secondaryContainer else Color.Transparent).clickable(role = Role.Button) { pick(r) }.semantics { selected = on }.heightIn(min = 48.dp).padding(12.dp, 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Text(r.name, Modifier.weight(1f), color = if (on) c.onSecondaryContainer else c.onSurface)
+                if (on) Icon(Icons.Outlined.Check, null, Modifier.size(20.dp), tint = c.onSecondaryContainer)
+            }
+        }
+        if (two.size == 1) Spacer(Modifier.weight(1f))
+    } }
+}
+
+@Composable
+fun Colours(now: Int?, across: Int = 4, pick: (Int) -> Unit) = Column(Modifier.padding(24.dp, 0.dp), Arrangement.spacedBy(8.dp)) {
+    val c = MaterialTheme.colorScheme; val at = now?.let(Filaments::colour)
+    Filaments.colours.chunked(across).forEach { row -> Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { row.forEach { x ->
+        val on = x == at
+        Box(Modifier.size(if (across > 4) 48.dp else 52.dp).clip(CircleShape).border(if (on) 3.dp else 0.dp, if (on) c.primary else Color.Transparent, CircleShape).clickable(role = Role.Button) { pick(x.rgb) }.semantics { contentDescription = x.name; selected = on }, Alignment.Center) {
+            Box(Modifier.size(if (across > 4) 36.dp else 40.dp).background(rgb(x.rgb), CircleShape).border(1.dp, c.outline, CircleShape), Alignment.Center) { if (on) Icon(Icons.Outlined.Check, null, tint = if (Tint.isLight(x.rgb)) Color.Black else Color.White) }
+        }
+    } } }
+    var open by remember { mutableStateOf(false) }; var mine by remember { mutableStateOf(now ?: 0xFFFFFF) }
+    FoldRow("Any other colour", "", open, { open = it }, small = true)
+    if (open) { ColorPicker(mine, false, {}) { x, _ -> mine = x }; Primary("Use this colour", Modifier.fillMaxWidth()) { pick(mine) } }
+}
