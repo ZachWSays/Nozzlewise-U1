@@ -6,19 +6,24 @@ Not made by or connected with Snapmaker.
 
 <table>
 <tr>
-<td width="33%" valign="top"><img src="docs/screenshots/find.jpg" alt="The app has found a Snapmaker U1 on the Wi-Fi"><br>Finds your U1 on your Wi-Fi</td>
-<td width="33%" valign="top"><img src="docs/screenshots/printing.jpg" alt="A print at 62% with camera picture, time left and toolheads"><br>Camera, progress and temperatures</td>
-<td width="33%" valign="top"><img src="docs/screenshots/control.jpg" alt="Toolheads, bed temperature and buttons to move the printer"><br>Move it and see every toolhead</td>
+<td width="50%"><img src="docs/screenshots/cover.jpg" alt="Nozzlewise for U1: the printer list and a running print with camera, progress and temperatures"></td>
+<td width="50%"><img src="docs/screenshots/setup.jpg" alt="Set up in a minute: tap Connect. Remote access is optional"></td>
 </tr>
 <tr>
-<td width="33%" valign="top"><img src="docs/screenshots/model.jpg" alt="A two-colour planter on the bed in 3D"><br>Turn, scale and copy a model</td>
-<td width="33%" valign="top"><img src="docs/screenshots/colours.jpg" alt="Each colour of the model with the nozzle it prints from"><br>Match each colour to a loaded spool</td>
-<td width="33%" valign="top"><img src="docs/screenshots/layers.jpg" alt="The sliced layers with time, weight and a Send button"><br>Check the layers, then send it</td>
+<td width="50%"><img src="docs/screenshots/search-to-print.jpg" alt="From model to print on the phone: place it, match the colours, check the layers and send"></td>
+<td width="50%"><img src="docs/screenshots/download-a-kit.jpg" alt="Print a whole kit at once: tap Choose, then tick the parts for this plate"></td>
 </tr>
 <tr>
-<td width="33%" valign="top"><img src="docs/screenshots/nozzle.jpg" alt="Standard or high flow, and a switch for hardened"><br>Tell it which nozzles you have</td>
-<td width="33%" valign="top"><img src="docs/screenshots/remote.jpg" alt="Three steps to set up remote access"><br>Optional remote access, step by step</td>
-<td width="33%" valign="top"><img src="docs/screenshots/themes.jpg" alt="Small pictures of the themes"><br>Themes, or your own background</td>
+<td width="50%"><img src="docs/screenshots/hold-the-printer.jpg" alt="Hold the printer in the list for more: updates, history, maintenance and settings"></td>
+<td width="50%"><img src="docs/screenshots/tap-a-toolhead.jpg" alt="Tap a toolhead to change, load or unload its filament"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/skip-objects.jpg" alt="Tap Skip objects during a print, then the object that failed"></td>
+<td width="50%"><img src="docs/screenshots/your-own-layout.jpg" alt="Tap the grid button, drag the dots to move a box and the bar to resize it"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/3d-view.jpg" alt="One finger looks, moves or lays the model on a face; two fingers zoom and slide"></td>
+<td width="50%"><img src="docs/screenshots/themes.jpg" alt="Pick a theme, or use your own photo as the background"></td>
 </tr>
 </table>
 
@@ -39,19 +44,6 @@ Nozzlewise tells you when there is a new version.
 3. **Print.** Look through the layers, send the file to the U1 and start it. Nozzlewise first checks that the right filament is loaded.
 
 ## Tips: what to tap and hold
-
-<table>
-<tr>
-<td width="33%" valign="top"><img src="docs/screenshots/tip-hold-the-printer.jpg" alt="Hold the printer in the list and a menu opens"></td>
-<td width="33%" valign="top"><img src="docs/screenshots/tip-tap-a-toolhead.jpg" alt="Tap a toolhead to change, load or unload its filament"></td>
-<td width="33%" valign="top"><img src="docs/screenshots/tip-download-a-kit.jpg" alt="Tap Choose, then tick the parts for this plate"></td>
-</tr>
-<tr>
-<td width="33%" valign="top"><img src="docs/screenshots/tip-3d-view.jpg" alt="What one and two fingers do in the 3D view"></td>
-<td width="33%" valign="top"><img src="docs/screenshots/tip-skip-objects.jpg" alt="Tap Skip objects during a print, then the one that failed"></td>
-<td width="33%" valign="top"><img src="docs/screenshots/tip-your-own-layout.jpg" alt="Tap the grid button, drag the dots to move and the bar to resize"></td>
-</tr>
-</table>
 
 | To do this | Do that |
 |---|---|
