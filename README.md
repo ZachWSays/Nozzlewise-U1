@@ -4,6 +4,26 @@ An Android app to watch, control and print to a Snapmaker U1 from your phone. It
 
 Not made by or connected with Snapmaker.
 
+<table>
+<tr>
+<td width="33%" valign="top"><img src="docs/screenshots/find.jpg" alt="The app has found a Snapmaker U1 on the Wi-Fi"><br>Finds your U1 on your Wi-Fi</td>
+<td width="33%" valign="top"><img src="docs/screenshots/printing.jpg" alt="A print at 62% with camera picture, time left and toolheads"><br>Camera, progress and temperatures</td>
+<td width="33%" valign="top"><img src="docs/screenshots/control.jpg" alt="Toolheads, bed temperature and buttons to move the printer"><br>Move it and see every toolhead</td>
+</tr>
+<tr>
+<td width="33%" valign="top"><img src="docs/screenshots/model.jpg" alt="A two-colour planter on the bed in 3D"><br>Turn, scale and copy a model</td>
+<td width="33%" valign="top"><img src="docs/screenshots/colours.jpg" alt="Each colour of the model with the nozzle it prints from"><br>Match each colour to a loaded spool</td>
+<td width="33%" valign="top"><img src="docs/screenshots/layers.jpg" alt="The sliced layers with time, weight and a Send button"><br>Check the layers, then send it</td>
+</tr>
+<tr>
+<td width="33%" valign="top"><img src="docs/screenshots/nozzle.jpg" alt="Standard or high flow, and a switch for hardened"><br>Tell it which nozzles you have</td>
+<td width="33%" valign="top"><img src="docs/screenshots/remote.jpg" alt="Three steps to set up remote access"><br>Optional remote access, step by step</td>
+<td width="33%" valign="top"><img src="docs/screenshots/themes.jpg" alt="Small pictures of the themes"><br>Themes, or your own background</td>
+</tr>
+</table>
+
+The print states in these pictures are made up.
+
 ## Install
 
 1. On an Android phone (Android 8 or newer, 64-bit ARM), download the `.apk` file from the newest [release](https://github.com/ZachWSays/Nozzlewise-U1/releases) and open it. Allow installing from that source when Android asks.
