@@ -22,11 +22,11 @@ Not made by or connected with Snapmaker.
 </tr>
 </table>
 
-The print states in these pictures are made up.
+The print states in the pictures on this page are examples.
 
 ## Install
 
-1. On an Android phone (Android 8 or newer, 64-bit ARM), download the `.apk` file from the newest [release](https://github.com/ZachWSays/Nozzlewise-U1/releases) and open it. Allow installing from that source when Android asks.
+1. On an Android phone (Android 8 or newer, 64-bit ARM), download the `.apk` file from the [newest release](https://github.com/ZachWSays/Nozzlewise-U1/releases/latest) and open it. Allow installing from that source when Android asks.
 2. Switch the U1 on and connect the phone to the same Wi-Fi.
 3. Open the app and tap **Find my printer**, then **Connect**.
 
@@ -37,6 +37,36 @@ Nozzlewise tells you when there is a new version.
 1. **Search.** The **3Drop** tab opens [three-drop.com](https://three-drop.com), which searches several model sites at once. Download as many files as you like, also as a ZIP. They gather in a list, and you tick which ones go on the plate in the **Slice** tab. Some sites ask you to sign in first. You can also open an STL, 3MF or ZIP from your phone, or share one to Nozzlewise from another app.
 2. **Slice.** Place the model, turn it, change its size or make copies. Choose supports, walls, infill and which nozzle prints each colour, then slice. This happens on the phone itself, with OrcaSlicer's presets for the U1 and all four nozzle sizes. You can also import your own printer from Orca.
 3. **Print.** Look through the layers, send the file to the U1 and start it. Nozzlewise first checks that the right filament is loaded.
+
+## Tips: what to tap and hold
+
+<table>
+<tr>
+<td width="33%" valign="top"><img src="docs/screenshots/tip-hold-the-printer.jpg" alt="Hold the printer in the list and a menu opens"></td>
+<td width="33%" valign="top"><img src="docs/screenshots/tip-tap-a-toolhead.jpg" alt="Tap a toolhead to change, load or unload its filament"></td>
+<td width="33%" valign="top"><img src="docs/screenshots/tip-download-a-kit.jpg" alt="Tap Choose, then tick the parts for this plate"></td>
+</tr>
+<tr>
+<td width="33%" valign="top"><img src="docs/screenshots/tip-3d-view.jpg" alt="What one and two fingers do in the 3D view"></td>
+<td width="33%" valign="top"><img src="docs/screenshots/tip-skip-objects.jpg" alt="Tap Skip objects during a print, then the one that failed"></td>
+<td width="33%" valign="top"><img src="docs/screenshots/tip-your-own-layout.jpg" alt="Tap the grid button, drag the dots to move and the bar to resize"></td>
+</tr>
+</table>
+
+| To do this | Do that |
+|---|---|
+| Open updates, print history, maintenance or settings | **Hold** the printer in the list |
+| Set a toolhead's filament, colour, temperature or nozzle | **Tap** the toolhead |
+| Load or unload filament | **Tap** the toolhead, then **Load** or **Unload** (not during a print) |
+| Print a kit with many parts | Download them all in the **3Drop** tab, tap **Choose** and tick the ones for this plate |
+| Turn the 3D view | Drag with **one finger**, with **Look** on |
+| Zoom or slide the 3D view | Use **two fingers** |
+| Move a model on the bed | Tap **Move**, then drag it |
+| Lay a model on another side | Tap **Lay on a face**, then tap that side |
+| Leave out one part that failed | Tap **Skip objects** during the print |
+| Move the boxes on a printer's page | Tap the **grid button** at the top, then drag the dots. Drag the bar on the edge to change the width |
+| Open a model from another app | **Share** the file to Nozzlewise |
+| See your printer on the home screen | Hold an empty spot there, choose **Widgets**, then **Nozzlewise** |
 
 ## What else it does
 
