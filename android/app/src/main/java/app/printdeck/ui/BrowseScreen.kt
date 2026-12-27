@@ -26,21 +26,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.printdeck.Fetcher
 import app.printdeck.Links
+import app.printdeck.PageFiles
 import app.printdeck.fetcher
-import org.json.JSONObject
+import app.printdeck.haul
 import java.util.UUID
 
 /** Where the owner was, for when they come back from another tab. */
 private var kept: Bundle? = null
 
-/** Takes files that a page makes itself. Any site can call this, so it only listens after a tap on a download, and only to whoever knows its [word]. */
-private class Hatch(val got: (String, String) -> Unit, val lost: () -> Unit) {
-    @Volatile var word: String? = null
-    @JavascriptInterface fun take(word: String, data: String, name: String) { if (word == this.word) { this.word = null; if (data.isEmpty()) lost() else got(data, name) } }
+/** Takes files that a page makes itself. Any site can call this, so the fetcher only listens after a download began, and only to whoever knows its word. */
+private class Hatch(val to: Fetcher) {
+    @JavascriptInterface fun piece(word: String, data: String, name: String, size: Double) = to.piece(word, data, name)
+    @JavascriptInterface fun end(word: String) = to.end(word)
+    @JavascriptInterface fun lost(word: String) = to.lost(word)
 }
 
-/** 3Drop, and the sites it leads to. A model that is downloaded here opens in the Slice tab. */
+/** 3Drop, and the sites it leads to. Models that are downloaded here gather in a list, until the owner puts them on a plate in the Slice tab. */
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,7 +53,7 @@ fun BrowseScreen(snack: SnackbarHostState, offline: Boolean, tabs: @Composable (
     val ctx = LocalContext.current; val fetcher = ctx.fetcher
     val going by fetcher.going.collectAsStateWithLifecycle()
     val trouble by fetcher.trouble.collectAsStateWithLifecycle()
-    val done by fetcher.done.collectAsStateWithLifecycle()
+    val waiting by fetcher.waiting.collectAsStateWithLifecycle(); val parts by ctx.haul.parts.collectAsStateWithLifecycle(); var choosing by remember { mutableStateOf(false) }
     val page by fetcher.page.collectAsStateWithLifecycle()
     var web by remember { mutableStateOf<WebView?>(null) }
     var place by remember { mutableStateOf("3Drop") }
@@ -57,7 +62,7 @@ fun BrowseScreen(snack: SnackbarHostState, offline: Boolean, tabs: @Composable (
     var failed by remember { mutableStateOf(false) }
     var again by remember { mutableIntStateOf(0) } // a new web view after its engine crashed
 
-    LaunchedEffect(done) { if (done) { fetcher.done.value = false; slice() } }
+    if (choosing) HaulDialog({ choosing = false }) { choosing = false; slice() }
     LaunchedEffect(trouble) { trouble?.let { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Long); fetcher.trouble.value = null } }
     LaunchedEffect(page, web) { val w = web; page?.let { if (w != null) { failed = false; w.loadUrl(it); fetcher.page.value = null } } }
     BackHandler(canGoBack) { failed = false; web?.goBack() }
@@ -86,8 +91,8 @@ fun BrowseScreen(snack: SnackbarHostState, offline: Boolean, tabs: @Composable (
                             settings.builtInZoomControls = true; settings.displayZoomControls = false
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true) // sign-ins on model sites often need it
                             val v = this
-                            val hatch = Hatch({ d, n -> post { fetcher.keep(d, n) } }, { fetcher.trouble.value = "Nozzlewise couldn't get this file from the page. Try the site's other download button, or its app." })
-                            addJavascriptInterface(hatch, "printdeckFiles")
+                            addJavascriptInterface(Hatch(fetcher), PageFiles.NAME)
+                            val early = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT); if (early) WebViewCompat.addDocumentStartJavaScript(this, PageFiles.EARLY, setOf("*"))
                             fun told() { place = url?.let { u -> android.net.Uri.parse(u).host?.removePrefix("www.") }?.let { if (it == "three-drop.com") "3Drop" else it } ?: "3Drop"; canGoBack = canGoBack() }
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(w: WebView, q: WebResourceRequest): Boolean {
@@ -98,7 +103,7 @@ fun BrowseScreen(snack: SnackbarHostState, offline: Boolean, tabs: @Composable (
                                     return true
                                 }
                                 override fun doUpdateVisitedHistory(w: WebView, u: String?, r: Boolean) = told()
-                                override fun onPageStarted(w: WebView, u: String?, i: android.graphics.Bitmap?) { failed = false; told() }
+                                override fun onPageStarted(w: WebView, u: String?, i: android.graphics.Bitmap?) { failed = false; told(); if (!early) w.evaluateJavascript(PageFiles.EARLY, null) }
                                 override fun onReceivedError(w: WebView, q: WebResourceRequest, e: WebResourceError) { if (q.isForMainFrame) failed = true }
                                 // Without this, a crash inside the web engine would take the whole app down.
                                 override fun onRenderProcessGone(w: WebView, d: RenderProcessGoneDetail): Boolean { failed = true; web = null; kept = null; canGoBack = false; return true }
@@ -106,8 +111,8 @@ fun BrowseScreen(snack: SnackbarHostState, offline: Boolean, tabs: @Composable (
                             webChromeClient = object : WebChromeClient() { override fun onProgressChanged(w: WebView, p: Int) { loading = p } }
                             setDownloadListener { u, agent, disposition, type, _ ->
                                 if (u.startsWith("blob:") || u.startsWith("data:")) {
-                                    val word = UUID.randomUUID().toString(); hatch.word = word; val q = JSONObject.quote(u); val title = JSONObject.quote(v.title.orEmpty().take(80).ifBlank { "Model" })
-                                    v.evaluateJavascript("(async()=>{const k='$word',h=window.printdeckFiles;try{const u=$q;let n='';for(const a of document.querySelectorAll('a[download]'))if(a.href===u)n=a.download;const b=await(await fetch(u)).blob();if(b.size>100000000)throw 0;const r=new FileReader();r.onerror=()=>h.take(k,'','');r.onload=()=>h.take(k,String(r.result).split(',')[1]||'',n||$title);r.readAsDataURL(b)}catch(e){h.take(k,'','')}})()", null)
+                                    val word = UUID.randomUUID().toString(); fetcher.expect(word)
+                                    v.evaluateJavascript(PageFiles.take(u, word, v.title.orEmpty().take(80).ifBlank { "Model" }), null)
                                 } else fetcher.fetch(u, agent, v.url, disposition?.takeIf { it.isNotBlank() }?.let { android.webkit.URLUtil.guessFileName(u, it, type) })
                             }
                             val was = kept
@@ -126,9 +131,10 @@ fun BrowseScreen(snack: SnackbarHostState, offline: Boolean, tabs: @Composable (
             going?.let { g ->
                 Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
                     if (g.percent != null) LinearProgressIndicator({ g.percent / 100f }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Text("Getting ${g.name}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis); Secondary("Stop") { fetcher.stop() } }
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Text("Getting ${g.name}" + if (waiting > 0) ", $waiting more after this" else "", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis); Secondary("Stop") { fetcher.stop() } }
                 }
             }
+            if (parts.isNotEmpty()) HaulBar(parts.size, Modifier.padding(16.dp, 8.dp)) { choosing = true }
         }
     }
 }

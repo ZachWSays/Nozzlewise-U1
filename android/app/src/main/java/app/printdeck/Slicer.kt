@@ -299,14 +299,105 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
         if (all.size == 1 && all[0].note == null && state.value !is SliceState.Working) return bench(all[0])
         offers.value = all; return null
     }
-    fun choose(o: Offer) { if (!opening.value) { offers.value = emptyList(); work(beside) { bench(o) } } }
+    /** Whether the file with the [offers] was meant to go beside what is there. */
+    val besides get() = beside
+    fun choose(which: List<Offer>, with: Boolean = beside) {
+        if (opening.value || which.isEmpty()) return
+        val (f, name, all) = arrived ?: return; offers.value = emptyList()
+        if (which.size == 1 && !(with && model.value != null)) return work(with) { bench(which[0]) }
+        val batch = Batch(f, name, which.map { all.indexOf(it) }) { all }
+        together(with, listOf(batch)) { left -> if (left.isNotEmpty()) File(ctx.cacheDir, "opening").let { copy -> f.copyTo(copy, overwrite = true); ctx.haul.add(copy, name, left.map { it.second }.toSet()) } }
+    }
+    /** Puts these from the download list on the plate. What doesn't fit stays in the list. */
+    fun put(parts: List<Found>, with: Boolean) {
+        if (opening.value || parts.isEmpty()) return
+        offers.value = emptyList(); val haul = ctx.haul; val room = File(ctx.cacheDir, "arrived")
+        fun look(p: Found): List<Offer> { room.deleteRecursively(); room.mkdirs(); return Arrivals.look(haul.file(p), p.fileName, room) }
+        if (parts.size == 1 && !(with && model.value != null)) return parts[0].let { p -> work(with, { haul.remove(setOf(p.id)) }) {
+            val all = look(p); arrived = Triple(haul.file(p), p.fileName, all); bench(all.getOrNull(p.index) ?: throw NoModel("This model can't be found in its file any more.")).also { arrived = null }
+        } }
+        val groups = parts.groupBy { it.file }.values.toList()
+        together(with, groups.map { g -> Batch(haul.file(g[0]), g[0].fileName, g.map { it.index }) { look(g[0]) } }) { left ->
+            val stay = left.map { (b, i) -> groups[b].first { it.index == i }.id }.toSet(); haul.remove(parts.map { it.id }.toSet() - stay)
+        }
+    }
+    /** Some models of one file. */
+    private class Batch(val file: File, val name: String, val which: List<Int>, val look: () -> List<Offer>)
+
+    /** Puts several models on the plate at once, as many as fit. [after] is told which were left over, as the batch and the model in it. */
+    private fun together(with: Boolean, batches: List<Batch>, after: (List<Pair<Int, Int>>) -> Unit) {
+        opening.value = true; trouble.value = null; beside = with
+        scope.launch {
+            trouble.value = saying {
+                val before = if (with) items() else emptyList(); if (before == null && model.value != null) throw NoModel("The model before this one was still being measured. Try again.")
+                val there = before.orEmpty(); var room = Mesh.MOST - there.sumOf { it.model.mesh.triangles.toLong() * it.pose.copies }
+                val was = pose.value; val left = ArrayList<Pair<Int, Int>>(); var bad: String? = null; var heavy = false
+                val placed = withContext(Dispatchers.IO) {
+                    val got = ArrayList<Pair<Pair<Int, Int>, Item>>()
+                    batches.forEachIndexed { b, batch ->
+                        val all = try { batch.look() } catch (e: NoModel) { bad = e.message; batch.which.forEach { left += b to it }; return@forEachIndexed }
+                        for (i in batch.which) {
+                            if (room <= 0) { heavy = true; left += b to i; continue }
+                            try {
+                                val o = all.getOrNull(i) ?: throw NoModel("This model can't be found in its file any more."); val m = Model(o.name, o.read())
+                                if (m.mesh.triangles > room) { heavy = true; left += b to i } else { room -= m.mesh.triangles; val p = Pose(); got += (b to i) to Item(m, null, Turned.of(m.mesh, p.turn), p) }
+                            } catch (e: NoModel) { bad = e.message; left += b to i } catch (e: Mesh.TooDetailed) { heavy = true; left += b to i } catch (e: OutOfMemoryError) { heavy = true; room = 0; left += b to i }
+                        }
+                    }
+                    if (got.isEmpty()) return@withContext emptyList<Item>()
+                    val (bed, apart) = table(with && byPart.value)
+                    var on = if (bed == null) got.map { it.second }.take(Plate.MOST - there.size) else fitting(there, got.map { it.second }, bed, apart)
+                    // One that is too big is still opened when there is nothing else, so it can be made smaller.
+                    if (on.isEmpty() && there.isEmpty()) on = listOf(got[0].second)
+                    val taken = got.filter { (_, x) -> on.any { it === x } }; left += got.filter { g -> taken.none { it === g } }.map { it.first }
+                    val kept = HashMap<Pair<Int, Int>, Kept>()
+                    taken.groupBy { it.first.first }.forEach { (b, l) ->
+                        try { shelf.keep(batches[b].file, batches[b].name, l.map { (at, x) -> at.second to x.model.name }, System.currentTimeMillis())?.forEach { kept[b to it.index] = it } } catch (e: java.io.IOException) { } // no reason not to print it
+                    }
+                    taken.map { (at, x) -> x.copy(kept = kept[at]) }
+                }
+                if (placed.isNotEmpty()) {
+                    remember(); cancel()
+                    val all = there + placed; val at = there.size; val now = all[at]
+                    rest.value = all.filterIndexed { i, _ -> i != at }; seat.value = at; here = now.kept; turned.value = now.turned; model.value = now.model
+                    pose.value = if (there.isEmpty()) now.pose else now.pose.copy(x = was.x, y = was.y); again.value = false
+                    if (there.isEmpty()) { byPart.value = false; supports.value = supports.value.copy(on = null); inside.value = Inside() }
+                    if (there.size < 2) colouring.value = Colouring(one = all.size > 1 && !byPart.value)
+                }
+                withContext(Dispatchers.IO) { after(left); recent.value = shelf.all() }
+                val n = left.size; val total = batches.sumOf { it.which.size }
+                when {
+                    n == 0 -> null
+                    total == 1 && bad != null -> bad
+                    else -> when { total == 1 -> "This model wasn't added."; n == total -> "None of these were added."; n == 1 -> "1 model is still waiting in your download list."; else -> "$n models are still waiting in your download list." } +
+                        " " + (bad?.let { "At least one couldn't be opened: $it" } ?: if (heavy) "Together they are too detailed for a phone." else "There isn't enough room for it on the bed.".let { if (n == 1) it else it.replace("it on", "them on") })
+                }
+            }
+            opening.value = false
+        }
+    }
+    /** The bed of the chosen printer, and the room its head needs when models are printed one after another. */
+    private fun table(byPart: Boolean): Pair<Bed?, Apart?> = runCatching {
+        val c = ctx.presets.choice.value ?: return null to null; val flat = ctx.presets.flatten(c).json
+        SliceProfile(flat.toString()).bed to if (byPart) Apart.of(inside.value.into(supports.value.into(flat))) else null
+    }.getOrDefault(null to null)
+
     fun chooseNone() { offers.value = emptyList() }
 
-    private fun work(with: Boolean, f: () -> Pair<Model, Kept?>?) {
+    /** Runs this and answers with what went wrong, in words. */
+    private suspend fun saying(f: suspend () -> String?): String? = try { f()
+        } catch (e: NoModel) { e.message
+        } catch (e: Mesh.TooDetailed) { "This model is too detailed for a phone. Try a simpler version of it."
+        } catch (e: OutOfMemoryError) { "The phone doesn't have enough free memory for this model."
+        } catch (e: java.io.IOException) { "Couldn't open the file: ${e.message}"
+        } catch (e: SecurityException) { "Android wouldn't let Nozzlewise read this file. Copy it to Downloads and choose it there." }
+
+    /** [after] runs once the model is on the bench. */
+    private fun work(with: Boolean, after: () -> Unit = {}, f: () -> Pair<Model, Kept?>?) {
         if (opening.value) return
         opening.value = true; trouble.value = null; beside = with
         scope.launch {
-            trouble.value = try {
+            trouble.value = saying {
                 withContext(Dispatchers.IO) { f() }?.let { (m, k) ->
                     val before = if (with) items() else emptyList(); if (before == null && model.value != null) throw NoModel("The model before this one was still being measured. Try again.")
                     remember(); val was = k?.setup?.let(Setup::from) ?: Setup(); val more = !before.isNullOrEmpty(); val there = pose.value
@@ -315,15 +406,11 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
                     if (more && rest.value.size == 1) colouring.value = Colouring(one = !byPart.value)
                     if (!more) { byPart.value = false; colouring.value = Colouring(one = was.one); supports.value = supports.value.copy(on = was.supports); inside.value = was.inside }
                     turn()
-                    recent.value = withContext(Dispatchers.IO) { shelf.all() }
+                    recent.value = withContext(Dispatchers.IO) { after(); shelf.all() }
                 }
                 null
-            } catch (e: NoModel) { e.message
-            } catch (e: Mesh.TooDetailed) { "This model is too detailed for a phone. Try a simpler version of it."
-            } catch (e: OutOfMemoryError) { "The phone doesn't have enough free memory for this model."
-            } catch (e: java.io.IOException) { "Couldn't open the file: ${e.message}"
-            } catch (e: SecurityException) { "Android wouldn't let Nozzlewise read this file. Copy it to Downloads and choose it there."
-            } finally { opening.value = false }
+            }
+            opening.value = false
         }
     }
 

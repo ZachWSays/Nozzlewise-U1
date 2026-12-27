@@ -89,7 +89,7 @@ import app.printdeck.doubles
 import app.printdeck.repo
 import app.printdeck.Make
 import app.printdeck.Link
-import app.printdeck.Offer
+import app.printdeck.haul
 import app.printdeck.Parcel
 import app.printdeck.Placed
 import app.printdeck.Pose
@@ -268,7 +268,9 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
         Recent(recent, true, slicer::forget) { adding = false; slicer.open(it, true) }
     } })
     val offers by slicer.offers.collectAsStateWithLifecycle()
-    if (offers.isNotEmpty()) OffersDialog(offers, working, slicer::choose, slicer::chooseNone)
+    if (offers.isNotEmpty()) OffersDialog(offers, working, model != null, slicer.besides, slicer::choose, slicer::chooseNone)
+    val waiting by ctx.haul.parts.collectAsStateWithLifecycle(); var choosing by remember { mutableStateOf(false) }
+    if (choosing) HaulDialog({ choosing = false }) { choosing = false }
 
     Scaffold(
         containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snack) }, bottomBar = tabs,
@@ -298,6 +300,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
             Column(mod) {
                 Column(Modifier.weight(1f).verticalScroll(list).padding(16.dp, 8.dp, 16.dp, 16.dp), Arrangement.spacedBy(14.dp)) {
                     trouble?.let { Panel { Text(it, color = MaterialTheme.colorScheme.error) } }
+                    if (waiting.isNotEmpty() && !working && !opening) Panel { HaulBar(waiting.size) { choosing = true } }
                     if (m == null && !opening) Panel {
                         PanelTitle("Slice on this phone")
                         Quiet("Choose an STL, 3MF or ZIP, or find a model on the 3Drop tab. You can also share one to Nozzlewise from another app. It's sliced with your own Orca presets, never with the settings in the file.")
@@ -451,30 +454,6 @@ private fun Recent(all: List<Kept>, enabled: Boolean, forget: (Kept) -> Unit, op
             IconButton({ forget(k) }, enabled = enabled) { Icon(Icons.Outlined.Close, "Take ${k.name} off this list", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
-}
-
-/** Which of the models in a file to print. Also shown for a single one when there is something to know about it. */
-@Composable
-fun OffersDialog(offers: List<Offer>, working: Boolean, choose: (Offer) -> Unit, none: () -> Unit) {
-    val one = offers.singleOrNull()
-    AlertDialog(none, { if (one != null) TextButton({ choose(one) }) { Text("Open it") } }, dismissButton = { TextButton(none) { Text("Cancel") } },
-        title = { Text(one?.name?.substringBeforeLast('.') ?: "Which model?") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (working) Text("A slice is running. Opening another model stops it.")
-                if (one != null) one.note?.let { Text(it) }
-                else {
-                    offers.mapNotNull { it.note }.distinct().singleOrNull()?.takeIf { offers.all { o -> o.note == it } }?.let { Text(it) }
-                    val apart = offers.mapNotNull { it.note }.distinct().size > 1 || offers.any { it.note == null }
-                    LazyColumn { items(offers) { o ->
-                        Column(Modifier.fillMaxWidth().clickable { choose(o) }.padding(0.dp, 12.dp)) {
-                            Text(o.name, style = MaterialTheme.typography.titleMedium)
-                            Text(listOfNotNull(o.about.ifEmpty { null }, o.note?.takeIf { apart }).joinToString(". "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } }
-                }
-            }
-        })
 }
 
 @OptIn(ExperimentalLayoutApi::class)

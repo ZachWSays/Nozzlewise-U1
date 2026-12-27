@@ -34,7 +34,16 @@ class Plate private constructor(val items: List<Item>, val spots: List<List<Spot
 
     companion object {
         class Full(why: String = "These don't all fit on the bed together. Make some smaller, print fewer copies, or take one off.") : Exception(why)
+        /** The most models on one plate. The picture has this many colours. */
+        const val MOST = 32
         private fun thing(i: Int) = "thing$i"
+
+        /** Whether [of] would find room for these. */
+        fun fits(items: List<Item>, bed: Bed, apart: Apart? = null): Boolean {
+            val sizes = items.map { Triple(it.size[0], it.size[1], it.pose.copies) }; if (apart == null) return arrange(sizes, bed) != null
+            val before = items.flatMap { x -> List(x.pose.copies) { x.size[2] } }.sorted().dropLast(1).maxOrNull() ?: 0.0
+            return before <= apart.lid - 3 && arrange(sizes, bed, apart.gap, before > apart.rod - 3) != null
+        }
 
         /** With [apart] there is room to print them one after another. */
         fun of(items: List<Item>, bed: Bed, apart: Apart? = null): Plate {

@@ -39,16 +39,18 @@ class Shelf(private val dir: File, private val most: Int = 15, private val bytes
     fun file(k: Kept) = File(dir, k.file)
 
     /** Puts model [index] of this file at the front. Answers with what is known of it, or null when the file is too big to keep. */
-    @Synchronized fun keep(f: File, fileName: String, index: Int, name: String, now: Long): Kept? {
+    fun keep(f: File, fileName: String, index: Int, name: String, now: Long): Kept? = keep(f, fileName, listOf(index to name), now)?.single()
+    /** The same for several models of one file. */
+    @Synchronized fun keep(f: File, fileName: String, models: List<Pair<Int, String>>, now: Long): List<Kept>? {
         if (f.length() > bytes / 2) return null
         dir.mkdirs(); val sum = MessageDigest.getInstance("SHA-256"); f.inputStream().use { s -> val b = ByteArray(1 shl 16); while (true) { val n = s.read(b); if (n < 0) break; sum.update(b, 0, n) } }
         val id = sum.digest().take(12).joinToString("") { "%02x".format(it) }; val to = File(dir, id)
         if (!to.exists() || to.length() != f.length()) { val part = File(dir, "part"); f.copyTo(part, overwrite = true); if (!part.renameTo(to)) { part.delete(); return null } }
-        val was = all(); val k = Kept(id, index, fileName, name, now, was.find { it.file == id && it.index == index }?.setup)
+        val was = all(); val ks = models.map { (index, name) -> Kept(id, index, fileName, name, now, was.find { it.file == id && it.index == index }?.setup) }; val ids = ks.map { it.id }.toSet()
         // A file with several models is only kept once, so it only counts once.
         val room = ArrayList<Kept>(); val files = HashMap<String, Long>()
-        for (x in listOf(k) + was.filter { it.id != k.id }) { val size = if (x.file in files) 0 else file(x).length(); if (room.size < most && files.values.sum() + size <= bytes) { room += x; files[x.file] = file(x).length() } }
-        write(room); return k
+        for (x in ks + was.filter { it.id !in ids }) { val size = if (x.file in files) 0 else file(x).length(); if (room.size < most && files.values.sum() + size <= bytes) { room += x; files[x.file] = file(x).length() } }
+        write(room); return ks
     }
     @Synchronized fun set(id: String, setup: JSONObject?) { val l = all(); if (l.any { it.id == id && it.setup?.toString() != setup?.toString() }) write(l.map { if (it.id == id) it.copy(setup = setup) else it }) }
     @Synchronized fun remove(id: String) = write(all().filter { it.id != id })
