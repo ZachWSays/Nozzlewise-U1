@@ -205,8 +205,28 @@ data class Snapshot(
     val spools: Spools? = null,
     /** By toolhead number. */
     val nozzles: Map<Int, Fitted> = emptyMap(),
+    /** The U1's feeders by toolhead number. */
+    val feeders: Map<Int, Feeder> = emptyMap(),
+    /** The U1 is levelling, calibrating or the like, which it doesn't count as printing. */
+    val occupied: Boolean = false,
 ) {
     val busy get() = phase == Phase.Printing || phase == Phase.Paused
+    /** Why toolhead [n] can't be loaded ([load]) or unloaded now, or null when it can. */
+    fun noFeeding(n: Int, load: Boolean): String? {
+        val f = feeders[n]; val running = feeders.entries.firstOrNull { it.value.doing != null }
+        return when {
+            phase == Phase.Down || phase == Phase.Starting || f == null -> "The printer hasn't said anything about this feeder. It may still be starting up."
+            busy -> "Loading and unloading have to wait until the print is over."
+            running != null -> if (running.key == n) "This feeder is at work." else "The printer is busy with nozzle ${running.key + 1}."
+            occupied -> "The printer is busy with something else. Look at its screen."
+            !load -> if (f.loaded || f.inserted || spools?.slots?.getOrNull(n)?.present == true) null else "Nothing is loaded here."
+            f.loaded -> "Already loaded."
+            !f.works -> "Automatic feeding is off for this nozzle, or its feeder isn't connected. Look at the printer's screen."
+            !f.inserted -> "To load, first push filament into the feeder of nozzle ${n + 1}."
+            !f.sensor -> "The filament sensor of this nozzle is switched off, so the printer won't load it."
+            else -> null
+        }
+    }
     /** Why nothing can be skipped, or null when something can. */
     val noSkipping get() = when {
         !canSkip -> "This printer isn't set up for it. Add a line saying [exclude_object] to printer.cfg, then restart Klipper once nothing is printing."
@@ -284,6 +304,7 @@ data class Snapshot(
                 }.toList(),
                 s.optJSONObject("print_task_config")?.let(Spools::from),
                 heaters.filter { it.tool != null }.associate { h -> h.tool!! to s.getJSONObject(h.name).let { o -> Fitted(o.num("nozzle_diameter"), o.str("nozzle_volume_type").takeIf(String::isNotEmpty)?.let { it == Fitted.HIGH }) } },
+                Feeder.all(s), s.optJSONObject("machine_state_manager")?.opt("main_state")?.toString().let { it != null && it.substringAfterLast('.') !in setOf("0", "1", "IDLE", "PRINTING", "null", "") },
             )
         }
 

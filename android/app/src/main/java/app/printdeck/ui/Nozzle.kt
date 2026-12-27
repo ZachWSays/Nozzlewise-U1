@@ -45,7 +45,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -57,6 +59,8 @@ import app.printdeck.PrinterState
 import app.printdeck.Reel
 import app.printdeck.Slot
 import app.printdeck.Tint
+import androidx.compose.runtime.collectAsState
+import app.printdeck.Feeder
 import app.printdeck.repo
 import app.printdeck.tool
 import kotlinx.coroutines.launch
@@ -102,6 +106,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
                     val f = s.snap?.nozzles?.get(n)
                     Line("Nozzle", listOfNotNull(f?.size?.takeIf { it > 0 }?.let { "${Inside.trim(it)} mm" }, if (n in s.printer.highFlow) "high flow" else "standard flow", if (n in s.printer.hardened) "hardened" else null).joinToString(", "), true) { page = Page.Tip }
                 }
+                if (s.isU1 && Feeder.MACRO in s.macros) { HorizontalDivider(Modifier.padding(horizontal = 24.dp)); Feeding(s, n, slot) }
                 if (saving) LinearProgressIndicator(Modifier.fillMaxWidth().padding(24.dp, 12.dp).semantics { contentDescription = "Saving on the printer" })
                 trouble?.let { Text(it, Modifier.padding(24.dp, 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 locked?.let { Quiet(it, Modifier.padding(24.dp, 8.dp)) }
@@ -133,6 +138,30 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
                 }
             }
         }
+    }
+}
+
+/** Load and Unload, and how far the printer is with it. */
+@Composable
+private fun Feeding(s: PrinterState, n: Int, slot: Slot?) = Column(Modifier.fillMaxWidth().padding(24.dp, 14.dp, 24.dp, 8.dp), Arrangement.spacedBy(10.dp)) {
+    val repo = LocalContext.current.repo; val mine by repo.feeding.collectAsState(); val troubles by repo.feedTrouble.collectAsState(); val at = s.printer.id to n
+    val f = s.snap?.feeders?.get(n); val asked = mine.any { it.first == s.printer.id }; var ask by remember { mutableStateOf<Boolean?>(null) }
+    val noLoad = if (asked) "" else if (s.snap == null) "The printer isn't answering." else s.snap.noFeeding(n, true); val noUnload = if (asked) "" else if (s.snap == null) noLoad else s.snap.noFeeding(n, false)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Secondary("Load", Modifier.weight(1f), enabled = noLoad == null) { ask = true }
+        Secondary("Unload", Modifier.weight(1f), enabled = noUnload == null) { ask = false }
+    }
+    val step = f?.doing ?: if (at in mine) "Asking the printer" else null
+    if (step != null) { Text(step, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyLarge); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+    else {
+        troubles[at]?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+        listOfNotNull(noLoad, noUnload.takeIf { slot?.present != false || s.snap?.busy == true }).filter { it.isNotEmpty() }.distinct().forEach { Quiet(it) }
+    }
+    ask?.let { load ->
+        val what = slot?.takeIf { it.present && it.type.isNotEmpty() }?.title
+        val soft = if (f?.soft == true) " This filament is soft. The printer never unloads those by itself after a print, so watch it." else ""
+        if (load) Confirm("Load ${what ?: "filament"} into nozzle ${n + 1}?", "The toolhead moves and gets hot. The printer feeds the filament in and pushes some through to clean the nozzle. Make sure nothing is in the way." + (if (what == null) " The printer doesn't know which filament this is, so it uses 250\u00B0." else "") + (if (f?.soft == true) " This filament is soft, so watch it go in." else ""), "Load", close = { ask = null }) { repo.feed(s.printer.id, n, true) }
+        else Confirm("Unload ${what ?: "filament"} from nozzle ${n + 1}?", "The toolhead moves and gets hot, and the printer pulls the filament out of it. After that, pull it out at the feeder by hand. Make sure nothing is in the way.$soft", "Unload", close = { ask = null }) { repo.feed(s.printer.id, n, false) }
     }
 }
 

@@ -482,6 +482,19 @@ class Repo(private val ctx: Context) {
         } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
     }
 
+    /** Toolheads that this phone is having loaded or unloaded, and how the last try of each went if it went wrong. By printer and number. */
+    val feeding = MutableStateFlow<Set<Pair<String, Int>>>(emptySet()); val feedTrouble = MutableStateFlow<Map<Pair<String, Int>, String>>(emptyMap())
+    /** Only ever after the person said yes. Goes on when its page is closed. */
+    fun feed(id: String, n: Int, load: Boolean) {
+        val at = id to n; val c = client(id) ?: return; if (feeding.value.any { it.first == id }) return
+        feeding.update { it + at }; feedTrouble.update { it - at }
+        scope.launch {
+            val why = try { cut(id) ?: c.feed(n, load) } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) } finally { feeding.update { it - at }; wake() }
+            if (why != null) feedTrouble.update { it + (at to why) }
+            messages.tryEmit(why?.let { "Nozzle ${n + 1}: $it" } ?: if (load) "Nozzle ${n + 1} is loaded" else "Nozzle ${n + 1} is unloaded. Pull the filament out at the feeder.")
+        }
+    }
+
     /** Notes nozzle [n] as high flow or standard: on the printer where its firmware keeps that, else only here. Returns what went wrong. */
     suspend fun setFlow(id: String, n: Int, high: Boolean): String? {
         val s = state(id) ?: return "That printer isn't in Nozzlewise any more."; fun with(p: Printer) = p.copy(highFlow = if (high) p.highFlow + n else p.highFlow - n)

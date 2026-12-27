@@ -218,6 +218,32 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
         return if (poll().nozzles[n]?.high == high) null else "The printer didn't take the change. Try again."
     }
 
+    /**
+     * Has the U1 load or unload toolhead [n], as its own screen does: it heats, moves and cleans by itself. Comes back when that is over, minutes later, with what went wrong or null.
+     * The printer carries on also when the phone loses touch, so nothing is ever sent twice; its own account of the feeder is what counts.
+     */
+    suspend fun feed(n: Int, load: Boolean): String? {
+        val now = poll(); if (!isU1 || Feeder.MACRO !in macros) return "This printer can't load filament by itself."
+        now.noFeeding(n, load)?.let { return it }
+        var said: ApiError? = null; var lost = false
+        try { gcode("${Feeder.MACRO} EXTRUDER=$n ${if (load) "LOAD" else "UNLOAD"}=1") } catch (e: ApiError) { said = e } catch (e: Unauthorized) { throw e } catch (e: IOException) { lost = true; kotlinx.coroutines.delay(3_000) }
+        var f: Feeder? = null; val until = System.nanoTime() + 15 * 60_000_000_000L
+        while (System.nanoTime() < until) {
+            f = try { poll().let { if (n !in it.feeders) break; it.feeders[n] } } catch (e: Unauthorized) { throw e } catch (e: IOException) { null }
+            if (f != null && f.doing == null) break
+            kotlinx.coroutines.delay(2_000)
+        }
+        val done = if (load) f?.loaded == true else f != null && f.error == Feeder.OK && !f.loaded
+        return when {
+            said != null -> f?.trouble ?: said.message ?: "The printer refused."
+            f == null || f.doing != null -> "Lost touch with the printer. It carries on by itself, so look at its screen."
+            done -> null
+            f.trouble != null -> f.trouble
+            lost -> "The printer didn't hear it. Try again."
+            else -> "The printer didn't ${if (load) "load" else "unload"} it. Look at its screen."
+        }
+    }
+
     fun currentMeta() = meta
     suspend fun metadata(file: String) = Meta.from(get("/server/files/metadata", "filename" to file).getJSONObject("result"), file)
     suspend fun files() = get("/server/files/list", "root" to "gcodes").getJSONArray("result").objects()
@@ -348,9 +374,9 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     companion object {
         private const val STOCK_U1 = "/files/camera/monitor.jpg"
         private val JSON = "application/json".toMediaType()
-        private val WANTED = setOf("print_stats", "virtual_sdcard", "webhooks", "heater_bed", "toolhead", "gcode_move", "fan", "exclude_object", "exception_manager",
+        private val WANTED = setOf("machine_state_manager", "print_stats", "virtual_sdcard", "webhooks", "heater_bed", "toolhead", "gcode_move", "fan", "exclude_object", "exception_manager",
             "purifier", "dragonbreath", "print_task_config", "temperature_sensor cavity", "extruder", "extruder1", "extruder2", "extruder3", "extruder4", "extruder5")
-        private val WANTED_PREFIX = listOf("heater_generic ", "filament_switch_sensor ", "filament_motion_sensor ")
+        private val WANTED_PREFIX = listOf("heater_generic ", "filament_switch_sensor ", "filament_motion_sensor ", "filament_feed ")
 
         /** Klipper wraps G-code errors in a Python dict; show only its message. */
         fun readable(m: String) = (Regex("""['"]message['"]:\s*(['"])(.*?)\1\s*[,}]""").find(m)?.groupValues?.get(2) ?: m).replace("\\n", "\n").trim()

@@ -52,6 +52,36 @@ class MoonrakerTest {
         s.shutdown()
     }
 
+    @Test fun `loads and unloads a toolhead of the U1 only when that makes sense, and says what went wrong`() = runBlocking {
+        val s = MockWebServer(); val sent = ArrayList<String>(); var state = "standby"; var main = "0"; var said = 200; var auto = true; var works = true
+        val ch = arrayOf("load_finish", "preload_finish", "wait_insert", "load_finish"); val err = Array(4) { "ok" }; val failed = Array(4) { "none" }; val port = arrayOf(true, true, false, true); val steps = ArrayDeque<String>()
+        fun f(n: Int) = """"extruder$n":{"module_exist":$works,"filament_detected":${port[n]},"disable_auto":${!auto},"channel_state":"${ch[n]}","channel_error":"${err[n]}","channel_error_state":"${failed[n]}"}"""
+        s.dispatcher = object : Dispatcher() { override fun dispatch(r: RecordedRequest): MockResponse = when (r.requestUrl!!.encodedPath) {
+            "/printer/objects/list" -> MockResponse().setBody("""{"result":{"objects":["print_stats","webhooks","machine_state_manager","print_task_config","filament_feed left","filament_feed right","filament_motion_sensor e0_filament","gcode_macro AUTO_FEEDING"]}}""")
+            "/printer/gcode/script" -> { val g = JSONObject(r.body.readUtf8()).getString("script"); sent += g; val n = Regex("EXTRUDER=(\\d)").find(g)!!.groupValues[1].toInt()
+                if (said == 0) { ch[n] = "unload_heating"; steps += listOf("unload_doing", "unload_finish"); MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+                else if (said != 200) { ch[n] = "load_fail"; err[n] = "wheel_speed"; failed[n] = "load_feeding"; MockResponse().setResponseCode(400).setBody("""{"error":{"code":400,"message":"extruder[1]: state: load_feeding, error: wheel_speed!"}}""") }
+                else { if (works) ch[n] = if (" LOAD=1" in g) "load_finish" else "unload_finish"; MockResponse().setBody("""{"result":"ok"}""") } }
+            else -> { val body = """{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"$state"},"machine_state_manager":{"main_state":$main},"filament_feed left":{${f(0)},${f(1)}},"filament_feed right":{${f(2)},${f(3)}},"print_task_config":{"filament_type":["PLA","PETG","NONE","TPU"],"filament_exist":[true,true,false,true],"filament_soft":[false,false,false,true]}}}}"""
+                steps.removeFirstOrNull()?.let { ch[0] = it }; MockResponse().setBody(body) }
+        } }
+        s.start(); val m = Moonraker(Printer("1", "U1", s.hostName, s.port)) { OkHttpClient() }
+        val p = m.poll(); assertEquals(setOf(0, 1, 2, 3), p.feeders.keys); assertTrue(p.feeders[3]!!.soft); assertFalse(p.feeders[0]!!.soft); assertFalse(p.occupied)
+        assertEquals("Already loaded.", p.noFeeding(0, true)); assertNull(p.noFeeding(0, false)); assertNull(p.noFeeding(1, true)); assertTrue(p.noFeeding(2, true)!!.contains("nozzle 3")); assertEquals("Nothing is loaded here.", p.noFeeding(2, false)); assertNotNull(p.noFeeding(5, true))
+        assertNull(m.feed(1, true)); assertEquals("AUTO_FEEDING EXTRUDER=1 LOAD=1", sent.single()); assertNull(m.feed(1, false)); assertEquals("AUTO_FEEDING EXTRUDER=1 UNLOAD=1", sent.last())
+        // Nothing is sent in the middle of a print, a calibration or another feeder's work, nor what the printer would silently ignore.
+        state = "printing"; assertTrue(m.feed(1, true)!!.contains("print")); state = "paused"; assertTrue(m.feed(0, false)!!.contains("print")); state = "complete"; assertNull(m.poll().noFeeding(0, false)); state = "standby"
+        main = "2"; assertTrue(m.feed(1, true)!!.contains("something else")); main = "\"BED_LEVELING\""; assertTrue(m.feed(1, true)!!.contains("something else")); main = "\"IDLE\""
+        ch[3] = "load_heating"; assertEquals("Heating", m.poll().feeders[3]!!.doing); assertTrue(m.feed(1, true)!!.contains("nozzle 4")); ch[3] = "load_finish"
+        auto = false; assertTrue(m.feed(1, true)!!.contains("Automatic")); auto = true; assertTrue(m.feed(2, true)!!.contains("feeder")); assertEquals(2, sent.size)
+        said = 400; m.feed(1, true)!!.let { assertTrue(it, "tangled" in it && "feeding filament" in it) }; err[1] = "ok"; assertEquals(3, sent.size)
+        // The phone loses touch halfway: it isn't sent again, and the printer's own account counts.
+        said = 0; assertNull(m.feed(0, false)); assertEquals("unload_finish", ch[0]); assertEquals(1, sent.count { it == "AUTO_FEEDING EXTRUDER=0 UNLOAD=1" })
+        for (x in listOf("load_finish", "unload_finish", "preload_finish", "wait_insert", "load_fail", "unload_fail", "none", "inited", "manual_sta_finish", "test")) assertNull(x, Feeder(x).doing)
+        for (x in listOf("prepare", "homing", "picking", "heating", "feeding", "extruding", "flushing")) assertNotNull(x, Feeder("load_$x").doing); for (x in listOf("prepare", "homing", "picking", "heating", "heat_finish", "doing")) assertNotNull(x, Feeder("unload_$x").doing)
+        s.shutdown()
+    }
+
     @Test fun `the U1's own record of its nozzles is read and changed, but never during a print`() = runBlocking {
         val s = MockWebServer(); val sent = ArrayList<String>(); val high = arrayOf(false, true); var state = "standby"; var old = false
         s.dispatcher = object : Dispatcher() { override fun dispatch(r: RecordedRequest): MockResponse = when (r.requestUrl!!.encodedPath) {
