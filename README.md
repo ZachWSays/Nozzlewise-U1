@@ -1,6 +1,6 @@
 # Nozzlewise for U1
 
-An Android app to watch, control and print to a Snapmaker U1 from your phone. Search for a model, slice it and send it to the printer, all in the app and without a computer. It works at home over Wi-Fi without an account, on the printer's own firmware.
+An Android app to watch, control and print to a Snapmaker U1 from your phone. Search for a model, slice it and send it to the printer, all in the app and without a computer. It works at home over Wi-Fi without an account, on Snapmaker's own firmware and on [paxx12's extended firmware](#firmware-snapmakers-own-and-paxx12s). Snapmaker's [top cover](#top-cover) and the [DragonBreath](#dragonbreath-and-panda-breath) chamber heater are supported too.
 
 **Away from home too, if you want it.** The app can set up [Tailscale](https://tailscale.com), a free private connection, on your U1. Then you can watch the camera, get alerts, slice and start prints from anywhere, much like at home. It's optional, and the app walks you through it: see [Away from home](#away-from-home).
 
@@ -64,12 +64,88 @@ The same list is in the app under **Settings**, then **Tips**.
 | Open a model from another app | **Share** the file to Nozzlewise |
 | See your printer on the home screen | Hold an empty spot there, choose **Widgets**, then **Nozzlewise** |
 
-## What else it does
+## Everything it does
 
-- Shows the camera, progress, temperatures and what is loaded in each nozzle.
-- Pauses, resumes and cancels prints, moves the printer, sets temperatures, fans and the light.
-- Tells you when a print finishes, pauses or goes wrong. Everything is checked on the phone; nothing goes through a server of ours.
-- Knows whether each nozzle is standard or high flow, and slices for it.
+**Watching**
+- Camera, progress, time left, layer and temperatures. The camera also shows on the first screen, and tapping it on the printer's page makes it full screen.
+- Alerts when a print finishes, pauses or goes wrong, and when maintenance is due. You can also turn on alerts for a print starting, its third layer and a cancelled print.
+- "Goes wrong" covers failed prints, filament running out, faults the U1 reports itself (its own spaghetti detection too), a temperature that drifts off, a print that stops moving, and a printer that stops answering.
+- A camera check on the phone looks for spaghetti every 20 seconds. It misses some failures, so it's only a second pair of eyes. It can pause the print by itself if you turn that on.
+- When the printer needs you, for example to pull filament out, a window opens in the middle of the screen.
+- A home screen widget with progress and finishing time.
+
+**Controlling**
+- Pause, resume, cancel and emergency stop. Skip one failed object and let the rest finish.
+- Change speed, flow, part fan and nozzle height during a print.
+- Temperatures, homing and moving, the light and its brightness, and the printer's macros. It asks before it runs a macro.
+- Load and unload each nozzle with the U1's own feeders, when no print is running.
+- Set the filament and colour on each toolhead. The choice is saved on the printer, so its screen shows it too. Spools the U1 read by their tag can't be changed.
+- Set each nozzle to standard or high flow, and mark hardened ones.
+- The printer's files, a console for G-code, and its web interface inside the app.
+- Print history with "print again", and maintenance reminders that count printing hours.
+- Lists updates the printer's own updater knows about. It never installs anything on the printer from there.
+
+**Slicing on the phone**
+- STL, 3MF and ZIP files. From a 3MF only the shapes and colours are used, never its printer settings.
+- OrcaSlicer's U1 presets for 0.2, 0.4, 0.6 and 0.8 mm nozzles are built in. You can also import your own from Orca as a "Printer config bundle".
+- Move, turn, resize, copy, lay on a face, and put several different models on one plate.
+- Several colours, matched to the spools that are loaded, with a prime tower. Or print models one after another, which needs no tower.
+- Normal and tree supports, layer height, walls, infill and its pattern, and brim. It tells you when a part seems to need supports.
+- Look through the finished layers in 3D, then send the file or save the G-code.
+- Before a print starts, it checks that the loaded filament matches the file.
+
+**The app itself**
+- Themes, colours, fonts, your own background picture, and a layout you can rearrange.
+- Backup and restore of your settings.
+
+## Firmware: Snapmaker's own and paxx12's
+
+It works on both. [paxx12's extended firmware](https://github.com/paxx12/SnapmakerU1-Extended-Firmware) is a separate community project, not made by Snapmaker or by us. You don't need it for this app. These are the differences:
+
+| | Snapmaker's firmware | paxx12's extended firmware |
+|---|---|---|
+| Camera | Pictures, up to about four a second | Real video (H.264, or MJPEG if that doesn't work) |
+| USB camera | No | Yes, once it's turned on in the firmware. Pick it from the drop-down on the camera picture |
+| The printer's touchscreen | No | Can be viewed in the same drop-down, once Remote Screen is on in the firmware. View only: taps don't go through |
+| Chamber heater and filter | No | Yes, see [DragonBreath and Panda Breath](#dragonbreath-and-panda-breath) |
+| Key | Not needed | Only if you turned on "Require Login". Copy the API key from Fluidd's settings into the app |
+| Remote access | The app installs Tailscale on the printer | The app switches on the firmware's own Tailscale, which paxx12 calls experimental |
+| Tailscale updates | The app tells you, and you tap Update | Come with the firmware |
+
+The rest works the same way on both, including slicing, loading and unloading, the filament check and the top cover.
+
+You turn on USB cameras, Remote Screen and the chamber heater in the firmware's own settings page, at `http://<printer address>/firmware-config`. The app doesn't change them.
+
+## Top cover
+
+For Snapmaker's own top cover, on either firmware. A **Top cover** box appears on the printer's page by itself when the cover is plugged in. There is nothing to set up.
+
+- **Exhaust fan** and **Circulation fan**, each from off to 100%.
+- The chamber temperature, as the printer measures it.
+- Some prints keep the chamber warm. The printer then holds the exhaust fan off, so its slider is locked and the app says why.
+- Other prints cool the chamber. Then the printer may change the exhaust speed by itself, also after you set it.
+
+No box? Then the printer doesn't see the cover. Check its plug first.
+
+## DragonBreath and Panda Breath
+
+The Panda Breath is a chamber heater and air filter by BIQU. [DragonBreath](https://github.com/plastikman/DragonBreath) is open firmware for it. The app shows them once they are set up on the printer; it doesn't install them. On paxx12's firmware, that is under **Integrations** in its settings page.
+
+**With DragonBreath:**
+- **Chamber** shows the temperature, and a tap sets the target.
+- **DragonBreath filter** turns the air filter on and off. The switch shows what the blower really does, and says when it's running for the heater, cooling the heater down, or filtering by itself because the bed is hot.
+- You get an alert when it reports a fault, and **Clear fault** resets it once the cause is fixed.
+- It says when the printer can't reach the device.
+
+**With BIQU's own firmware:** the chamber temperature and target only. We haven't tested this one.
+
+Read [paxx12's page about chamber heaters](https://snapmakeru1-extended-firmware.pages.dev/panda_breath) before you use one. It says the U1's motherboard needs extra cooling first.
+
+## Good to know
+
+- Alerts come from your phone, not from a server. If the phone is off or has no connection, nobody is told. Allow background use when the app asks, or Android may delay them.
+- There is no iPhone version, and it isn't on Google Play.
+- It has no timelapse or Spoolman support.
 
 ## Away from home
 
