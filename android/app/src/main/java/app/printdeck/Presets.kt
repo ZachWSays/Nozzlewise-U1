@@ -14,16 +14,22 @@ import java.util.zip.ZipInputStream
 class PresetTrouble(message: String) : Exception(message)
 
 /** One printer with its processes and filaments, as Orca's "Export preset bundle" writes them: only what differs from a built-in preset. */
-class PresetBundle(private val all: JSONObject) {
+/** [more] are filaments to offer besides those in the export. They are never saved with it. */
+class PresetBundle(private val all: JSONObject, more: List<JSONObject> = emptyList()) {
     val printer: JSONObject = all.getJSONObject("machine")
     val name: String = printer.getString("name")
     private val processes = all.getJSONArray("process").objects()
     private val filaments = all.getJSONArray("filament").objects()
+    private val more = filaments.map { it.getString("name") }.toSet().let { mine -> more.filter { it.getString("name") !in mine } }
     /** What to start with, in the printers that come with the app. */
     val first: JSONObject? = all.optJSONObject("first")
     val processNames get() = processes.map { it.getString("name") }.sorted()
-    val filamentNames get() = filaments.map { it.getString("name") }.sorted()
-    fun find(kind: String, name: String) = when (kind) { "machine" -> listOf(printer); "process" -> processes; else -> filaments }.find { it.getString("name") == name }
+    /** The person's own filaments first. */
+    val filamentNames get() = filaments.map { it.getString("name") }.sorted() + more.map { it.getString("name") }.sorted()
+    /** Filaments out of the person's own export. A printer that came with the app has none. */
+    val custom: Set<String> get() = if (first != null) emptySet() else filaments.map { it.getString("name") }.toSet()
+    fun find(kind: String, name: String) = exported(kind, name) ?: more.takeIf { kind == "filament" }?.find { it.getString("name") == name }
+    fun exported(kind: String, name: String) = when (kind) { "machine" -> listOf(printer); "process" -> processes; else -> filaments }.find { it.getString("name") == name }
     override fun toString() = all.toString()
 
     companion object {
@@ -172,11 +178,12 @@ class PresetResolver(private val engine: EngineSettings, private val builtIn: (S
     private fun chain(b: PresetBundle, from: JSONObject, kind: String, name: String): List<JSONObject> {
         val out = ArrayList<JSONObject>()
         var at = b.find(kind, name) ?: throw PresetTrouble("\"$name\" isn't in this export any more.")
+        val set = at.optString("set"); val base = if (set.isEmpty()) from else set(set) // one of the extra filaments builds only on what came with it
         while (true) {
             out.add(0, at)
             val parent = at.optString("inherits"); if (parent.isEmpty()) return out
             if (out.size > 20) throw PresetTrouble("\"$name\" builds on itself.")
-            at = b.find(kind, parent)?.takeIf { p -> out.none { it === p } } ?: from.named(kind, parent) ?: throw missing(name, parent)
+            at = (if (set.isEmpty()) b.exported(kind, parent) else null)?.takeIf { p -> out.none { it === p } } ?: base.named(kind, parent) ?: throw missing(name, parent)
         }
     }
     private fun missing(name: String, parent: String) = PresetTrouble("\"$name\" builds on \"$parent\", which Nozzlewise doesn't have. In Orca, save it under a new name from one of the printer's own presets and export again.")
@@ -245,7 +252,7 @@ class PresetResolver(private val engine: EngineSettings, private val builtIn: (S
         /** Lists that are not one value per nozzle. */
         val WHOLE = setOf("printable_area", "bed_exclude_area", "head_wrap_detect_zone", "nozzle_diameter", "upward_compatible_machine", "compatible_printers", "compatible_prints", "extruder_variant_list", "printer_flow_support", "process_flow_support", "filament_flow_support")
         /** About the preset itself, or about features this engine never had and the G-code doesn't show. */
-        val ABOUT = setOf("name", "from", "inherits", "version", "is_custom_defined", "compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition",
+        val ABOUT = setOf("name", "set", "from", "inherits", "version", "is_custom_defined", "compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition",
             "print_extruder_id", "print_extruder_variant", "filament_extruder_variant", "process_flow_support", "filament_flow_support", "wipe_tower_wall_type")
     }
 }
@@ -318,6 +325,20 @@ class PresetStore(private val ctx: Context) {
         // What was used with another colour of it still says something, unless that preset is named after the other colour.
         prefs.getString("spool of $printer $same", null) ?: prefs.getString("spool of $printer $any", null)?.takeIf { SpoolMatch.colour(it, s.color) >= 0 }
     }
+    /** The preset the person chose for what is loaded at a nozzle, by "printer|nozzle". It goes with the spool it was chosen for: once the printer tells of another, it no longer counts. */
+    class Named(val filament: String, private val spool: String) { fun fits(s: Slot) = s.present && spool == mark(s) }
+    val named by lazy { MutableStateFlow(readNamed()) }
+    private fun readNamed() = prefs.all.filterKeys { it.startsWith(AT) }.mapNotNull { (k, v) -> runCatching { JSONObject(v as String).let { k.removePrefix(AT) to Named(it.getString("filament"), it.getString("spool")) } }.getOrNull() }.toMap()
+    fun nameOf(id: String, n: Int, s: Slot?, all: Map<String, Named> = named.value) = s?.let { x -> all["$id|$n"]?.takeIf { it.fits(x) }?.filament }
+    fun name(id: String, n: Int, s: Slot, filament: String?) {
+        prefs.edit().apply { if (filament == null) remove("$AT$id|$n") else putString("$AT$id|$n", JSONObject().put("filament", filament).put("spool", mark(s)).toString()) }.apply()
+        named.value = if (filament == null) named.value - "$id|$n" else named.value + ("$id|$n" to Named(filament, mark(s)))
+    }
+    /** The presets whose filaments go with a U1's nozzle of this [size], the ones in use first. Null when there are none for a U1. */
+    fun forU1(id: String, size: Double?): PresetBundle? = bundles.value.filter { it.printer.optString("inherits").startsWith("Snapmaker U1 (") }.let { all ->
+        val fit = all.filter { size != null && size > 0 && "(${Inside.trim(size)} nozzle)" in it.printer.optString("inherits") }.ifEmpty { all }
+        fit.find { it.name == choice.value?.printer } ?: fit.find { printerOf(it.name) == id } ?: fit.firstOrNull()
+    }
     /** Which of the printers in [Repo] these presets are for, once that is known. */
     fun printerOf(preset: String) = prefs.getString("printer of $preset", null)
     fun link(preset: String, id: String) = prefs.edit().putString("printer of $preset", id).apply()
@@ -330,10 +351,12 @@ class PresetStore(private val ctx: Context) {
     }
     /** The printers that come with the U1 edition, ready to use. The owner's own app has none: its presets are imported. */
     private val ready by lazy { if (!BuildConfig.U1) emptyList() else runCatching { org.json.JSONArray(ctx.assets.open("slicing/ready.json").bufferedReader().use { it.readText() }).objects().map(::PresetBundle) }.getOrDefault(emptyList()) }
+    /** For the owner's own app: the filaments offered besides those in an export, by the printer preset it builds on. */
+    private val more by lazy { if (BuildConfig.U1) emptyMap() else runCatching { JSONObject(ctx.assets.open("slicing/more.json").bufferedReader().use { it.readText() }).getJSONObject("lists").let { l -> l.keys().asSequence().associateWith { l.getJSONArray(it).objects() } } }.getOrDefault(emptyMap()) }
     val bundles = MutableStateFlow(load()); val choice = MutableStateFlow(last(prefs.getString("printer", null)))
 
     private fun load() = own().let { l -> l + ready.filter { r -> l.none { it.name == r.name } } }
-    private fun own() = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f -> runCatching { PresetBundle(JSONObject(f.readText())) }.getOrNull() }.sortedBy { it.name }
+    private fun own() = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f -> runCatching { JSONObject(f.readText()).let { PresetBundle(it, more[it.getJSONObject("machine").optString("inherits")].orEmpty()) } }.getOrNull() }.sortedBy { it.name }
 
     /** Reads an export and keeps it, in place of an earlier one of the same printer. Throws [PresetTrouble]. */
     fun import(uri: Uri): String {
@@ -351,7 +374,7 @@ class PresetStore(private val ctx: Context) {
         val files = presets.associateBy { Uri.encode(it.name) + ".json" }
         files.forEach { (name, b) -> val new = File(dir, "new"); new.writeText(b.toString()); if (!new.renameTo(File(dir, name))) throw java.io.IOException("the phone may be full") }
         dir.listFiles().orEmpty().forEach { if (it.name !in files) it.delete() }
-        with(Backup) { prefs.replace(all) }; bundles.value = load(); choice.value = last(prefs.getString("printer", null))
+        with(Backup) { prefs.replace(all) }; named.value = readNamed(); bundles.value = load(); choice.value = last(prefs.getString("printer", null))
     }
     fun last(printer: String?): Choice? {
         val b = bundles.value.find { it.name == printer } ?: bundles.value.firstOrNull() ?: return null
@@ -366,6 +389,8 @@ class PresetStore(private val ctx: Context) {
     fun flatten(c: Choice, filaments: List<String> = listOf(c.filament), heads: Heads? = null): Flat = resolver.flatten(bundles.value.find { it.name == c.printer } ?: throw PresetTrouble("That printer isn't here any more."), c.process, filaments, heads).also { f -> if (c.plate in plates(f.json)) f.json.put("curr_bed_type", c.plate) }
 
     companion object {
+        private const val AT = "loaded at "
+        private fun mark(s: Slot) = listOf(s.type, s.kind, s.vendor, s.color ?: "", s.spool).joinToString("|").uppercase()
         /** Orca's plates, and the setting that holds each one's temperature. */
         val PLATES = linkedMapOf("Textured PEI Plate" to "textured_plate_temp", "High Temp Plate" to "hot_plate_temp", "Cool Plate" to "cool_plate_temp", "Textured Cool Plate" to "textured_cool_plate_temp", "Engineering Plate" to "eng_plate_temp", "Supertack Plate" to "supertack_plate_temp")
         fun plateTemp(profile: JSONObject, plate: String) = profile.optJSONArray("${PLATES[plate]}_initial_layer").strings().firstOrNull()?.toDoubleOrNull()?.toInt() ?: 0

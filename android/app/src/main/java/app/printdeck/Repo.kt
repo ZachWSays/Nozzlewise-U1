@@ -493,11 +493,14 @@ class Repo(private val ctx: Context) {
     }
 
     /** Tells the printer what is loaded at nozzle [n], then shows what it says itself. Returns what went wrong. */
-    suspend fun setSpool(id: String, n: Int, reel: Reel?, colour: Int?): String? {
+    /** [name] is the slicing preset that goes with it, null for none. The printer isn't told it; it only knows plain materials. */
+    suspend fun setSpool(id: String, n: Int, reel: Reel?, colour: Int?, name: String? = null): String? {
+        fun slot() = state(id)?.snap?.spools?.slots?.getOrNull(n)
         val c = client(id) ?: return "That printer isn't in Nozzlewise any more."
         return try {
-            val why = withTimeoutOrNull(20_000) { c.setSpool(n, reel, colour) ?: "" } ?: "The printer didn't answer. Try again."
-            readSpools(id); wake(); why.ifEmpty { null }
+            val why = withTimeoutOrNull(20_000) { (if (colour == null && reel != null && slot()?.let { it.present && !it.tagged && it.type == reel.type && it.kind == reel.kind && it.vendor.equals(Filaments.GENERIC, true) } == true) null // the printer has it like that already, and would start its flow tuning over
+                else c.setSpool(n, reel, colour)) ?: "" } ?: "The printer didn't answer. Try again."
+            readSpools(id); wake(); if (why.isEmpty()) slot()?.let { ctx.presets.name(id, n, it, name) }; why.ifEmpty { null }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
     }
 

@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
+import app.printdeck.presets
 import app.printdeck.BuildConfig
 import app.printdeck.FilamentCheck
 import androidx.compose.foundation.clickable
@@ -256,7 +257,7 @@ private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit
                 }
                 if (n.busy) Secondary(if (n.skipped.isEmpty()) "Skip objects" else "Skip objects (${n.skipped.size} skipped)", Modifier.fillMaxWidth()) { skip = true }
             }
-            "heads" -> if (n.phase != Phase.Down && n.phase != Phase.Starting) Heads(n, s.rolls) { heat = it }
+            "heads" -> if (n.phase != Phase.Down && n.phase != Phase.Starting) Heads(s.printer.id, n, s.rolls) { heat = it }
             "heat" -> if (n.phase != Phase.Down && n.phase != Phase.Starting) n.heaters.find { part == "heat ${it.name}" }?.let { h -> Temperature(h, n.spools) { heat = h } }
             "filament" -> if (s.tellsLoaded) LoadedFilament(s) else if (n.phase != Phase.Down && n.phase != Phase.Starting) SyncSpools(s, n.spools != null)
             "care" -> s.hours?.let { h -> s.printer.care.filter { it.due(h) }.takeIf { it.isNotEmpty() }?.let { due ->
@@ -302,7 +303,7 @@ private fun Job(s: PrinterState, n: Snapshot) = Panel {
 private fun Fact(k: String, v: String, m: Modifier) = Column(m) { Text(k, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(v, style = MaterialTheme.typography.titleMedium) }
 
 @Composable
-private fun Heads(n: Snapshot, rolls: Map<Int, Roll>, set: (Heater) -> Unit) { val tools = n.heaters.filter { it.tool != null }.sortedBy { it.tool }; if (tools.size > 1) Toolheads(tools, n.spools?.slots, n.activeTool, rolls, set) }
+private fun Heads(id: String, n: Snapshot, rolls: Map<Int, Roll>, set: (Heater) -> Unit) { val store = LocalContext.current.presets; val named by store.named.collectAsState(); val slots = n.spools?.slots.orEmpty(); val names = slots.indices.mapNotNull { i -> store.nameOf(id, i, slots[i], named)?.let { i to it } }.toMap(); val tools = n.heaters.filter { it.tool != null }.sortedBy { it.tool }; if (tools.size > 1) Toolheads(tools, n.spools?.slots, n.activeTool, rolls, names, set) }
 
 @Composable
 private fun Temperature(h: Heater, spools: Spools?, set: () -> Unit) = Column(Modifier.fillMaxWidth().clip(corner(0.8f)).box(0.8f).clickable(onClickLabel = "Set ${h.label} temperature", onClick = set).padding(16.dp, 12.dp)) {
@@ -415,7 +416,7 @@ private fun ControlTab(s: PrinterState, n: Snapshot, m: Modifier) {
     fun jog(axis: String, sign: String) = send("SAVE_GCODE_STATE NAME=printdeck_move\nG91\nG1 $axis$sign$dist F${if (axis == "Z") 600 else 6000}\nRESTORE_GCODE_STATE NAME=printdeck_move")
     Scroll(m) {
         Boxes(Arrange.parts(Arrange.CONTROL, s)) { part -> when (part.substringBefore(' ')) {
-            "heads" -> Heads(n, s.rolls) { heat = it }
+            "heads" -> Heads(s.printer.id, n, s.rolls) { heat = it }
             "heat" -> n.heaters.find { part == "heat ${it.name}" }?.let { h -> Temperature(h, n.spools) { heat = h } }
             "move" -> Panel {
                 PanelTitle("Move")

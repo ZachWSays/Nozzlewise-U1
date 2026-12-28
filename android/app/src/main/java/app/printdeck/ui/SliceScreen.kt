@@ -79,6 +79,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.printdeck.Brands
 import app.printdeck.ColourMatch
 import app.printdeck.Colouring
 import app.printdeck.FilamentCheck
@@ -217,17 +218,25 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     var syncing by remember { mutableStateOf(false) }; var fresh by remember { mutableStateOf(false) }
     LaunchedEffect(fresh) { if (fresh) { delay(6_000); fresh = false } }
     val loaded = if (nozzles > 1) nozzle?.let { spools?.slots?.getOrNull(it) }?.takeIf { it.present } else spools?.slots?.singleOrNull()
-    fun use(slot: Slot) { val c = choice ?: return; SpoolMatch.pick(slot, materials, presets.usedWith(c.printer, slot), c.filament)?.let { choose(c.copy(filament = it)) } }
+    val mine = remember(bundles, choice?.printer) { bundles.find { it.name == choice?.printer }?.custom.orEmpty() }
+    val brands = remember(bundles, choice?.printer, materials) { bundles.find { it.name == choice?.printer }?.let { Brands.of(it.filamentNames, materials, it.custom) }.orEmpty() }
+    val named by presets.named.collectAsStateWithLifecycle()
+    /** What was chosen for this nozzle, on its own screen or here, or else the preset that goes best with its spool. */
+    fun told(n: Int, slot: Slot) = real?.takeIf { nozzles > 1 }?.let { presets.nameOf(it.printer.id, n, slot, named) }?.takeIf { it in materials }
+    fun best(n: Int, slot: Slot, c: PresetStore.Choice) = told(n, slot) ?: SpoolMatch.pick(slot, materials, presets.usedWith(c.printer, slot), c.filament, mine)
+    /** Keeps what was chosen for a spool, for the next time and for the printer's screen. */
+    fun keep(n: Int, slot: Slot, f: String, c: PresetStore.Choice) { if (!SpoolMatch.suits(slot, materials[f].orEmpty())) return; presets.remember(c.printer, slot, f); if (nozzles > 1) real?.let { presets.name(it.printer.id, n, slot, f) } }
+    fun use(n: Int, slot: Slot) { val c = choice ?: return; best(n, slot, c)?.let { choose(c.copy(filament = it)) } }
     // Where the filament that is chosen is loaded, that nozzle is the obvious one.
     LaunchedEffect(spools, materials, choice) {
         val c = choice; if (nozzles > 1 && nozzle == null && spools != null && c != null && materials.isNotEmpty() && slicer.state.value is SliceState.Idle)
-            spools.slots.withIndex().find { (_, s) -> s.present && SpoolMatch.pick(s, materials, presets.usedWith(c.printer, s), c.filament) == c.filament }?.let { slicer.useNozzle(it.index) }
+            spools.slots.withIndex().find { (n, s) -> s.present && best(n, s, c) == c.filament }?.let { slicer.useNozzle(it.index) }
     }
     // The spool in the chosen nozzle was changed: its preset follows, but not under a slice that is running or done. With one nozzle, where
     // the owner only said a material and a colour, a preset that goes with those stays unless another was used with this spool.
-    LaunchedEffect(loaded?.let(SpoolMatch::keys), materials, nozzles) {
+    LaunchedEffect(loaded?.let(SpoolMatch::keys), materials, nozzles, loaded?.let { told(nozzle ?: 0, it) }) {
         val c = choice; if (nozzles == 0 || c == null || loaded == null || loaded.type.isEmpty() && nozzles == 1 || materials.isEmpty() || slicer.state.value.let { it !is SliceState.Idle && it !is SliceState.Failed }) return@LaunchedEffect
-        if (nozzles > 1 || presets.usedWith(c.printer, loaded) != null || !SpoolMatch.suits(loaded, materials[c.filament].orEmpty()) || SpoolMatch.colour(c.filament, loaded.color) < 0) use(loaded)
+        if (nozzles > 1 || presets.usedWith(c.printer, loaded) != null || !SpoolMatch.suits(loaded, materials[c.filament].orEmpty()) || SpoolMatch.colour(c.filament, loaded.color) < 0) use(nozzle ?: 0, loaded)
         else presets.remember(c.printer, loaded, c.filament) // to come back to after another spool
     }
     val view = LocalView.current
@@ -237,10 +246,10 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val make = if (full) plate?.mesh?.make else model?.mesh?.make; val wants = make?.filaments.orEmpty(); val several = nozzles > 1 && wants.size > 1
     val chosen by slicer.colouring.collectAsStateWithLifecycle(); val fixed by slicer.sliced.collectAsStateWithLifecycle()
     fun slot(n: Int) = spools?.slots?.getOrNull(n)?.takeIf { it.present }
-    val plan = if (!several || chosen.one) null else fixed ?: remember(make, spools, nozzles, chosen, materials, choice) {
+    val plan = if (!several || chosen.one) null else fixed ?: remember(make, spools, nozzles, chosen, materials, choice, named) {
         val auto = ColourMatch.nozzles(wants.map(make!!::colour), spools?.slots.orEmpty(), nozzles)
         val to = wants.withIndex().associate { (i, f) -> f to (chosen.nozzles[f] ?: auto[i]) }; val c = choice
-        fun preset(n: Int) = chosen.filaments[n]?.takeIf { it in materials } ?: slot(n)?.takeIf { c != null && it.type.isNotEmpty() }?.let { s -> SpoolMatch.pick(s, materials, presets.usedWith(c!!.printer, s), c.filament) } ?: c?.filament.orEmpty()
+        fun preset(n: Int) = chosen.filaments[n]?.takeIf { it in materials } ?: slot(n)?.takeIf { c != null && it.type.isNotEmpty() }?.let { s -> best(n, s, c!!) } ?: c?.filament.orEmpty()
         Colouring(to, to.values.toSortedSet().associateWith(::preset))
     }
     val filaments = plan?.let { p -> List(nozzles) { p.filaments[it] ?: p.filaments.values.first() } }
@@ -327,8 +336,8 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                         Quiet(if (byPart) "Each model is finished before the next is started, so there's one nozzle change for each colour and no tower. The print head needs room, so they stand further apart, and tall ones may not fit. Try not to pause it: when the head moves away to park, it could hit a finished model." else "Everything grows together. With several colours, every layer changes nozzles and a tower is printed beside the models.")
                     }
                     if (m != null && !full && nozzles == 1 && wants.size > 1) Panel { PanelTitle("Colours"); Quiet("This model has ${wants.size} colours. This printer has one nozzle, so it's printed in one.") }
-                    if (m != null && several && c != null) ColoursPanel(make!!, plan, spools, nozzles, bundles.find { it.name == c.printer }?.filamentNames.orEmpty(), materials, !working, plate?.items?.map { it.model.name.substringBeforeLast('.') }, byPart, { slicer.colour(chosen.copy(one = it)) },
-                        { f, n -> slicer.colour(chosen.copy(nozzles = plan!!.nozzles + (f to n))) }) { n, name -> slot(n)?.takeIf { SpoolMatch.suits(it, materials[name].orEmpty()) }?.let { presets.remember(c.printer, it, name) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
+                    if (m != null && several && c != null) ColoursPanel(make!!, plan, spools, nozzles, brands, materials, !working, plate?.items?.map { it.model.name.substringBeforeLast('.') }, byPart, { slicer.colour(chosen.copy(one = it)) },
+                        { f, n -> slicer.colour(chosen.copy(nozzles = plan!!.nozzles + (f to n))) }) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
                     ready?.flat?.takeIf { m != null }?.let { Box(Modifier.bringIntoViewRequester(toSupports)) { SupportsPanel(supports, it.json, !working, holding, { holding = it }, slicer::support) } }
                     ready?.flat?.takeIf { m != null }?.let { InsidePanel(inside, it.json, !working, slicer::fill) }
                     val b = bundles.find { it.name == c?.printer }
@@ -341,7 +350,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                         Choose("Printer", c.printer, bundles.map { it.name }, !working) { n -> presets.last(n)?.let(::choose) }
                         if (possible.size > 1 && sure.size != 1) Choose("Send to", real?.printer?.name ?: "Not chosen", possible.map { it.printer.name }, !working) { n -> possible.find { it.printer.name == n }?.let { presets.link(c.printer, it.printer.id); pointed = it.printer.id } }
                         Choose("Process", c.process, b.processNames, !working) { choose(c.copy(process = it)) }
-                        if (nozzles > 1 && real != null) Nozzles(real, spools, plan?.nozzles?.values?.toSet() ?: setOfNotNull(nozzle), plan != null, !working, syncing, fresh, { i, slot -> slicer.useNozzle(i); use(slot) }) {
+                        if (nozzles > 1 && real != null) Nozzles(real, spools, plan?.nozzles?.values?.toSet() ?: setOfNotNull(nozzle), plan != null, !working, syncing, fresh, { i, slot -> slicer.useNozzle(i); use(i, slot) }) {
                             syncing = true; fresh = false
                             scope.launch { val why = try { sync(real.printer.id) } finally { syncing = false }; fresh = why == null; if (why != null) { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(why) } }
                         }
@@ -354,7 +363,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                             }
                             if (spool) PickLoaded(real) { spool = false }
                         }
-                        if (plan == null) Choose("Filament", c.filament, b.filamentNames, !working) { choose(c.copy(filament = it)); if (loaded != null && SpoolMatch.suits(loaded, materials[it].orEmpty())) presets.remember(c.printer, loaded, it) }
+                        if (plan == null) ChooseFilament("Filament", c.filament, brands, !working) { choose(c.copy(filament = it)); if (loaded != null) keep(nozzle ?: 0, loaded, it, c) }
                         if (real?.isU1 == true && now?.flat != null) NozzleNotes(real, now.flat.json, (plan?.nozzles?.values?.toSet() ?: setOf(nozzle ?: 0)).sorted(), { n -> plan?.filaments?.get(n) ?: c.filament }, materials) { all -> all.forEach { ctx.repo.setHardened(real.printer.id, it, true) } }
                         val type = materials[c.filament].orEmpty()
                         if (plan == null && loaded != null && loaded.type.isNotEmpty() && type.isNotEmpty() && !SpoolMatch.suits(loaded, type)) Text(
@@ -478,7 +487,7 @@ private fun Dot(c: Int?) = Box(Modifier.size(16.dp).background(c?.let(::rgb) ?: 
 
 /** Which nozzle prints each colour of the model. [plan] is null while it is to be printed in one. */
 @Composable
-private fun ColoursPanel(m: Make, plan: Colouring?, spools: Spools?, nozzles: Int, names: List<String>, materials: Map<String, String>, enabled: Boolean, models: List<String>?, byPart: Boolean, one: (Boolean) -> Unit, to: (Int, Int) -> Unit, use: (Int, String) -> Unit) = Panel {
+private fun ColoursPanel(m: Make, plan: Colouring?, spools: Spools?, nozzles: Int, brands: List<Brands.Brand>, materials: Map<String, String>, enabled: Boolean, models: List<String>?, byPart: Boolean, one: (Boolean) -> Unit, to: (Int, Int) -> Unit, use: (Int, String) -> Unit) = Panel {
     PanelTitle("Colours")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(plan != null, { one(false) }, { Text(if (models != null) "A colour each" else "${m.filaments.size} colours") }, enabled = enabled)
@@ -496,7 +505,7 @@ private fun ColoursPanel(m: Make, plan: Colouring?, spools: Spools?, nozzles: In
     }
     val used = plan.nozzles.values.toSortedSet()
     used.forEach { n ->
-        val preset = plan.filaments[n].orEmpty(); Choose("Nozzle ${n + 1}", preset, names, enabled) { use(n, it) }
+        val preset = plan.filaments[n].orEmpty(); ChooseFilament("Nozzle ${n + 1}", preset, brands, enabled) { use(n, it) }
         val s = slot(n); val type = materials[preset].orEmpty()
         val wrong = when { s == null || type.isEmpty() -> null; !s.present -> "Nothing is loaded in nozzle ${n + 1}."; s.type.isNotEmpty() && !SpoolMatch.suits(s, type) -> "Nozzle ${n + 1} has ${s.words}, but this preset is for $type."; else -> null }
         if (wrong != null) Text(wrong, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -660,6 +669,17 @@ private fun SizeDialog(percent: Double, size: DoubleArray, close: () -> Unit, se
             }
         }
     }, confirmButton = { Button({ chosen?.let(set); close() }, enabled = chosen != null, shape = buttonCorner()) { Text("Set size") } }, dismissButton = { TextButton(close) { Text("Back") } })
+}
+
+/** A short list drops down; one with several brands opens as a sheet. */
+@Composable
+private fun ChooseFilament(what: String, now: String, brands: List<Brands.Brand>, enabled: Boolean, pick: (String) -> Unit) {
+    if (brands.size < 2) return Choose(what, now, brands.flatMap { b -> b.kinds.flatMap { it.filaments } }.sorted(), enabled, pick)
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().clickable(enabled, "Change $what", Role.DropdownList) { open = true }.padding(vertical = 10.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        Quiet(what, Modifier.weight(0.4f)); Text(now, Modifier.weight(0.6f), style = MaterialTheme.typography.bodyLarge); Icon(Icons.Outlined.ArrowDropDown, null)
+    }
+    if (open) FilamentSheet(if (what == "Filament") what else "Filament for ${what.lowercase()}", now, brands, { open = false }) { open = false; if (it != now) pick(it) }
 }
 
 @Composable

@@ -48,6 +48,16 @@ object Filaments {
     val all = listOf("PLA", "PLA|Silk", "PLA|Support", "PLA-CF", "PETG", "PETG|HF", "PETG-CF", "PCTG", "ABS", "ASA", "TPU|95A", "TPU|95A HF", "TPU|90A", "PVA", "BVOH", "HIPS", "PA", "PA-CF", "PC", "PE", "PE-CF", "PHA", "EVA")
         .map { x -> x.split('|').let { Reel(it[0], it.getOrElse(1) { "" }) } }
 
+    /** What to tell the printer for a filament preset [name] for [material]: the entry of [all] nearest to it, as the printer knows no others. */
+    fun reel(name: String, material: String): Reel {
+        val family = FilamentCheck.family(material); fun has(vararg w: String) = w.any { Regex("(^|[^A-Z0-9])$it($|[^A-Z0-9])", RegexOption.IGNORE_CASE).containsMatchIn(name) }
+        val fibre = Regex("[- ](CF|GF)", RegexOption.IGNORE_CASE).containsMatchIn(material)
+        val fast = has("HF", "Rapid", "High[- ]Flow", "High Speed")
+        val type = listOf(material, if (fibre) "$family-CF" else family, family).find { t -> all.any { it.type == t } } ?: material
+        val kind = when { type == "PLA" && has("Support", "Breakaway") -> "Support"; type == "PLA" && has("Silk") -> "Silk"; type == "PETG" && fast -> "HF"; type == "TPU" && has("90A") -> "90A"; type == "TPU" && fast -> "95A HF"; type == "TPU" -> "95A"; else -> "" }
+        return Reel(type, kind)
+    }
+
     /** Snapmaker's palette, in its order. */
     val colours = listOf("White" to 0xFFFFFF, "Light grey" to 0xE0E0E0, "Grey" to 0x8C9098, "Black" to 0x000000, "Brown" to 0x6F4A2F, "Cream" to 0xFEE3A1, "Gold" to 0xF4BF31, "Fluorescent yellow" to 0xF7F617,
         "Sage" to 0xBDC7A3, "Green" to 0x2C9E58, "Fluorescent green" to 0x38FE0F, "Dark green" to 0x1B5E20, "Light blue" to 0x8BD4ED, "Teal" to 0x4DB6AC, "Blue" to 0x1E88E5, "Navy" to 0x003474,
@@ -145,6 +155,12 @@ object SpoolMatch {
         val best = fit.maxOfOrNull { n -> words(n).count { it in known } } ?: return null
         val level = fit.filter { n -> words(n).count { it in known } == best }; val top = level.maxOf { colour(it, slot.color) }
         return level.filter { colour(it, slot.color) == top }.let { l -> l.find { it == now } ?: l.minByOrNull { words(it).size } }
+    }
+
+    /** As above, but the person's own presets, [mine], go before those that come with the app, unless one of these was used with this spool before. */
+    fun pick(slot: Slot, presets: Map<String, String>, before: String?, now: String, mine: Set<String>): String? {
+        if (before != null && before !in mine && suits(slot, presets[before].orEmpty())) return before
+        return pick(slot, presets.filterKeys { it in mine }, before, now) ?: pick(slot, presets, before, now)
     }
 
     /** 1 when a preset's name has the spool's colour in it, -1 when it has only other colours, 0 when it names none or the spool's is unknown. */

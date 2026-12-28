@@ -72,8 +72,15 @@ import app.printdeck.Tint
 import androidx.compose.runtime.collectAsState
 import app.printdeck.Feeder
 import app.printdeck.repo
+import app.printdeck.presets
+import app.printdeck.Brands
+import app.printdeck.FilamentCheck
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.printdeck.tool
 import kotlinx.coroutines.launch
+
+private class Shelf(val brands: List<Brands.Brand>, val materials: Map<String, String>)
 
 private enum class Page(val title: String) { All(""), Spool("Spool"), Filament("Filament"), Colour("Colour"), Heat("Temperature"), Tip("Nozzle") }
 
@@ -90,9 +97,13 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
     val n = h.tool ?: 0; val slot = s.snap?.spools?.slots?.getOrNull(n)
     var page by remember { mutableStateOf(Page.All) }
     var saving by remember { mutableStateOf(false) }; var trouble by remember { mutableStateOf<String?>(null) }
-    fun save(reel: Reel?, colour: Int?) {
+    val store = LocalContext.current.presets; val names by store.named.collectAsState(); val named = store.nameOf(s.printer.id, n, slot, names)
+    val bundles by store.bundles.collectAsState(); val size = s.snap?.nozzles?.get(n)?.size
+    val shelf by produceState<Shelf?>(null, bundles, size, s.isU1) { value = if (!s.isU1) null else withContext(Dispatchers.Default) { store.forU1(s.printer.id, size)?.let { b -> val m = store.materials(b.name); Shelf(Brands.of(b.filamentNames, m, b.custom), m) } } }
+    /** [name] is the preset that was chosen, if it was one. With a new colour the preset stays. */
+    fun save(reel: Reel?, colour: Int?, name: String? = if (reel == null) named else null) {
         page = Page.All; saving = true; trouble = null
-        scope.launch { try { trouble = repo.setSpool(s.printer.id, n, reel, colour) } finally { saving = false } }
+        scope.launch { try { trouble = repo.setSpool(s.printer.id, n, reel, colour, name) } finally { saving = false } }
     }
     fun save(roll: Roll?) {
         page = Page.All; saving = true; trouble = null
@@ -100,7 +111,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
     }
     BackHandler(page != Page.All) { page = Page.All }
     // The list of spools scrolls by itself, as it can be a long one.
-    Column(Modifier.fillMaxWidth().then(if (page == Page.Spool) Modifier.fillMaxHeight(0.9f).imePadding() else Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp))) {
+    Column(Modifier.fillMaxWidth().then(if (page == Page.Spool || page == Page.Filament && shelf != null) Modifier.fillMaxHeight(0.9f).imePadding() else Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp))) {
         if (page == Page.All) Text(h.label, Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), style = MaterialTheme.typography.titleLarge)
         else Row(Modifier.fillMaxWidth().padding(8.dp, 0.dp, 24.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ page = Page.All }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
@@ -116,7 +127,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
                     Line("Spool", roll?.let { listOfNotNull(it.title, it.grams?.let { g -> "$g left" }).joinToString(", ") } ?: "Choose from Spoolman", slot?.present == true && s.snap?.busy == false && !saving) { page = Page.Spool }
                     HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                 }
-                Line("Filament", if (slot?.present == false) "Empty" else if (known) slot!!.title else "Not set", locked == null && !saving) { page = Page.Filament }
+                Line("Filament", if (slot?.present == false) "Empty" else if (known) named ?: slot!!.title else "Not set", locked == null && !saving) { page = Page.Filament }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                 Line("Colour", slot?.color?.takeIf { known }?.let(Filaments::colourName) ?: if (known) "Not set" else "", locked == null && known && !saving, slot?.color?.takeIf { known }) { page = Page.Colour }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
@@ -132,7 +143,9 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
                 locked?.let { Quiet(it, Modifier.padding(24.dp, 8.dp)) }
             }
             Page.Spool -> SpoolList(s, n, slot, ::save)
-            Page.Filament -> FilamentList(slot) { save(it, null) }
+            Page.Filament -> shelf?.let { l ->
+                FilamentPick(null, named.orEmpty(), l.brands, Filaments.all, slot?.takeIf { named == null && it.type.isNotEmpty() }?.let { x -> Filaments.all.find { it.type == x.type && it.kind == x.kind } }, { save(it, null) }) { f -> save(Filaments.reel(f, l.materials[f].orEmpty().ifEmpty { FilamentCheck.family(f) }), null, f) }
+            } ?: FilamentList(slot) { save(it, null) }
             Page.Colour -> Colours(slot?.color) { save(null, it) }
             Page.Tip -> Column(Modifier.padding(24.dp, 8.dp), Arrangement.spacedBy(12.dp)) {
                 val high = n in s.printer.highFlow; val told = s.snap?.nozzles?.get(n)?.high != null; val busy = told && s.snap?.busy == true
