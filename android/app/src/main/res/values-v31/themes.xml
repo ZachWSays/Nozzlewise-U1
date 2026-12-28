@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.PrintDeck" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:windowSplashScreenBackground">#141218</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_none</item>
+    </style>
+    <style name="Theme.PrintDeck.Light">
+        <item name="android:windowBackground">@color/pale</item>
+        <item name="android:windowSplashScreenBackground">@color/pale</item>
+    </style>
+</resources>

@@ -161,22 +161,33 @@ fun RemoteScreen(s: PrinterState, snack: SnackbarHostState, back: () -> Unit) {
     val ctx = LocalContext.current; val r = ctx.remote; val id = s.printer.id
     val step by r.step.collectAsState(); val trouble by r.trouble.collectAsState(); val done by r.done.collectAsState(); val tail by ctx.repo.tail.collectAsState()
     fun open(url: String) { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { ctx.repo.messages.tryEmit("Install a web browser to sign in") } }
-    LaunchedEffect(id) { r.forget() }
-    var removing by rememberSaveable { mutableStateOf(false) }
-    RemotePage(s, step, trouble, done, tail.running, snack, back, { removing = false; r.install(id) }, { removing = true; r.remove(id) }, { p -> if (removing) r.remove(id, p) else r.install(id, p) }, r::stop, ::open) { ctx.repo.endRemote() }
+    LaunchedEffect(id) { r.forget(); r.look() }
+    val newest by r.newest.collectAsState(); val due = remember(newest, s.printer) { r.due(s.printer) }
+    var doing by rememberSaveable { mutableStateOf("install") }; fun go(what: String, password: String? = null) { doing = what; when (what) { "remove" -> r.remove(id, password); "update" -> r.update(id, password); else -> r.install(id, password) } }
+    RemotePage(s, step, trouble, done, tail.running, snack, back, { go("install") }, { go("remove") }, { p -> go(doing, p) }, r::stop, ::open, due, doing == "update", { go("update") }) { ctx.repo.endRemote() }
 }
 
 /** Everything about remote access on one page, so that it can be left and come back to. [off] ends it on this phone alone. */
 @Composable
-fun RemotePage(s: PrinterState, step: Step, trouble: String?, done: Int, phone: Boolean, snack: SnackbarHostState, back: () -> Unit, install: () -> Unit, remove: () -> Unit, password: (String) -> Unit, stop: () -> Unit, open: (String) -> Unit, off: () -> Unit) = Page("Remote access", back, snack) {
+fun RemotePage(s: PrinterState, step: Step, trouble: String?, done: Int, phone: Boolean, snack: SnackbarHostState, back: () -> Unit, install: () -> Unit, remove: () -> Unit, password: (String) -> Unit, stop: () -> Unit, open: (String) -> Unit, due: String? = null, updating: Boolean = false, update: () -> Unit = {}, off: () -> Unit) = Page("Remote access", back, snack) {
     val on = s.printer.away.isNotEmpty(); val busy = step is Step.Working || step is Step.SignIn; var ask by remember { mutableStateOf(false) }; var askOff by remember { mutableStateOf(false) }
     val good = LocalStateColors.current.good
-    if (on && !busy && step !is Step.Password) {
+    if (on && updating && step is Step.Working) Panel {
+        PanelTitle("Updating Tailscale"); Text(step.what)
+        if (step.percent != null) LinearProgressIndicator({ step.percent / 100f }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+        Quiet("Keep Nozzlewise open. Remote access is off for a moment.")
+    } else if (on && !busy && step !is Step.Password) {
+        if (step is Step.Updated) Panel { Ticked("Updated"); Quiet("The printer has Tailscale ${step.version}. You can turn Root Access off again on its screen.") }
+        else if (due != null) Panel {
+            PanelTitle("Tailscale $due is available"); Quiet("At home, turn on Root Access on the printer: Settings, Maintenance, Root Access, then Open. Then tap Update. If the new version doesn't connect, the old one comes back by itself.")
+            if (updating && trouble != null) Text(trouble, color = MaterialTheme.colorScheme.error)
+            Primary("Update", Modifier.fillMaxWidth(), onClick = update)
+        }
         Panel {
             if (phone) { Ticked("Ready"); Quiet("You can reach your U1 from anywhere.") } else { PanelTitle("Connecting"); Quiet("This phone isn't connected to Tailscale just now. Nozzlewise keeps trying.") }
             listOf("Printer" to true, "This phone" to phone).forEach { (what, up) -> Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text(what); Text(if (up) (if (what == "Printer") "Set up" else "Connected") else "Not connected", color = if (up) good else LocalStateColors.current.warn) } }
         }
-        trouble?.let { Panel { Text(it, color = MaterialTheme.colorScheme.error); Secondary("Try again", onClick = install) } }
+        trouble?.takeIf { !updating || due == null }?.let { Panel { Text(it, color = MaterialTheme.colorScheme.error); if (!updating) Secondary("Try again", onClick = install) } }
         if (step is Step.Done) {
             Panel { PanelTitle("Last step"); Quiet("Turn Root Access off again on the printer's screen. Remote access keeps working.") }
             if (!step.stays) Caution("This firmware offers no way to start it with the printer. After the printer has been off, install it again here.")

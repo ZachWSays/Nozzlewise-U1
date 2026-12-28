@@ -47,6 +47,8 @@ Nozzlewise tells you when there is a new version.
 
 ## Tips: what to tap and hold
 
+The same list is in the app under **Settings**, then **Tips**.
+
 | To do this | Do that |
 |---|---|
 | Open updates, print history, maintenance or settings | **Hold** the printer in the list |
@@ -75,7 +77,9 @@ This is optional. The app can install [Tailscale](https://tailscale.com), a free
 
 This changes the printer's software. A firmware update removes it, and you can install it again. **Remove from the printer** undoes all of it. What is installed is in `android/app/src/u1/assets/remote/nozzlewise.sh`; the Tailscale program comes from Tailscale's own site and is checked before use.
 
-On paxx12's extended firmware, the app switches on the Tailscale that firmware already has.
+The app looks for a newer Tailscale about once a day and tells you when there is one. It only installs it when you tap **Update** under **Remote access**: do that at home, with Root Access turned on and no print running. If the new version can't connect, the printer goes back to the old one by itself.
+
+On paxx12's extended firmware, the app switches on the Tailscale that firmware already has. That firmware also updates it.
 
 ## Build
 

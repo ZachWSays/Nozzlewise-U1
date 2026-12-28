@@ -99,7 +99,7 @@ fun BackgroundUse(frame: @Composable (@Composable () -> Unit) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(t: TailState, snack: SnackbarHostState, back: () -> Unit, updates: () -> Unit, remote: (String) -> Unit = {}, look: () -> Unit) {
+fun SettingsScreen(t: TailState, snack: SnackbarHostState, back: () -> Unit, updates: () -> Unit, remote: (String) -> Unit = {}, tips: () -> Unit = {}, look: () -> Unit) {
     val ctx = LocalContext.current
     val repo = ctx.repo
     val s by repo.settings.collectAsState()
@@ -107,6 +107,7 @@ fun SettingsScreen(t: TailState, snack: SnackbarHostState, back: () -> Unit, upd
     Page("Settings", back, snack) {
         AppearanceLink(look)
         UpdatesLink(updates)
+        TipsLink(tips)
         Panel {
             Toggle("Watch my printers", "Keeps checking when the app is closed", s.watch) { repo.setSettings(s.copy(watch = it)) }
             if (s.watch) BackgroundUse { it() }

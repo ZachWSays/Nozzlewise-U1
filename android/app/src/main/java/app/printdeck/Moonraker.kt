@@ -82,7 +82,7 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
                 isU1 = "machine_state_manager" in list && "print_task_config" in list
                 // The U1's own light is white only (lava/printer.cfg in Snapmaker's u1-klipper), also when the question below gets lost.
                 if (isU1) { whiteOnly = list.filter { it == "led cavity_led" }.toSet(); withWhite = whiteOnly }
-                if (list.any { it.startsWith("led ") || it.startsWith("neopixel ") || it.startsWith("dotstar ") }) runCatching { lightChannels(list) }
+                if (macros.isNotEmpty() || list.any { it.startsWith("led ") || it.startsWith("neopixel ") || it.startsWith("dotstar ") }) runCatching { lightChannels(list) }
             }
         } catch (e: ApiError) {
             return down()
@@ -108,6 +108,7 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     private suspend fun lightChannels(list: List<String>) {
         val conf = post("/printer/objects/query", body = JSONObject().put("objects", JSONObject().put("configfile", org.json.JSONArray(listOf("settings")))))
             .getJSONObject("result").getJSONObject("status").getJSONObject("configfile").getJSONObject("settings")
+        asks = conf.keys().asSequence().any { k -> k.startsWith("gcode_macro ") && conf.optJSONObject(k)?.str("gcode")?.contains(Prompt.MARK) == true }
         fun section(l: String) = conf.optJSONObject(l) ?: conf.optJSONObject(l.lowercase())
         val leds = list.filter { it.startsWith("led ") }.mapNotNull { l -> section(l)?.let { l to it } }
         whiteOnly = leds.filter { (_, c) -> c.has("white_pin") && listOf("red_pin", "green_pin", "blue_pin").none(c::has) }.map { it.first }.toSet()
@@ -302,6 +303,10 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     }
 
     suspend fun gcode(script: String) = post("/printer/gcode/script", body = JSONObject().put("script", script), slow = true)
+    /** Whether any macro here asks questions. Most printers have none, and then the console isn't read for them. */
+    var asks = false; private set
+    private var asked: Prompt? = null
+    suspend fun prompt(): Prompt? = Prompt.read(console(), asked).also { asked = it }
     suspend fun console() = get("/server/gcode_store", "count" to "150").getJSONObject("result").getJSONArray("gcode_store").objects()
         .map { ConsoleLine(it.str("message"), it.str("type") == "command", it.num("time")) }
 

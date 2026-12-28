@@ -13,6 +13,8 @@ data class Feeder(
     val works: Boolean = true, val sensor: Boolean = true,
     val soft: Boolean = false,
 ) {
+    /** It tried and gave up. */
+    val failed get() = state.endsWith("_fail") && error != OK
     val loaded get() = state == "load_finish" && error == OK
     /** What it is doing right now, or null when it rests. */
     val doing: String? get() = STEPS.entries.firstOrNull { state.endsWith(it.key) }?.value.takeIf { RUNS.any(state::startsWith) }
@@ -20,7 +22,8 @@ data class Feeder(
     val trouble: String? get() = if (error == OK) null else (ERRORS[error] ?: "Something went wrong at the printer.") + (STEPS.entries.firstOrNull { failedAt.endsWith(it.key) }?.let { " It stopped at this step: ${it.value.lowercase()}." } ?: "")
 
     companion object {
-        const val OK = "ok"; const val MACRO = "AUTO_FEEDING"
+        const val OK = "ok"; const val UNLOADED = "unload_finish" // stays until the filament is out of the feeder
+        const val MACRO = "AUTO_FEEDING"
         private val RUNS = listOf("preload_", "load_", "unload_", "manual_sta_")
         private val STEPS = linkedMapOf("prepare_finish" to "Waiting at the printer", "prepare" to "Getting ready", "homing" to "Finding its position", "picking" to "Picking up the toolhead", "heating" to "Heating", "heat_finish" to "Hot enough",
             "feeding" to "Feeding filament", "extruding" to "Pushing filament through", "extrude_finish" to "Waiting at the printer", "flushing" to "Cleaning the nozzle", "flush_finish" to "Waiting at the printer", "doing" to "Pulling the filament out")

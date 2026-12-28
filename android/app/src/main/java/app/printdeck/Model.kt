@@ -23,13 +23,15 @@ data class Printer(
     val serial: String = "", val places: List<String> = emptyList(), val away: String = "",
     /** The U1's nozzles by number: which are high flow, as the printer last said or as the person did where it can't say, and which the person marked as hardened. */
     val highFlow: Set<Int> = emptySet(), val hardened: Set<Int> = emptySet(),
+    /** Which Tailscale Nozzlewise put on the U1, or [RemoteAccess.FIRMWARE] when it belongs to the firmware. Empty when that was before 0.9.4. */
+    val tail: String = "",
 ) {
     val base get() = "http://$host:$port"
     /** The web interface and webcams live on port 80 unless Moonraker itself was found there. */
     val web get() = "http://$host"
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("host", host).put("port", port)
-        .put("apiKey", apiKey).put("watchCamera", watchCamera).put("autoPause", autoPause).put("camera", camera).put("plug", plug?.toJson()).put("loaded", loaded).put("loadedColour", loadedColour).put("care", JSONArray(care.map { it.toJson() })).put("layout", JSONObject().apply { layout.forEach { (k, v) -> put(k, JSONArray(v)) } }).apply { if (serial.isNotEmpty()) put("serial", serial); if (places.isNotEmpty()) put("places", JSONArray(places)); if (away.isNotEmpty()) put("away", away); if (highFlow.isNotEmpty()) put("highFlow", JSONArray(highFlow.sorted())); if (hardened.isNotEmpty()) put("hardened", JSONArray(hardened.sorted())) }
+        .put("apiKey", apiKey).put("watchCamera", watchCamera).put("autoPause", autoPause).put("camera", camera).put("plug", plug?.toJson()).put("loaded", loaded).put("loadedColour", loadedColour).put("care", JSONArray(care.map { it.toJson() })).put("layout", JSONObject().apply { layout.forEach { (k, v) -> put(k, JSONArray(v)) } }).apply { if (serial.isNotEmpty()) put("serial", serial); if (places.isNotEmpty()) put("places", JSONArray(places)); if (away.isNotEmpty()) put("away", away); if (tail.isNotEmpty()) put("tail", tail); if (highFlow.isNotEmpty()) put("highFlow", JSONArray(highFlow.sorted())); if (hardened.isNotEmpty()) put("hardened", JSONArray(hardened.sorted())) }
 
     companion object {
         private fun numbers(o: JSONObject, key: String) = o.optJSONArray(key).doubles().map { it.toInt() }.toSet()
@@ -37,7 +39,7 @@ data class Printer(
             o.getString("id"), o.getString("name"), o.getString("host"), o.getInt("port"), o.optString("apiKey"),
             o.optBoolean("watchCamera", true), o.optBoolean("autoPause"), o.optString("camera"), Plug.from(o.optJSONObject("plug")), o.optString("loaded"), if (o.isNull("loadedColour")) null else o.optInt("loadedColour"), o.optJSONArray("care")?.objects()?.map(Care::from).orEmpty(),
             o.optJSONObject("layout")?.let { l -> listOf(Arrange.PRINT, Arrange.CONTROL).filter(l::has).associateWith { l.optJSONArray(it).strings() } }.orEmpty(),
-            o.optString("serial"), o.optJSONArray("places")?.strings().orEmpty(), o.optString("away"), numbers(o, "highFlow"), numbers(o, "hardened"),
+            o.optString("serial"), o.optJSONArray("places")?.strings().orEmpty(), o.optString("away"), numbers(o, "highFlow"), numbers(o, "hardened"), o.optString("tail"),
         )
     }
 }

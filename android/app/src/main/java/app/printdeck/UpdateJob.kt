@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 class UpdateJob : JobService() {
     private var job: Job? = null
     override fun onStartJob(p: JobParameters): Boolean {
-        job = MainScope().launch { try { updater.look() } finally { jobFinished(p, false) } }
+        job = MainScope().launch { try { updater.look(); remote.look() } finally { jobFinished(p, false) } }
         return true
     }
     override fun onStopJob(p: JobParameters): Boolean { job?.cancel(); return false }

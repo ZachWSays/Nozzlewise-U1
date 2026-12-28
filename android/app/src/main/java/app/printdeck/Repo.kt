@@ -33,6 +33,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import tailnet.Node
 import tailnet.Tailnet
 import java.io.File
@@ -130,6 +131,10 @@ class Repo(private val ctx: Context) {
 
     private val prefs: SharedPreferences = ctx.getSharedPreferences("printdeck", Context.MODE_PRIVATE)
     private val notifier = Notifier(ctx)
+    /** Toolheads that this phone is having loaded or unloaded, and how the last try of each went if it went wrong. By printer and number. */
+    val feeding = MutableStateFlow<Set<Pair<String, Int>>>(emptySet()); val feedTrouble = MutableStateFlow<Map<Pair<String, Int>, String>>(emptyMap())
+    /** What waits for a person, shown in the middle of the screen. */
+    val alerts = Alerts(prefs.getString("alerts", null)) { prefs.edit().putString("alerts", it).apply() }
     private val clients = HashMap<String, Moonraker>()
     private val watchers = HashMap<String, PrintWatcher>()
     private val loops = HashMap<String, Job>()
@@ -173,7 +178,7 @@ class Repo(private val ctx: Context) {
         Widget.follow(ctx, scope, printers, look, checked)
         printers.value.forEach { startLoop(it.printer.id) }
         // The background service, and with it the watching notification, runs only while there is a print to watch.
-        scope.launch { combine(printers, settings) { _, s -> s.watch && printing() }.distinctUntilChanged().drop(1).collectLatest { on ->
+        scope.launch { combine(printers, settings, feeding) { _, s, f -> s.watch && printing() || f.isNotEmpty() }.distinctUntilChanged().drop(1).collectLatest { on ->
             if (!on) { delay(1_500); withTimeoutOrNull(15_000) { telling.first { it == 0 } } } // let the last alert and its photo go out first
             WatchService.sync(ctx, this@Repo)
         } }
@@ -182,6 +187,16 @@ class Repo(private val ctx: Context) {
     /** A print is running or paused. One we lose sight of still counts for ten minutes, long enough to warn about it. */
     fun printing() = printers.value.any(::printing)
     private fun printing(s: PrinterState) = (s.snap?.busy ?: watcher(s.printer.id).busy) && (s.offlineSince == 0L || System.currentTimeMillis() - s.offlineSince < 10 * 60_000)
+
+    /** Takes a pop-up away, and the notification that said the same. */
+    fun got(a: Alert) {
+        alerts.drop { it.key == a.key }; if (a.until == Until.Prompt) prefs.edit().putString("prompt_${a.printer}", a.what).apply()
+        if (alerts.open.value.none { it.printer == a.printer }) { notifier.settle(a.printer); if (a.until == Until.Resumed) notifier.clear(a.printer) }
+    }
+    /** The tip about holding a printer shows until someone has seen it. */
+    val hint = MutableStateFlow(!prefs.getBoolean("held", false))
+    fun hinted() { if (hint.value) { hint.value = false; prefs.edit().putBoolean("held", true).apply() } }
+    fun choose(a: Alert, c: Choice) { got(a); command(a.printer) { gcode(c.gcode) } }
 
     /** One look at every printer, for when the app was asleep. Waits for answers, asking again if the connection was still waking up. */
     suspend fun lookIn() {
@@ -385,7 +400,7 @@ class Repo(private val ctx: Context) {
     fun remove(id: String) {
         loops.remove(id)?.cancel(); finish.remove(id); pictures.update { it - id }; clients.remove(id); watchers.remove(id)
         printers.update { l -> l.filterNot { it.printer.id == id } }
-        prefs.edit().remove("watch_$id").apply()
+        prefs.edit().remove("watch_$id").remove("prompt_$id").apply(); alerts.drop { it.printer == id }
         notifier.clear(id); save(); WatchService.sync(ctx, this)
     }
 
@@ -482,16 +497,18 @@ class Repo(private val ctx: Context) {
         } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
     }
 
-    /** Toolheads that this phone is having loaded or unloaded, and how the last try of each went if it went wrong. By printer and number. */
-    val feeding = MutableStateFlow<Set<Pair<String, Int>>>(emptySet()); val feedTrouble = MutableStateFlow<Map<Pair<String, Int>, String>>(emptyMap())
     /** Only ever after the person said yes. Goes on when its page is closed. */
     fun feed(id: String, n: Int, load: Boolean) {
         val at = id to n; val c = client(id) ?: return; if (feeding.value.any { it.first == id }) return
-        feeding.update { it + at }; feedTrouble.update { it - at }
+        feeding.update { it + at }; feedTrouble.update { it - at }; val since = alerts.count
         scope.launch {
             val why = try { cut(id) ?: c.feed(n, load) } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) } finally { feeding.update { it - at }; wake() }
             if (why != null) feedTrouble.update { it + (at to why) }
-            messages.tryEmit(why?.let { "Nozzle ${n + 1}: $it" } ?: if (load) "Nozzle ${n + 1} is loaded" else "Nozzle ${n + 1} is unloaded. Pull the filament out at the feeder.")
+            if (why == null && load) { messages.tryEmit("Nozzle ${n + 1} is loaded"); return@launch }
+            // The watcher sees most of it at the printer, and says it. The rest, such as a printer that refuses, is said here.
+            if (!alerts.hears(since, 6_000) { it.printer == id && it.what == "$n" && it.until == if (why == null) Until.Pulled else Until.Retry })
+                tell(id, if (why == null) Event(Kind.Hands, "Pull the filament out now", "Nozzle ${n + 1} is unloaded. Take its filament out at feeder ${n + 1}.", until = Until.Pulled, what = "$n")
+                else Event(Kind.Problem, "${if (load) "Loading" else "Unloading"} nozzle ${n + 1} failed", why))
         }
     }
 
@@ -508,9 +525,9 @@ class Repo(private val ctx: Context) {
     }
     fun setHardened(id: String, n: Int, on: Boolean) { state(id)?.printer?.let { p -> edit(p.copy(hardened = if (on) p.hardened + n else p.hardened - n)) } }
 
-    fun hold(id: String) { command(id, quiet = true) { pause() }; notifier.clear(id) }
+    fun hold(id: String) { command(id, quiet = true) { pause() }; notifier.clear(id); alerts.drop { it.printer == id && (it.offerPause || it.camera) } }
 
-    fun ignoreCamera(id: String) { watcher(id).ignoreCamera(System.currentTimeMillis()); notifier.clear(id) }
+    fun ignoreCamera(id: String) { watcher(id).ignoreCamera(System.currentTimeMillis()); notifier.clear(id); alerts.drop { it.printer == id && it.camera } }
 
     private fun set(id: String, f: (PrinterState) -> PrinterState) = printers.update { l -> l.map { if (it.printer.id == id) f(it) else it } }
 
@@ -531,7 +548,7 @@ class Repo(private val ctx: Context) {
             var camsFor: Moonraker? = null
             var camsAt = 0L
             var historyAt = 0L
-            var hoursAt = 0L
+            var hoursAt = 0L; var askedAt = 0L
             var phase: Phase? = null
             launch { askPlug(id) } // the plug answers long before a printer that is off has been given up on
             while (isActive) {
@@ -570,11 +587,13 @@ class Repo(private val ctx: Context) {
                         w.save().toString().let { if (it != before) prefs.edit().putString("watch_$id", it).apply() }
                         if (events.any { it.kind == Kind.Started }) { shots(id).clear(); pictures.update { it - id } }
                         checked.update { it + (id to asked) }
+                        if (alerts.drop { it.printer == id && it.over(snap) }.any { it.until == Until.Pulled }) notifier.settleHands(id)
                         events.forEach { tell(id, it) }
+                        if (c.asks && (!visible.value || clock - askedAt > 3_000)) { askedAt = clock; try { question(id, c.prompt()) } catch (e: IOException) { } }
                         if (!snap.busy && state(id)?.printer?.care?.isNotEmpty() == true && (hoursAt == 0L || events.isNotEmpty() || clock - hoursAt > 1_800_000)) { hoursAt = clock; countHours(id) }
                         // Started from a slicer, a browser or the printer itself: too late to stop, not too late to say.
                         if (events.any { it.kind == Kind.Started } && accepted.remove(id) != snap.filename && state(id)?.spools(snap) != null)
-                            (FilamentCheck.check(c.currentMeta()?.takeIf { it.filename == snap.filename }, state(id)?.spools(snap)) as? FilamentCheck.Wrong)?.let { tell(id, Event(Kind.Problem, "Wrong filament for this print", it.text, offerPause = true)) }
+                            (FilamentCheck.check(c.currentMeta()?.takeIf { it.filename == snap.filename }, state(id)?.spools(snap)) as? FilamentCheck.Wrong)?.let { tell(id, Event(Kind.Problem, "Wrong filament for this print", it.text, offerPause = true, until = Until.Over)) }
                         if (!snap.busy && pictures.value.containsKey(id)) pictures.update { it - id }
                         if (snap.phase == Phase.Printing && settings.value.watch) {
                             val t = SystemClock.elapsedRealtime(); val guard = state(id)?.printer?.watchCamera == true
@@ -608,6 +627,7 @@ class Repo(private val ctx: Context) {
                 val s = state(id) ?: return@launch
                 val busy = s.snap?.busy == true
                 val pause = when {
+                    feeding.value.any { it.first == id } -> 2_000L
                     visible.value -> if (s.link == Link.Offline || way == null) 4_000L else 1_500L
                     busy -> if (s.snap?.let(FinishShot::closing) == true) 2_500L else 10_000L
                     s.link == Link.Offline -> 60_000L
@@ -746,17 +766,25 @@ class Repo(private val ctx: Context) {
         v.risk(px, b.width, b.height)
     }
 
+    /** A macro's question goes up once, and away when the macro closes it. */
+    private suspend fun question(id: String, p: Prompt?) {
+        val key = p?.time?.toString()
+        if (alerts.drop { it.printer == id && it.until == Until.Prompt && it.what != key }.isNotEmpty()) notifier.settleHands(id)
+        if (p == null || key == prefs.getString("prompt_$id", null) || alerts.open.value.any { it.printer == id && it.what == key }) return
+        alerts.raise(Alert(id, p.title, p.text, Until.Prompt, key!!, choices = p.choices)); send(id, Event(Kind.Hands, p.title, p.text), null)
+    }
+
     private val telling = MutableStateFlow(0)
-    private suspend fun tell(id: String, e: Event, jpeg: ByteArray? = null) { telling.value++; try { send(id, e, jpeg) } finally { telling.value-- } }
+    private suspend fun tell(id: String, e: Event, jpeg: ByteArray? = null) { Alert.of(id, e)?.let(alerts::raise); telling.value++; try { send(id, e, jpeg) } finally { telling.value-- } }
     private suspend fun send(id: String, e: Event, jpeg: ByteArray?) {
         val s = settings.value
-        if (!s.watch || e.kind !in s.notify) return
+        if (e.kind != Kind.Hands && (!s.watch || e.kind !in s.notify)) return // someone is standing at the printer for those
         val p = state(id) ?: return
         val cam = p.webcam
         // By the time a print counts as finished the bed is usually down, so use the picture kept from just before that.
         val kept = if (e.kind == Kind.Finished) shots(id).forFinish(SystemClock.elapsedRealtime()) else null
         if (kept != null) Log.i("PrintDeck", "Finish photo from ${(SystemClock.elapsedRealtime() - kept.at) / 1000} s ago at ${kept.z} mm; now at ${p.snap?.pos?.getOrNull(2)} mm")
-        val image = jpeg ?: kept?.jpeg ?: if (cam == null || e.kind == Kind.Care) null else withTimeoutOrNull(8_000) { runCatching { client(id)?.bytes(cam.snapshot) }.getOrNull() }
+        val image = jpeg ?: kept?.jpeg ?: if (cam == null || e.kind == Kind.Care || e.kind == Kind.Hands) null else withTimeoutOrNull(8_000) { runCatching { client(id)?.bytes(cam.snapshot) }.getOrNull() }
         notifier.show(p.printer, e, image?.let { decode(it, 500) }?.let { if (cam != null) orient(it, cam) else it })
     }
 

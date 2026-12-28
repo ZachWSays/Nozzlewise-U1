@@ -2,6 +2,10 @@
     <style name="Theme.PrintDeck" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ink</item>
     </style>
+    <style name="Theme.PrintDeck.Light">
+        <item name="android:windowBackground">@color/pale</item>
+    </style>
+    <color name="pale">#FEF7FF</color>
     <color name="ink">#1E1429</color>
     <color name="tan">#E4CDA4</color>
 </resources>

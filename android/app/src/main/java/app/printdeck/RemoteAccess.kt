@@ -7,6 +7,7 @@ import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Session
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,6 +88,8 @@ class PrinterLook(text: String) {
         else -> null
     }
     /** Without the firmware's start script to hang on to, it would be gone after a restart. */
+    /** Why a newer Tailscale can't go on it: the old and the new one are there together for a moment. */
+    val tight get() = if ((all["free"]?.toLongOrNull() ?: Long.MAX_VALUE) < 200_000) "The printer doesn't have enough free space. Delete some old print files and try again." else null
     val stays = extended || all["hook"] == "yes"
     companion object { var extraArch = emptySet<String>() }
 }
@@ -101,6 +104,10 @@ class RemoteInstaller(private val shell: PrinterShell, private val script: ByteA
         return PrinterLook(must("look", "The printer couldn't be checked."))
     }
     fun unpack(tgz: File, tell: (Int) -> Unit) { tgz.inputStream().use { must("unpack", "Tailscale couldn't be put on the printer:", it) { n -> tell((n * 100 / tgz.length()).toInt()) } } }
+    /** Puts a newer one beside the one that runs. */
+    fun stage(tgz: File, tell: (Int) -> Unit) { tgz.inputStream().use { must("stage", "The new Tailscale couldn't be put on the printer:", it) { n -> tell((n * 100 / tgz.length()).toInt()) } } }
+    /** Changes over to it. The printer does all of this alone, so it ends well also when the phone goes away. False: the new one didn't connect, and the old one is back. */
+    fun swap(): Boolean = nozzlewise("swap").let { a -> when (a.code) { 0 -> true; 3 -> false; else -> throw RemoteTrouble("The printer couldn't change to the new Tailscale. ${a.text.lines().lastOrNull { it.isNotBlank() }.orEmpty()}".trim()) } }
     fun install() { must("install", "Tailscale couldn't be started on the printer.") }
     fun up() { nozzlewise("up") }
     fun remove() { must("remove", "Not everything could be removed.") }
@@ -123,6 +130,7 @@ class RemoteAccess(private val ctx: Context) {
         data class SignIn(val url: String, val phone: Boolean, val approve: Boolean = false) : Step
         data class Done(val stays: Boolean) : Step
         data object Removed : Step
+        data class Updated(val version: String) : Step
     }
     val step = MutableStateFlow<Step>(Step.Idle)
     val trouble = MutableStateFlow<String?>(null)
@@ -162,7 +170,7 @@ class RemoteAccess(private val ctx: Context) {
             val running = io { i.status() }?.state == "Running"
             if (!running) {
                 if (look.extended) step.value = Step.Working("Switching on the extended firmware's own Tailscale. This can take a few minutes")
-                else if (look.have != VERSION) { val f = fetch(); step.value = Step.Working("Copying it to the printer", 0); io { i.unpack(f) { n -> step.value = Step.Working("Copying it to the printer", n) } }; f.delete() }
+                else if (look.have == null || Release.newer(VERSION, look.have)) { val f = fetch(VERSION, SHA256); step.value = Step.Working("Copying it to the printer", 0); io { i.unpack(f) { n -> step.value = Step.Working("Copying it to the printer", n) } }; f.delete() }
                 if (!look.extended) step.value = Step.Working("Starting it on the printer")
                 io { i.install() }
             }
@@ -170,9 +178,52 @@ class RemoteAccess(private val ctx: Context) {
             val at = io { i.status() }?.address.orEmpty(); if (at.isEmpty()) throw RemoteTrouble("The printer has no Tailscale address yet. Try again.")
             io { i.tidy() }; done.value = 2
             val repo = ctx.repo; repo.state(id)?.printer?.let { repo.edit(it.copy(away = at)) }
+            repo.state(id)?.printer?.let { repo.edit(it.copy(tail = if (look.extended) FIRMWARE else look.have ?: VERSION)) }
             phone(id); done.value = 3; step.value = Step.Done(look.stays)
         } finally { shell?.close(); shell = null }
     }
+
+    // region A newer Tailscale for the printer
+
+    private val prefs = ctx.getSharedPreferences("remote", Context.MODE_PRIVATE)
+    /** The newest one its makers offer, as far as the app has heard. */
+    val newest = MutableStateFlow(prefs.getString("newest", "").orEmpty())
+    /** The version that [p] could change to, or null. On the extended firmware it is that firmware's own business. */
+    fun due(p: Printer): String? = newest.value.takeIf { it.isNotEmpty() && p.away.isNotEmpty() && p.tail != FIRMWARE && Release.newer(it, p.tail.ifEmpty { VERSION }) }
+
+    /** Asks Tailscale's site what is new, about once a day, and says so once for each version. It never installs anything by itself. */
+    suspend fun look() {
+        if (!BuildConfig.U1 || ctx.repo.printers.value.none { it.printer.away.isNotEmpty() && it.printer.tail != FIRMWARE }) return
+        val now = System.currentTimeMillis(); if (now - prefs.getLong("looked", 0) in 0 until 20 * 3600_000L) return
+        val v = try { withContext(Dispatchers.IO) { offered(ask(LATEST)) } } catch (e: IOException) { return } ?: return
+        prefs.edit().putLong("looked", now).putString("newest", v).apply(); newest.value = v
+        val p = ctx.repo.printers.value.firstOrNull { due(it.printer) != null }?.printer ?: return
+        if (prefs.getString("told", null) != v && !ctx.repo.seen) { prefs.edit().putString("told", v).apply(); Notifier(ctx).tailscale(p, v) }
+    }
+
+    fun update(id: String, own: String? = null) = run {
+        if (own != null) password = own
+        try {
+            val v = ctx.repo.state(id)?.printer?.let(::due) ?: return@run
+            fun note(what: String) = ctx.repo.state(id)?.printer?.let { ctx.repo.edit(it.copy(tail = what)) }
+            val i = open(id); val look = io { i.look() }
+            if (look.extended) { note(FIRMWARE); throw RemoteTrouble("This printer has the extended firmware, which brings its own Tailscale. It's updated along with that firmware.") }
+            val have = look.have ?: throw RemoteTrouble("Tailscale isn't on this printer any more, perhaps after a firmware update. Remove remote access here and set it up again.")
+            if (!Release.newer(v, have)) { note(have); step.value = Step.Updated(have); return@run }
+            look.trouble?.let { throw RemoteTrouble(it) }; look.tight?.let { throw RemoteTrouble(it) }
+            val sum = try { withContext(Dispatchers.IO) { ask("${url(v)}.sha256") }.trim().substringBefore(' ').lowercase() } catch (e: IOException) { throw RemoteTrouble("Tailscale's site didn't answer. Check that this phone has internet and try again.") }
+            if (!sum.matches(Regex("[0-9a-f]{64}"))) throw RemoteTrouble("Tailscale's site gave an answer Nozzlewise doesn't understand. Try again later.")
+            val f = fetch(v, sum); step.value = Step.Working("Copying it to the printer", 0); io { i.stage(f) { n -> step.value = Step.Working("Copying it to the printer", n) } }; f.delete()
+            // A print may have been started at the printer meanwhile.
+            if (withTimeoutOrNull(12_000) { runCatching { ctx.repo.client(id)?.poll() }.getOrNull() }?.busy != false) throw RemoteTrouble("A print has started, so nothing was changed. Try again when it's done.")
+            step.value = Step.Working("Changing to the new version. This can take two minutes")
+            if (!io { i.swap() }) throw RemoteTrouble("Tailscale $v didn't connect, so the version from before is back and remote access works as it did.")
+            note(v); io { i.tidy() }; Notifier(ctx).clearTailscale(); step.value = Step.Updated(v)
+        } finally { shell?.close(); shell = null }
+    }
+    private fun ask(url: String): String = client.newCall(Request.Builder().url(url).build()).execute().use { r -> if (!r.isSuccessful) throw IOException("${r.code}"); r.body?.string().orEmpty() }
+
+    // endregion
 
     /** Has the printer signed in to Tailscale, by someone, on a page in the browser. */
     private suspend fun join(i: RemoteInstaller) {
@@ -208,14 +259,14 @@ class RemoteAccess(private val ctx: Context) {
     }
 
     /** The phone gets Tailscale from its makers and checks it, since the printer may lack what a safe download needs. */
-    private suspend fun fetch(): File {
+    private suspend fun fetch(version: String, sha: String): File {
         val f = File(ctx.cacheDir, "tailscale.tgz"); step.value = Step.Working("Downloading Tailscale", 0)
-        if (!(f.exists() && io { sum(f) } == SHA256)) io { download(f, URL) { n -> step.value = Step.Working("Downloading Tailscale", n) } }
-        if (io { sum(f) } != SHA256) { f.delete(); throw RemoteTrouble("The download arrived damaged, so it was thrown away. Try again.") }
+        if (!(f.exists() && io { sum(f) } == sha)) io { download(f, url(version)) { n -> step.value = Step.Working("Downloading Tailscale", n) } }
+        if (io { sum(f) } != sha) { f.delete(); throw RemoteTrouble("The download arrived damaged, so it was thrown away. Try again.") }
         return f
     }
     private fun download(f: File, url: String, tell: (Int) -> Unit) = try {
-        OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build().newCall(Request.Builder().url(url).build()).execute().use { r ->
+        client.newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("${r.code}"); val all = r.body!!.contentLength(); var n = 0L
             r.body!!.byteStream().use { from -> f.outputStream().use { o -> val b = ByteArray(1 shl 16); while (true) { if (Thread.interrupted()) throw InterruptedException(); val k = from.read(b); if (k < 0) break; o.write(b, 0, k); n += k; if (all > 0) tell((n * 100 / all).toInt()) } } }
         }
@@ -223,7 +274,13 @@ class RemoteAccess(private val ctx: Context) {
 
     companion object {
         const val VERSION = "1.106.6"
-        private const val URL = "https://pkgs.tailscale.com/stable/tailscale_${VERSION}_arm64.tgz"
+        /** Instead of a version, for a printer whose firmware brings its own. */
+        const val FIRMWARE = "firmware"
+        private const val LATEST = "https://pkgs.tailscale.com/stable/?mode=json"
+        fun url(version: String) = "https://pkgs.tailscale.com/stable/tailscale_${version}_arm64.tgz"
+        /** The version in the site's list, if there is a file for this printer's computer. */
+        fun offered(json: String): String? = runCatching { JSONObject(json) }.getOrNull()?.let { o -> o.str("TarballsVersion").takeIf { v -> v.matches(Regex("\\d+\\.\\d+\\.\\d+")) && o.optJSONObject("Tarballs")?.str("arm64") == "tailscale_${v}_arm64.tgz" } }
+        private val client by lazy { OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build() }
         private const val SHA256 = "76acc25127c51ea02241030e996e986144d8b9e1097140bba84bd37853ed0c28"
         fun sum(f: File) = MessageDigest.getInstance("SHA-256").let { d -> f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val k = i.read(b); if (k < 0) break; d.update(b, 0, k) } }; d.digest().joinToString("") { "%02x".format(it) } }
     }

@@ -5,7 +5,7 @@
 # the printer. It runs in "userspace" mode, which needs no kernel module and leaves the printer's network settings alone.
 # paxx12's extended firmware: only switches on the Tailscale that firmware already offers.
 #
-# Usage: nozzlewise.sh look | unpack < tailscale.tgz | install | start | stop | run | up | status | remove
+# Usage: nozzlewise.sh look | unpack < tailscale.tgz | stage < tailscale.tgz | swap | install | start | stop | run | up | status | remove
 # ROOT is only set by the tests.
 
 ROOT="${ROOT:-}"
@@ -19,6 +19,11 @@ HOOK="$ROOT/etc/init.d/S99input-event-daemon"
 if [ -d "$ROOT/userdata" ]; then D="$ROOT/userdata/nozzlewise"; else D="$ROOT/oem/apps/nozzlewise"; fi
 extended() { [ -d "$ROOT/usr/local/share/firmware-config" ]; }
 ts() { if extended; then /usr/local/bin/tailscale "$@"; else "$D/tailscale" --socket="$SOCK" "$@"; fi; }
+# Puts the version from before a change back, with its sign-in.
+back() {
+    [ -x "$D.old/tailscaled" ] && [ -d "$D.old/state" ] && { rm -rf "$D/state"; mv "$D.old/state" "$D/state"; }
+    for f in tailscale version tailscaled; do [ -f "$D.old/$f" ] && mv -f "$D.old/$f" "$D/"; done; rm -rf "$D.old" "$D.new"
+}
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
 case "$1" in
@@ -42,6 +47,31 @@ unpack) # the Tailscale archive comes in through the pipe
     "$D/tailscaled" --version >/dev/null || { echo "it doesn't run on this printer"; exit 1; }
     "$D/tailscaled" --version | head -n 1 > "$D/version"
     ;;
+stage) # a newer one, put beside the one that runs
+    rm -rf "$D.new"; mkdir -p "$D.new" && chmod 700 "$D.new" || exit 1
+    tar xzf - -C "$D.new" || { rm -rf "$D.new"; echo "unpacking failed"; exit 1; }
+    mv -f "$D.new"/*/tailscale "$D.new"/*/tailscaled "$D.new/" && chmod 755 "$D.new/tailscale" "$D.new/tailscaled" || { rm -rf "$D.new"; exit 1; }
+    "$D.new/tailscaled" --version >/dev/null || { rm -rf "$D.new"; echo "it doesn't run on this printer"; exit 1; }
+    ;;
+swap) # changes to it, and back when it doesn't connect: then the answer is 3. Goes on by itself should the phone go away.
+    trap '' HUP PIPE # not TERM: what is started here would then ignore it too, and could no longer be stopped
+    SWAP=1; export SWAP
+    [ -x "$D/tailscaled" ] && [ -x "$D.new/tailscaled" ] && [ -x "$D.new/tailscale" ] || exit 1
+    want='"BackendState"'; ts status --json --peers=false 2>/dev/null | grep -q '"BackendState": *"Running"' && want='"BackendState": *"Running"'
+    sh "$0" stop >/dev/null 2>&1
+    rm -rf "$D.old"; mkdir -p "$D.old" && chmod 700 "$D.old" && cp -a "$D/state" "$D.old/state" || { rm -rf "$D.old" "$D.new"; sh "$0" start; echo "no room for a copy"; exit 1; }
+    mv "$D/tailscale" "$D/tailscaled" "$D/version" "$D.old/"; mv "$D.new/tailscale" "$D.new/tailscaled" "$D/"
+    "$D/tailscaled" --version | head -n 1 > "$D/version"
+    [ "$0" = "$D/nozzlewise.sh" ] || cp "$0" "$D/nozzlewise.sh"; chmod 755 "$D/nozzlewise.sh"
+    "$D/nozzlewise.sh" start >/dev/null 2>&1; n=0
+    while [ $n -lt ${WAIT:-60} ]; do
+        sleep 1; n=$((n+1))
+        if ts status --json --peers=false 2>/dev/null | grep -q "$want"; then rm -rf "$D.old" "$D.new"; exit 0; fi
+    done
+    "$D/nozzlewise.sh" stop >/dev/null 2>&1
+    back
+    "$D/nozzlewise.sh" start >/dev/null 2>&1; exit 3
+    ;;
 install)
     if extended; then
         /usr/local/bin/extended-pkg tailscale download || exit 1
@@ -61,6 +91,8 @@ install)
     "$D/nozzlewise.sh" start
     ;;
 start)
+    # The power went off in the middle of a change: nobody has seen the new one work, so the old one comes back.
+    [ -z "$SWAP" ] && [ -d "$D.old" ] && back
     [ -x "$D/tailscaled" ] || exit 1
     alive "$PID" && exit 0
     if command -v start-stop-daemon >/dev/null; then start-stop-daemon -S -b -m -p "$PID" -x "$D/nozzlewise.sh" -- run
@@ -101,7 +133,7 @@ remove)
         rm -f "$ROOT/oem/.debug.nozzlewise"
         ls "$ROOT"/etc/init.d/*.stock "$ROOT"/oem/.debug.* >/dev/null 2>&1 || [ -d "$ROOT/userdata/helixscreen" ] || rm -f "$ROOT/oem/.debug"
     fi
-    rm -rf "$D" "$D.new" "$SOCK"
+    rm -rf "$D" "$D.new" "$D.old" "$SOCK"
     ;;
 *) exit 0 ;;
 esac

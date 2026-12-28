@@ -1,5 +1,11 @@
 package app.printdeck
 
+import app.printdeck.ui.Attention
+import app.printdeck.ui.TipsScreen
+import app.printdeck.ui.Splash
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material3.MaterialTheme
+import android.animation.ValueAnimator
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -55,21 +61,35 @@ class MainActivity : ComponentActivity() {
     private var asked = false
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private var target by mutableStateOf<String?>(null)
+    private var splash by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) take(intent)
-        setContent { val look by repo.look.collectAsStateWithLifecycle(); PrintDeckTheme(look) { Backdrop { Root(repo, target, { target = null }, ::openPage, { runCatching { startActivity(Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)) } }, ::askToNotify) } } }
+        splash = savedInstanceState == null && greets(intent)
+        setContent { val look by repo.look.collectAsStateWithLifecycle(); PrintDeckTheme(look) {
+            val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f; LaunchedEffect(dark) { startIn(dark) }
+            Backdrop { Root(repo, target, { target = null }, ::openPage, { runCatching { startActivity(Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)) } }, ::askToNotify) }
+            // Not while the owl is being printed: a window would stand in front of it.
+            if (splash) Splash { splash = false } else { val open by repo.alerts.open.collectAsStateWithLifecycle(); val all by repo.printers.collectAsStateWithLifecycle()
+                open.firstOrNull()?.let { a -> val id = a.printer
+                    Attention(a, all.find { it.printer.id == id }?.printer?.name.orEmpty(), open.size - 1, { repo.got(a) }, { repo.got(a); target = "printer/$id" }, { repo.hold(id); repo.got(a) }, { repo.ignoreCamera(id) }) { repo.choose(a, it) } } }
+        } }
         WatchService.sync(this, repo); updater.plan()
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); splash = false; take(intent) }
+
+    /** Only the first time after the app was closed, from its icon: nobody who taps an alert or opens a file should wait for it. */
+    private fun greets(i: Intent) = !greeted && i.action == Intent.ACTION_MAIN && i.getStringExtra("printer") == null && i.getStringExtra("page") == null && ValueAnimator.areAnimatorsEnabled().also { greeted = true }
+    /** Android 12 and newer show a plain screen before the app's own first one. This has it fit the theme the next time. */
+    private fun startIn(dark: Boolean) { if (Build.VERSION.SDK_INT >= 31) splashScreen.setSplashScreenTheme(if (dark) R.style.Theme_PrintDeck else R.style.Theme_PrintDeck_Light) }
 
     /** A tapped notification, or a model or a link that another app hands over. */
     private fun take(i: Intent) {
         i.getStringExtra("printer")?.let { target = "printer/$it" }
-        if (i.getStringExtra("page") == "updates") target = "updates"
+        i.getStringExtra("page")?.let { if (it == "updates" || it.startsWith("remote/")) target = it }
         val file = when (i.action) { Intent.ACTION_VIEW -> i.data; Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java); else -> null }
         if (file != null) { if (file.scheme == "content") { slicer.open(file); target = "slice" } } // never a path, which could point at Nozzlewise's own files
         else if (i.action == Intent.ACTION_SEND) i.getStringExtra(Intent.EXTRA_TEXT)?.let(Links::first)?.let { fetcher.page.value = it; target = "browse" }
@@ -79,6 +99,8 @@ class MainActivity : ComponentActivity() {
 
     private fun openPage(url: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { repo.messages.tryEmit("Install a web browser to sign in") } }
     private fun askToNotify() { if (!asked && Build.VERSION.SDK_INT >= 33) { asked = true; permission.launch(Manifest.permission.POST_NOTIFICATIONS) } }
+
+    companion object { private var greeted = false }
 }
 
 /** Screens are plain strings ("printer/<id>") so the back stack survives rotation without a navigation library. */
@@ -131,14 +153,15 @@ private fun Root(repo: Repo, target: String?, opened: () -> Unit, openPage: (Str
         at == "add" -> AddPrinter(searching, snack, ::back)
         s != null && at.startsWith("met/") -> Connected(s, snack, ::back) { stack = listOf("home", "remote/${s.printer.id}") }
         s != null && at.startsWith("remote/") -> RemoteScreen(s, snack, ::back)
-        at == "settings" -> SettingsScreen(tail, snack, ::back, { go("updates") }, { go("remote/$it") }) { go("look") }
+        at == "settings" -> SettingsScreen(tail, snack, ::back, { go("updates") }, { go("remote/$it") }, { go("tips") }) { go("look") }
         at == "updates" -> UpdatesScreen(snack, ::back)
+        at == "tips" -> TipsScreen(snack, ::back)
         at == "look" -> AppearanceScreen(snack, ::back)
         s != null && at.startsWith("printer/") -> PrinterScreen(s, snack, ::back, { go("edit/${s.printer.id}") }, { go("web/${s.printer.id}") }, { go("history/${s.printer.id}") }, { go("care/${s.printer.id}") })
         s != null && at.startsWith("history/") -> HistoryScreen(s, snack, ::back)
         s != null && at.startsWith("care/") -> MaintenanceScreen(s, snack, ::back)
         s != null && at.startsWith("edit/") -> EditPrinter(s, snack, ::back) { stack = listOf("home") }
         s != null && at.startsWith("web/") -> WebScreen(s.printer, snack, ::back)
-        else -> { val news by updater.news.collectAsStateWithLifecycle(); LifecycleResumeEffect(Unit) { updater.glance(); onPauseOrDispose { } }; Home(printers, tail, searching, settings.watch, snack, { go("printer/$it") }, tabs, { go(if (repo.lan != null) "find" else "add") }, { go("settings") }, { updater.glance(now = true) }, news, { stack = listOf("home", "settings", "updates") }, updater::notNow, ::go) }
+        else -> { val hint by repo.hint.collectAsStateWithLifecycle(); val news by updater.news.collectAsStateWithLifecycle(); LifecycleResumeEffect(Unit) { updater.glance(); onPauseOrDispose { } }; Home(printers, tail, searching, settings.watch, snack, { go("printer/$it") }, tabs, { go(if (repo.lan != null) "find" else "add") }, { go("settings") }, { updater.glance(now = true) }, news, { stack = listOf("home", "settings", "updates") }, updater::notNow, ::go, hint, repo::hinted) }
     }
 }

@@ -1,0 +1,2 @@
+<!-- Nothing: Android's own start screen stays plain, since the app's own one draws the owl from scratch. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#00000000" /><size android:width="108dp" android:height="108dp" /></shape>

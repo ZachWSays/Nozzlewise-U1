@@ -106,7 +106,7 @@ fun NoNetwork(settings: () -> Unit) = Column(Modifier.fillMaxSize().padding(28.d
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Home(printers: List<PrinterState>, t: TailState, searching: Boolean, watching: Boolean, snack: SnackbarHostState, open: (String) -> Unit, tabs: @Composable () -> Unit, add: () -> Unit, settings: () -> Unit, refresh: () -> Unit = {}, news: String? = null, update: () -> Unit = {}, notNow: () -> Unit = {}, go: (String) -> Unit = {}) { val repo = LocalContext.current.repo; var moving by rememberSaveable { mutableStateOf(false) }; Scaffold(
+fun Home(printers: List<PrinterState>, t: TailState, searching: Boolean, watching: Boolean, snack: SnackbarHostState, open: (String) -> Unit, tabs: @Composable () -> Unit, add: () -> Unit, settings: () -> Unit, refresh: () -> Unit = {}, news: String? = null, update: () -> Unit = {}, notNow: () -> Unit = {}, go: (String) -> Unit = {}, hint: Boolean = false, hinted: () -> Unit = {}) { val repo = LocalContext.current.repo; var moving by rememberSaveable { mutableStateOf(false) }; Scaffold(
     containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snack) },
     bottomBar = tabs,
     topBar = {
@@ -138,7 +138,8 @@ fun Home(printers: List<PrinterState>, t: TailState, searching: Boolean, watchin
                 }
             }
         }
-        items(printers, { it.printer.id }) { PrinterCard(it, { held = it.printer.id }) { open(it.printer.id) } }
+        if (hint && printers.isNotEmpty()) item { HoldHint(hinted) { hinted(); go("tips") } }
+        items(printers, { it.printer.id }) { PrinterCard(it, { held = it.printer.id; hinted() }) { open(it.printer.id) } }
         if (printers.isNotEmpty() && watching) item { BackgroundUse { c -> Panel { c() } } }
     }
 } }

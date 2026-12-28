@@ -19,12 +19,12 @@ class Notifier(private val ctx: Context) {
     private val nm = ctx.getSystemService(NotificationManager::class.java)
 
     fun show(p: Printer, e: Event, photo: Bitmap?) {
-        val problem = e.kind == Kind.Problem
-        val n = NotificationCompat.Builder(ctx, if (problem) PROBLEMS else PRINTS)
+        val problem = e.kind == Kind.Problem; val hands = e.kind == Kind.Hands
+        val n = NotificationCompat.Builder(ctx, if (problem) PROBLEMS else if (hands || e.kind == Kind.Paused) HANDS else PRINTS)
             .setSmallIcon(R.drawable.ic_stat).setColor(if (problem) 0xFFD9483B.toInt() else 0xFF7B5BE0.toInt())
             .setContentTitle("${p.name}: ${e.title.replaceFirstChar { it.lowercase() }}").setContentText(e.text)
             .setContentIntent(open(ctx, p.id)).setAutoCancel(true)
-            .setPriority(if (problem) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(if (problem || hands || e.kind == Kind.Paused) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (problem) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_STATUS)
         if (photo != null) n.setLargeIcon(photo).setStyle(NotificationCompat.BigPictureStyle().bigPicture(photo).bigLargeIcon(null as Bitmap?).setSummaryText(e.text))
         else n.setStyle(NotificationCompat.BigTextStyle().bigText(e.text))
@@ -33,7 +33,7 @@ class Notifier(private val ctx: Context) {
             n.addAction(0, "It's fine", action(ActionReceiver.IGNORE, p.id))
         }
         if (e.offerPause) n.addAction(0, "Pause print", action(ActionReceiver.HOLD, p.id))
-        post(p.id, if (problem) 2 else if (e.kind == Kind.Care) 4 else 1, n) // beside the news that the print is done, not in its place
+        post(p.id, if (problem) 2 else if (e.kind == Kind.Care) 4 else if (hands) HAND else 1, n) // beside the news that the print is done, not in its place
     }
 
     fun signedOut() = post("tailscale", 3, NotificationCompat.Builder(ctx, PROBLEMS).setSmallIcon(R.drawable.ic_stat).setColor(0xFFD9483B.toInt())
@@ -45,6 +45,12 @@ class Notifier(private val ctx: Context) {
         .setContentTitle("Nozzlewise ${r.version} is here").setContentText("Tap to see what's new and install it")
         .setStyle(NotificationCompat.BigTextStyle().bigText(r.notes.take(600).ifEmpty { "Tap to install it." })).setContentIntent(open(ctx, null, "updates")).setAutoCancel(true))
 
+    /** A newer Tailscale for a printer. A tap opens the page that installs it. */
+    fun tailscale(p: Printer, version: String) = post("tailscale", 7, NotificationCompat.Builder(ctx, UPDATES).setSmallIcon(R.drawable.ic_stat).setColor(0xFF7B5BE0.toInt())
+        .setContentTitle("Update for remote access").setContentText("Tailscale $version is out for your ${p.name}. Install it when you're at home.").setStyle(NotificationCompat.BigTextStyle())
+        .setContentIntent(open(ctx, null, "remote/${p.id}")).setAutoCancel(true))
+    fun clearTailscale() = nm.cancel("tailscale", 7)
+
     fun clearUpdate() = nm.cancel("update", 5)
 
     fun clearSignedOut() = nm.cancel("tailscale", 3)
@@ -54,17 +60,21 @@ class Notifier(private val ctx: Context) {
         nm.notify(tag, id, b.build())
     }
 
-    fun clear(id: String) { nm.cancel(id, 1); nm.cancel(id, 2) }
+    fun clear(id: String) { nm.cancel(id, 1); nm.cancel(id, 2); nm.cancel(id, HAND) }
+    /** The person has seen it in the app. News of a finished print may stay. */
+    fun settle(id: String) { nm.cancel(id, 2); nm.cancel(id, HAND) }
+    fun settleHands(id: String) = nm.cancel(id, HAND)
 
     private fun action(a: String, id: String) = PendingIntent.getBroadcast(ctx, (a + id).hashCode(),
         Intent(ctx, ActionReceiver::class.java).setAction(a).putExtra("printer", id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     companion object {
-        const val PRINTS = "prints"; const val PROBLEMS = "problems"; const val ONGOING = "ongoing"; const val UPDATES = "updates"
+        private const val HAND = 6; const val PRINTS = "prints"; const val HANDS = "hands"; const val PROBLEMS = "problems"; const val ONGOING = "ongoing"; const val UPDATES = "updates"
 
         fun createChannels(ctx: Context) = ctx.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
             NotificationChannel(PRINTS, "Print updates", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(PROBLEMS, "Problems", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(HANDS, "The printer needs you", NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(UPDATES, "New versions of Nozzlewise", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(ONGOING, "Current progress", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
         ))
