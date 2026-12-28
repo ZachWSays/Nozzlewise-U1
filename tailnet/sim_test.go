@@ -15,6 +15,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -165,7 +166,9 @@ type sim struct {
 	skipped        []string
 	mode           int
 	led            map[string][]float64
-	tools          []int // the U1's extruder_map_table
+	tools          []int   // the U1's extruder_map_table
+	ahead          [3]bool // bed leveling, flow calibration and timelapse for the next print
+	used           [4]bool
 	refuse         string
 	sent           []map[string]any // uploaded files
 }
@@ -298,7 +301,8 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			st["heater_generic dragonbreath"] = m{"temperature": 33, "target": map[bool]int{true: 45, false: 0}[reason == "heater"]}
 			st["output_pin dragonbreath_filter"] = m{"value": s.filter}
 			st["print_task_config"] = m{"filament_type": []string{s.spool, "PETG", "PLA", "NONE"}, "filament_sub_type": []string{"NONE", "Basic", "Matte", "NONE"}, "filament_color_rgba": []string{"E8E8E8FF", "2244CCFF", "FF8800FF", "FFFFFFFF"},
-				"filament_exist": []bool{true, true, true, false}, "extruder_map_table": s.tools}
+				"filament_exist": []bool{true, true, true, false}, "extruder_map_table": s.tools,
+				"auto_bed_leveling": s.ahead[0], "flow_calibrate": s.ahead[1], "time_lapse_camera": s.ahead[2], "flow_calib_extruders": []bool{true, true, true, true}, "extruders_used": s.used[:]}
 			st["temperature_sensor cavity"] = m{"temperature": 34.2}
 			st["led cavity_led"] = m{"color_data": [][]float64{s.led["cavity_led"]}}
 			st["configfile"] = m{"settings": m{"led cavity_led": m{"white_pin": "PB1"}}}
@@ -411,6 +415,21 @@ func (s *sim) command(b []byte) {
 		s.skipped = append(s.skipped, name)
 	}
 	for _, l := range strings.Split(c.Script, "\n") {
+		if list, ok := strings.CutPrefix(l, "SET_PRINT_USED_EXTRUDERS EXTRUDERS="); ok {
+			s.used = [4]bool{}
+			for _, x := range strings.Split(list, ",") {
+				if i, err := strconv.Atoi(x); err == nil && i >= 0 && i < 4 {
+					s.used[i] = true
+				}
+			}
+		}
+		if strings.HasPrefix(l, "SET_PRINT_PREFERENCES ") {
+			for i, k := range []string{"BED_LEVEL=", "FLOW_CALIBRATE=", "TIME_LAPSE_CAMERA="} {
+				if _, v, ok := strings.Cut(l, k); ok {
+					s.ahead[i] = strings.HasPrefix(v, "1")
+				}
+			}
+		}
 		from, to := 0, 0
 		if n, _ := fmt.Sscanf(l, "SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=%d MAP_EXTRUDER=%d", &from, &to); n == 2 && s.u1 && from < len(s.tools) {
 			s.tools[from] = to

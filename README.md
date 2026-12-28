@@ -95,6 +95,7 @@ The same list is in the app under **Settings**, then **Tips**.
 - Normal and tree supports, layer height, walls, top and bottom layers, infill and its pattern, and brim. It tells you when a part seems to need supports.
 - Look through the finished layers in 3D, then send the file or save the G-code.
 - Before a print starts, it checks that the loaded filament matches the file.
+- Tick bed leveling, flow calibration or timelapse as you start a print. Your choice is remembered.
 
 **The app itself**
 - Themes, colours, fonts, your own background picture, and a layout you can rearrange.

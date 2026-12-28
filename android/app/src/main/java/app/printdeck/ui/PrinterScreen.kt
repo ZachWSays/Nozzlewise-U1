@@ -99,6 +99,7 @@ import app.printdeck.Meta
 import app.printdeck.Moonraker
 import app.printdeck.Notifier
 import app.printdeck.Phase
+import app.printdeck.Prelude
 import app.printdeck.PrintWatcher
 import app.printdeck.Arrange
 import app.printdeck.Section
@@ -504,7 +505,12 @@ fun StartDialog(s: PrinterState, n: Snapshot, path: String, known: Meta?, close:
     val wrong = check is FilamentCheck.Wrong
     LaunchedEffect(s.printer.id) { repo.weigh(s.printer.id) }
     val short = if (n.busy) null else Roll.short(meta, s.spools(n)?.let { if (nozzles != null) it.straight() else it }, s.rolls)
-    fun go(anyway: Boolean) { close(); repo.startPrint(s.printer.id, path, anyway, known.takeIf { nozzles != null }, nozzles); started() }
+    var before by remember(path) { mutableStateOf(repo.prelude) }
+    val asks = s.isU1 && n.prelude != null
+    val used = nozzles ?: Prelude.nozzles(meta, s.spools(n))
+    val noFlow = if (asks && ready) Prelude.noFlow(used, s.spools(n)) else null
+    fun tick(p: Prelude) { before = p; repo.prelude = p }
+    fun go(anyway: Boolean) { close(); repo.startPrint(s.printer.id, path, anyway, known.takeIf { nozzles != null }, nozzles, before.copy(flow = before.flow && noFlow == null).takeIf { asks }, used); started() }
     if (sure && wrong && !n.busy) {
         Confirm("Start with the wrong filament?", "${check!!.text}\n\nPrinting at the wrong temperature can clog the nozzle or ruin the print.", "Print anyway", true, { sure = false }) { go(true) }
         return
@@ -524,6 +530,12 @@ fun StartDialog(s: PrinterState, n: Snapshot, path: String, known: Meta?, close:
             nozzles?.takeIf { (n.spools?.slots?.size ?: 0) > 1 }?.let { Text("Prints with ${nozzleWords(it)}") }
             meta?.let { if (it.estimated > 0) Text("Takes about ${PrintWatcher.duration(it.estimated)}" + if (it.filamentG > 0) " and ${Math.round(it.filamentG)} g of filament" else "") }
             Text(if (n.busy) "Another print is running, so this can't start yet." else if (wrong && s.tellsLoaded) "Load the right filament, then update what's loaded." else if (wrong) "Load the right filament, or change what the printer says is loaded, and this updates by itself." else "Make sure the bed is clear. You won't be there to check.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (asks && !n.busy) Column {
+                Text("Before printing", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                Tick("Bed leveling", "Measures the bed first", before.level) { tick(before.copy(level = !before.level)) }
+                Tick("Flow calibration", noFlow ?: "Tunes ${used?.let(::nozzleWords) ?: "the nozzles"} for the filament", before.flow && noFlow == null, noFlow == null && ready) { tick(before.copy(flow = !before.flow)) }
+                Tick("Timelapse", "Films the print with the printer's camera", before.film) { tick(before.copy(film = !before.film)) }
+            }
             if (s.tellsLoaded && !n.busy) Secondary(if (s.printer.loaded.isEmpty()) "Set loaded filament" else "Change loaded filament", Modifier.fillMaxWidth()) { changing = true }
         }
     }, confirmButton = {

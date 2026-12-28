@@ -326,13 +326,60 @@ class PresetStore(private val ctx: Context) {
         prefs.getString("spool of $printer $same", null) ?: prefs.getString("spool of $printer $any", null)?.takeIf { SpoolMatch.colour(it, s.color) >= 0 }
     }
     /** The preset the person chose for what is loaded at a nozzle, by "printer|nozzle". It goes with the spool it was chosen for: once the printer tells of another, it no longer counts. */
-    class Named(val filament: String, private val spool: String) { fun fits(s: Slot) = s.present && spool == mark(s) }
+    /** An empty [filament] is a name that was taken away at [at], which the other phones have to hear too. */
+    class Named(val filament: String, val spool: String, val at: Long = 0) { fun fits(s: Slot) = s.present && filament.isNotEmpty() && spool == mark(s) }
     val named by lazy { MutableStateFlow(readNamed()) }
-    private fun readNamed() = prefs.all.filterKeys { it.startsWith(AT) }.mapNotNull { (k, v) -> runCatching { JSONObject(v as String).let { k.removePrefix(AT) to Named(it.getString("filament"), it.getString("spool")) } }.getOrNull() }.toMap()
+    private fun readNamed() = prefs.all.filterKeys { it.startsWith(AT) }.mapNotNull { (k, v) -> runCatching { JSONObject(v as String).let { k.removePrefix(AT) to Named(it.getString("filament"), it.getString("spool"), it.optLong(Shared.AT)) } }.getOrNull() }.toMap()
     fun nameOf(id: String, n: Int, s: Slot?, all: Map<String, Named> = named.value) = s?.let { x -> all["$id|$n"]?.takeIf { it.fits(x) }?.filament }
     fun name(id: String, n: Int, s: Slot, filament: String?) {
-        prefs.edit().apply { if (filament == null) remove("$AT$id|$n") else putString("$AT$id|$n", JSONObject().put("filament", filament).put("spool", mark(s)).toString()) }.apply()
-        named.value = if (filament == null) named.value - "$id|$n" else named.value + ("$id|$n" to Named(filament, mark(s)))
+        val was = named.value["$id|$n"]; if (was?.filament.orEmpty() == filament.orEmpty() && (filament == null || was?.spool == mark(s))) return
+        put(id, n, Named(filament.orEmpty(), mark(s), Shared.now(was?.at ?: 0))); changes.value++
+    }
+    private fun put(id: String, n: Int, x: Named) {
+        prefs.edit().putString("$AT$id|$n", JSONObject().put("filament", x.filament).put("spool", x.spool).put(Shared.AT, x.at).toString()).apply()
+        named.value = named.value + ("$id|$n" to x)
+    }
+    /** Counts what [Shared] should hear of. */
+    val changes = MutableStateFlow(0)
+
+    /** The presets for the printer [id]: those linked to it, and any for a U1 that aren't linked yet. */
+    private fun of(id: String, u1: Boolean, from: List<PresetBundle>) = from.filter { b -> printerOf(b.name)?.let { it == id } ?: (u1 && b.printer.optString("inherits").startsWith("Snapmaker U1 (")) }
+    private fun text(b: PresetBundle) = Backup.clean(JSONObject(b.toString())).toString()
+    /** When these presets were imported and what they were, kept so that they needn't be read each time. */
+    private fun export(b: PresetBundle): JSONObject = prefs.getString("export of ${b.name}", null)?.let { runCatching { JSONObject(it) }.getOrNull() } // From before this was kept, the fuller of two exports counts: its number of filaments stands in for the time.
+        ?: JSONObject().put("hash", Shared.hash(text(b))).put(Shared.AT, b.custom.size).also { exported(b.name, it) }
+    private fun exported(name: String, x: JSONObject) = prefs.edit().putString("export of $name", x.toString()).apply()
+    /** The presets [name] as the other phones get them, without anything Orca kept to sign in with. */
+    fun body(name: String) = bundles.value.find { it.name == name }?.let(::text)
+
+    /** This phone's part of [Shared] for the printer [id]. */
+    fun shared(id: String, u1: Boolean): JSONObject {
+        val o = JSONObject()
+        if (u1) o.put("nozzles", JSONObject().apply { named.value.forEach { (k, x) -> if (k.substringBeforeLast('|') == id) put(k.substringAfterLast('|'), JSONObject().put("filament", x.filament).put("spool", x.spool).put(Shared.AT, x.at)) } })
+        val mine = of(id, u1, bundles.value).map { it.name }; val names = bundles.value.map { it.name }.sortedByDescending { it.length }; val spools = mine.associateWith { JSONObject() }; val all = prefs.all
+        for ((k, v) in all) if (k.startsWith(SPOOL) && v is String) { val rest = k.removePrefix(SPOOL); val b = names.find { rest.startsWith("$it ") } ?: continue; spools[b]?.put(rest.removePrefix("$b "), JSONObject().put("filament", v).put(Shared.AT, (all["when $k"] as? String)?.toLongOrNull() ?: 0)) }
+        return o.put("spools", JSONObject().apply { spools.forEach { (b, x) -> if (x.length() > 0) put(b, x) } }).put("exports", JSONObject().apply { of(id, u1, own()).forEach { put(it.name, export(it)) } })
+    }
+    /** Takes over what is newer in [all]. Something changed here in the meantime stays. */
+    fun take(id: String, u1: Boolean, all: JSONObject) {
+        if (u1) all.optJSONObject("nozzles")?.let { o -> for (k in o.keys()) { val n = k.toIntOrNull() ?: continue; val x = o.optJSONObject(k) ?: continue; val was = named.value["$id|$n"]
+            if (was == null || x.optLong(Shared.AT) >= was.at && (x.str("filament") != was.filament || x.str("spool") != was.spool || x.optLong(Shared.AT) != was.at)) put(id, n, Named(x.str("filament"), x.str("spool"), x.optLong(Shared.AT))) } }
+        val mine = of(id, u1, bundles.value).map { it.name }.toSet(); val edit = prefs.edit(); var any = false
+        all.optJSONObject("spools")?.let { o -> for (b in o.keys()) if (b in mine) { val l = o.optJSONObject(b) ?: continue
+            for (k in l.keys()) { val x = l.optJSONObject(k) ?: continue; val key = "$SPOOL$b $k"; val at = x.optLong(Shared.AT); val f = x.str("filament"); val was = prefs.getString("when $key", null)?.toLongOrNull() ?: 0
+                if (f.isNotEmpty() && at >= was && (at != was || prefs.getString(key, null) != f)) { edit.putString(key, f).putString("when $key", "$at"); any = true } } } }
+        if (any) edit.apply()
+    }
+    private val refused = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** Keeps the presets [name] that another phone imported for the printer [id]. False when they are no good, or there is something of that name for another printer. */
+    fun receive(id: String, name: String, text: String, x: JSONObject): Boolean {
+        if (Shared.hash(text) != x.str("hash") || x.str("hash") in refused || printerOf(name).let { it != null && it != id }) return false
+        val b = runCatching { PresetBundle(JSONObject(text)).also { check(it.name == name); check(SliceProfile(resolver.flatten(it, it.processNames.first(), it.filamentNames.first()).json.toString()).trouble == null) } }.getOrNull() ?: return false.also { refused += x.str("hash") }
+        if ((prefs.getString("export of $name", null)?.let { runCatching { JSONObject(it).optLong(Shared.AT) }.getOrNull() } ?: 0) > x.optLong(Shared.AT)) return false
+        val file = File(dir, Uri.encode(name) + ".json"); runCatching { if (file.exists()) file.copyTo(File(dir, file.name + ".old"), true) }
+        val new = File(dir, "new"); if (!runCatching { new.writeText(text); new.renameTo(file) }.getOrDefault(false)) return false
+        exported(b.name, x); link(name, id); bundles.value = load(); choice.value = last(choice.value?.printer ?: prefs.getString("printer", null))
+        return true
     }
     /** The presets whose filaments go with a U1's nozzle of this [size], the ones in use first. Null when there are none for a U1. */
     fun forU1(id: String, size: Double?): PresetBundle? = bundles.value.filter { it.printer.optString("inherits").startsWith("Snapmaker U1 (") }.let { all ->
@@ -341,8 +388,8 @@ class PresetStore(private val ctx: Context) {
     }
     /** Which of the printers in [Repo] these presets are for, once that is known. */
     fun printerOf(preset: String) = prefs.getString("printer of $preset", null)
-    fun link(preset: String, id: String) = prefs.edit().putString("printer of $preset", id).apply()
-    fun remember(printer: String, s: Slot, filament: String) = prefs.edit().apply { SpoolMatch.keys(s).forEach { putString("spool of $printer $it", filament) } }.apply()
+    fun link(preset: String, id: String) { if (printerOf(preset) != id) { prefs.edit().putString("printer of $preset", id).apply(); changes.value++ } }
+    fun remember(printer: String, s: Slot, filament: String) = prefs.edit().apply { SpoolMatch.keys(s).forEach { val k = "$SPOOL$printer $it"; if (prefs.getString(k, null) != filament) { putString(k, filament); putString("when $k", "${Shared.now(prefs.getString("when $k", null)?.toLongOrNull() ?: 0)}"); changes.value++ } } }.apply()
     private val dir = File(ctx.filesDir, "slicing").apply { mkdirs() }
     private val prefs = ctx.getSharedPreferences("slicing", Context.MODE_PRIVATE)
     private val resolver by lazy {
@@ -363,8 +410,10 @@ class PresetStore(private val ctx: Context) {
         val b = (ctx.contentResolver.openInputStream(uri) ?: throw PresetTrouble("Couldn't open the file.")).use(PresetBundle::read)
         val pair = Choice(b.name, b.processNames.first(), b.filamentNames.first())
         SliceProfile(resolver.flatten(b, pair.process, pair.filament).json.toString()).trouble?.let { throw PresetTrouble(it) }
+        val before = runCatching { JSONObject(prefs.getString("export of ${b.name}", null)!!).optLong(Shared.AT) }.getOrDefault(0)
         val f = File(dir, Uri.encode(b.name) + ".json"); val new = File(dir, "new"); new.writeText(b.toString())
         if (!new.renameTo(f)) throw PresetTrouble("Couldn't save the presets on this phone.")
+        exported(b.name, JSONObject().put("hash", Shared.hash(text(b))).put(Shared.AT, Shared.now(before))); changes.value++
         bundles.value = load(); choose(last(b.name)!!)
         return b.name
     }
@@ -374,7 +423,7 @@ class PresetStore(private val ctx: Context) {
         val files = presets.associateBy { Uri.encode(it.name) + ".json" }
         files.forEach { (name, b) -> val new = File(dir, "new"); new.writeText(b.toString()); if (!new.renameTo(File(dir, name))) throw java.io.IOException("the phone may be full") }
         dir.listFiles().orEmpty().forEach { if (it.name !in files) it.delete() }
-        with(Backup) { prefs.replace(all) }; named.value = readNamed(); bundles.value = load(); choice.value = last(prefs.getString("printer", null))
+        with(Backup) { prefs.replace(all) }; named.value = readNamed(); changes.value++; bundles.value = load(); choice.value = last(prefs.getString("printer", null))
     }
     fun last(printer: String?): Choice? {
         val b = bundles.value.find { it.name == printer } ?: bundles.value.firstOrNull() ?: return null
@@ -389,7 +438,7 @@ class PresetStore(private val ctx: Context) {
     fun flatten(c: Choice, filaments: List<String> = listOf(c.filament), heads: Heads? = null): Flat = resolver.flatten(bundles.value.find { it.name == c.printer } ?: throw PresetTrouble("That printer isn't here any more."), c.process, filaments, heads).also { f -> if (c.plate in plates(f.json)) f.json.put("curr_bed_type", c.plate) }
 
     companion object {
-        private const val AT = "loaded at "
+        private const val AT = "loaded at "; private const val SPOOL = "spool of "
         private fun mark(s: Slot) = listOf(s.type, s.kind, s.vendor, s.color ?: "", s.spool).joinToString("|").uppercase()
         /** Orca's plates, and the setting that holds each one's temperature. */
         val PLATES = linkedMapOf("Textured PEI Plate" to "textured_plate_temp", "High Temp Plate" to "hot_plate_temp", "Cool Plate" to "cool_plate_temp", "Textured Cool Plate" to "textured_cool_plate_temp", "Engineering Plate" to "eng_plate_temp", "Supertack Plate" to "supertack_plate_temp")

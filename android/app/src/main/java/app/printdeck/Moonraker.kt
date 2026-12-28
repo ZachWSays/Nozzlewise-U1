@@ -73,6 +73,10 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     private suspend fun post(path: String, vararg q: Pair<String, String>, body: JSONObject = JSONObject(), slow: Boolean = false) =
         call(Request.Builder().url(url(path, *q)).post(body.toString().toRequestBody(JSON)), slow)
 
+    /** Moonraker's own storage on the printer, where [Shared] is kept. Null when there is nothing under [key] yet. */
+    suspend fun kept(key: String): JSONObject? = try { get("/server/database/item", "namespace" to Shared.SPACE, "key" to key).getJSONObject("result").optJSONObject("value") } catch (e: ApiError) { if (e.code == 404) null else throw e }
+    suspend fun keep(key: String, value: JSONObject) { post("/server/database/item", body = JSONObject().put("namespace", Shared.SPACE).put("key", key).put("value", value)) }
+
     /** One full reading of the printer. */
     suspend fun poll(): Snapshot {
         val names = objects ?: try {
@@ -194,6 +198,15 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
         if (poll().busy) return "Another print is running."
         gcode(all.sorted().let { l -> l.joinToString("") { "SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=$it MAP_EXTRUDER=$it\n" } + "SET_PRINT_USED_EXTRUDERS EXTRUDERS=${l.joinToString(",")}" })
         val map = poll().spools?.map; return all.sorted().find { map?.getOrNull(it) != it }?.let { "The printer didn't accept nozzle ${it + 1}." }
+    }
+
+    /** Sets what the U1 does before the next print, and reads it back. [used] are the nozzles to tune the flow of. Returns what went wrong. */
+    suspend fun prepare(p: Prelude, used: Set<Int>?): String? {
+        val now = poll(); if (now.busy) return "Another print is running."
+        val set = now.prelude ?: return "The printer didn't say how it's set. Try again."
+        gcode(p.script(used, used.orEmpty().any { it in set.spared }))
+        val new = poll().prelude
+        return if (new?.now == p && (!p.flow || used.orEmpty().all { it in new.used && it !in new.spared })) null else "The printer didn't take the settings for before the print. Try again."
     }
 
     /**

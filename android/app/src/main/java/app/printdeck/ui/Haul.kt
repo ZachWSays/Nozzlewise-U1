@@ -79,8 +79,8 @@ private fun TickDialog(title: String, rows: List<Line>, working: Boolean, filled
 }
 
 @Composable
-private fun Tick(name: String, about: String?, on: Boolean, change: () -> Unit) = Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox) { change() }.padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-    Checkbox(on, null)
+internal fun Tick(name: String, about: String?, on: Boolean, can: Boolean = true, change: () -> Unit) = Row(Modifier.fillMaxWidth().toggleable(on, can, role = Role.Checkbox) { change() }.padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Checkbox(on, null, enabled = can)
     Column(Modifier.weight(1f)) {
         Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         about?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }

@@ -50,6 +50,7 @@ import app.printdeck.Filaments
 import app.printdeck.Printer
 import app.printdeck.PrinterState
 import app.printdeck.Tint
+import app.printdeck.Shared
 import app.printdeck.repo
 
 /** A cardboard spool with this colour wound on it; grey when the colour isn't known. */
@@ -111,7 +112,7 @@ private val COMMON = listOf("PLA", "Silk PLA", "PLA-CF", "PETG", "PCTG", "ABS", 
 @Composable
 fun LoadedMenu(s: PrinterState, close: () -> Unit) = OnBox {
     val repo = LocalContext.current.repo; val p = s.printer
-    fun set(f: (Printer) -> Printer) { repo.state(p.id)?.printer?.let { repo.edit(f(it)) } }
+    fun set(f: (Printer) -> Printer) { repo.state(p.id)?.printer?.let { was -> f(was).takeIf { it != was }?.let { repo.edit(it.copy(loadedAt = Shared.now(was.loadedAt))) } } }
     var typing by remember { mutableStateOf(p.loaded.isNotEmpty() && p.loaded !in COMMON) }; var other by remember { mutableStateOf(p.loaded.takeIf { it !in COMMON }.orEmpty()) }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 20.dp), Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {

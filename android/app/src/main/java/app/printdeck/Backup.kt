@@ -15,7 +15,7 @@ object Backup {
         .put("printers", JSONArray(printers.map { it.copy(apiKey = "").toJson() })).put("settings", clean(settings.toString().let(::JSONObject).apply { remove("goveeKey") })).put("look", look.toJson())
         .put("slicing", JSONObject().apply { slicing.forEach { (k, v) -> if (v is String || v is Boolean || v is Int) put(k, v) } }).put("presets", JSONArray(bundles.map(::clean)))
 
-    private fun clean(o: JSONObject): JSONObject = JSONObject().apply { for (k in o.keys()) if (!SECRET.matches(k)) put(k, clean(o.get(k))) }
+    fun clean(o: JSONObject): JSONObject = JSONObject().apply { for (k in o.keys()) if (!SECRET.matches(k)) put(k, clean(o.get(k))) }
     private fun clean(v: Any): Any = when (v) { is JSONObject -> clean(v); is JSONArray -> JSONArray().apply { for (i in 0 until v.length()) put(clean(v.get(i))) }; else -> v }
 
     class Saved(val version: String, val at: Long, val printers: List<Printer>, val settings: JSONObject, val look: Look, val slicing: Map<String, Any>, val presets: List<PresetBundle>)

@@ -25,13 +25,15 @@ data class Printer(
     val highFlow: Set<Int> = emptySet(), val hardened: Set<Int> = emptySet(),
     /** Which Tailscale Nozzlewise put on the U1, or [RemoteAccess.FIRMWARE] when it belongs to the firmware. Empty when that was before 0.9.4. */
     val tail: String = "",
+    /** When the person last changed [loaded], for [Shared]. */
+    val loadedAt: Long = 0,
 ) {
     val base get() = "http://$host:$port"
     /** The web interface and webcams live on port 80 unless Moonraker itself was found there. */
     val web get() = "http://$host"
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("host", host).put("port", port)
-        .put("apiKey", apiKey).put("watchCamera", watchCamera).put("autoPause", autoPause).put("camera", camera).put("plug", plug?.toJson()).put("loaded", loaded).put("loadedColour", loadedColour).put("care", JSONArray(care.map { it.toJson() })).put("layout", JSONObject().apply { layout.forEach { (k, v) -> put(k, JSONArray(v)) } }).apply { if (serial.isNotEmpty()) put("serial", serial); if (places.isNotEmpty()) put("places", JSONArray(places)); if (away.isNotEmpty()) put("away", away); if (tail.isNotEmpty()) put("tail", tail); if (highFlow.isNotEmpty()) put("highFlow", JSONArray(highFlow.sorted())); if (hardened.isNotEmpty()) put("hardened", JSONArray(hardened.sorted())) }
+        .put("apiKey", apiKey).put("watchCamera", watchCamera).put("autoPause", autoPause).put("camera", camera).put("plug", plug?.toJson()).put("loaded", loaded).put("loadedColour", loadedColour).put("care", JSONArray(care.map { it.toJson() })).put("layout", JSONObject().apply { layout.forEach { (k, v) -> put(k, JSONArray(v)) } }).apply { if (serial.isNotEmpty()) put("serial", serial); if (places.isNotEmpty()) put("places", JSONArray(places)); if (away.isNotEmpty()) put("away", away); if (tail.isNotEmpty()) put("tail", tail); if (loadedAt > 0) put("loadedAt", loadedAt); if (highFlow.isNotEmpty()) put("highFlow", JSONArray(highFlow.sorted())); if (hardened.isNotEmpty()) put("hardened", JSONArray(hardened.sorted())) }
 
     companion object {
         private fun numbers(o: JSONObject, key: String) = o.optJSONArray(key).doubles().map { it.toInt() }.toSet()
@@ -39,7 +41,7 @@ data class Printer(
             o.getString("id"), o.getString("name"), o.getString("host"), o.getInt("port"), o.optString("apiKey"),
             o.optBoolean("watchCamera", true), o.optBoolean("autoPause"), o.optString("camera"), Plug.from(o.optJSONObject("plug")), o.optString("loaded"), if (o.isNull("loadedColour")) null else o.optInt("loadedColour"), o.optJSONArray("care")?.objects()?.map(Care::from).orEmpty(),
             o.optJSONObject("layout")?.let { l -> listOf(Arrange.PRINT, Arrange.CONTROL).filter(l::has).associateWith { l.optJSONArray(it).strings() } }.orEmpty(),
-            o.optString("serial"), o.optJSONArray("places")?.strings().orEmpty(), o.optString("away"), numbers(o, "highFlow"), numbers(o, "hardened"), o.optString("tail"),
+            o.optString("serial"), o.optJSONArray("places")?.strings().orEmpty(), o.optString("away"), numbers(o, "highFlow"), numbers(o, "hardened"), o.optString("tail"), o.optLong("loadedAt"),
         )
     }
 }
@@ -211,6 +213,8 @@ data class Snapshot(
     val feeders: Map<Int, Feeder> = emptyMap(),
     /** The U1 is levelling, calibrating or the like, which it doesn't count as printing. */
     val occupied: Boolean = false,
+    /** What the U1 is set to do before the next print. */
+    val prelude: Prelude.State? = null,
 ) {
     val busy get() = phase == Phase.Printing || phase == Phase.Paused
     /** Why toolhead [n] can't be loaded ([load]) or unloaded now, or null when it can. */
@@ -307,6 +311,7 @@ data class Snapshot(
                 s.optJSONObject("print_task_config")?.let(Spools::from),
                 heaters.filter { it.tool != null }.associate { h -> h.tool!! to s.getJSONObject(h.name).let { o -> Fitted(o.num("nozzle_diameter"), o.str("nozzle_volume_type").takeIf(String::isNotEmpty)?.let { it == Fitted.HIGH }) } },
                 Feeder.all(s), s.optJSONObject("machine_state_manager")?.opt("main_state")?.toString().let { it != null && it.substringAfterLast('.') !in setOf("0", "1", "IDLE", "PRINTING", "null", "") },
+                s.optJSONObject("print_task_config")?.let(Prelude::from),
             )
         }
 

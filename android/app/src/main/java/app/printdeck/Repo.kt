@@ -464,9 +464,10 @@ class Repo(private val ctx: Context) {
 
     /**
      * Starts a file after one last look at the spools, which may have changed since the dialog opened. [anyway] skips that.
+     * [prelude] is for a U1, with the nozzles to [tune] the flow of.
      * [known] and [nozzles] are for a file sliced here: what it needs, and the only nozzles it may use on a printer with several.
      */
-    fun startPrint(id: String, file: String, anyway: Boolean, known: Meta? = null, nozzles: Set<Int>? = null) = scope.launch {
+    fun startPrint(id: String, file: String, anyway: Boolean, known: Meta? = null, nozzles: Set<Int>? = null, prelude: Prelude? = null, tune: Set<Int>? = null) = scope.launch {
         val c = client(id) ?: return@launch
         try {
             if (!anyway) {
@@ -475,11 +476,15 @@ class Repo(private val ctx: Context) {
                 accepted.remove(id)
             } else accepted[id] = file
             if (nozzles != null) c.useNozzles(nozzles)?.let { messages.tryEmit("Not started. $it"); wake(); return@launch }
+            if (prelude != null) c.prepare(prelude, tune)?.let { messages.tryEmit("Not started. $it"); wake(); return@launch }
             c.start(file)
             messages.tryEmit("Print started")
         } catch (e: CancellationException) { throw e } catch (e: Exception) { messages.tryEmit(if (Moonraker.isTimeout(e)) "Still waiting on the printer" else explain(e)) }
         wake()
     }
+
+    /** What was ticked before the last print, for the next one. */
+    var prelude: Prelude get() = Prelude.read(prefs.getString("prelude", null)); set(v) = prefs.edit().putString("prelude", v.saved).apply()
 
     /** Asks a printer what is loaded right now. Returns why it couldn't, or null. */
     suspend fun readSpools(id: String): String? {
@@ -562,6 +567,13 @@ class Repo(private val ctx: Context) {
 
     private fun set(id: String, f: (PrinterState) -> PrinterState) = printers.update { l -> l.map { if (it.printer.id == id) f(it) else it } }
 
+    /** Evens out with the printer what the phones know of its filament. Whatever goes wrong is tried again later, and nothing is said of it. */
+    suspend fun share(id: String) {
+        if (BuildConfig.U1) return // for the owner's own app until they say otherwise
+        val s = state(id) ?: return; val c = client(id) ?: return; val store = ctx.presets; if (s.snap == null) return
+        try { withTimeoutOrNull(30_000) { even(c, store, s.printer, s.isU1, s.tellsLoaded && !s.isU1) { all -> state(id)?.printer?.let { p -> Shared.loaded(p, all) }?.let(::edit) } } } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+    }
+
     /** Asks how long the printer has printed, and says which jobs around it are due. */
     suspend fun countHours(id: String) {
         val h = try { client(id)?.totals()?.seconds?.div(3600) ?: return } catch (e: CancellationException) { throw e } catch (e: Exception) { return }
@@ -579,7 +591,7 @@ class Repo(private val ctx: Context) {
             var camsFor: Moonraker? = null
             var camsAt = 0L; var weighed = emptySet<Int>(); var weighedAt = 0L
             var historyAt = 0L
-            var hoursAt = 0L; var askedAt = 0L
+            var hoursAt = 0L; var askedAt = 0L; var sharedAt = 0L; var sharedFor: Any? = null; var sharing: Job? = null
             var phase: Phase? = null
             launch { askPlug(id) } // the plug answers long before a printer that is off has been given up on
             while (isActive) {
@@ -610,6 +622,8 @@ class Repo(private val ctx: Context) {
                             val on = if (p.spoolman) snap.spools?.slots.orEmpty().filter { it.present && it.spool > 0 }.map { it.spool }.toSet() else emptySet()
                             if (on != weighed || on.isNotEmpty() && clock - weighedAt > 60_000) { weighed = on; weighedAt = clock; launch { weigh(id) } }
                         }
+                        val told = ctx.presets.changes.value to state(id)?.printer?.loadedAt
+                        if (sharing?.isActive != true && snap.phase != Phase.Starting && snap.phase != Phase.Down && (sharedAt == 0L || told != sharedFor || clock - sharedAt > (if (visible.value) 20_000 else 600_000))) { sharedAt = clock; sharedFor = told; sharing = launch { share(id) } }
                         // Snapmaker's own camera service goes to sleep a while after it was last asked for pictures.
                         if ((visible.value || snap.phase == Phase.Printing && settings.value.watch) && clock - wokeAt > (if (BuildConfig.U1 && visible.value) 12_000 else 60_000)) state(id)?.webcam?.let { wokeAt = clock; c.wakeCamera(it) }
                         // At home again after using remote access, or that was only a short break: the direct way is better.
@@ -852,6 +866,19 @@ class Repo(private val ctx: Context) {
     }
 
     companion object {
+        /** [Shared] for one phone and one printer: reads what the printer has, takes over what is newer there, and writes back what is newer here. */
+        suspend fun even(c: Moonraker, store: PresetStore, p: Printer, u1: Boolean, tellsLoaded: Boolean, load: (JSONObject) -> Unit) {
+            val theirs = c.kept(Shared.KEY) ?: JSONObject(); if (!Shared.readable(theirs)) return
+            val mine = withContext(Dispatchers.IO) { Shared.of(p, tellsLoaded, store.shared(p.id, u1)) }; val all = Shared.merge(mine, theirs)
+            fun exports(o: JSONObject) = o.optJSONObject("exports") ?: JSONObject()
+            for (n in exports(all).keys()) {
+                val x = exports(all).optJSONObject(n) ?: continue; val h = x.str("hash")
+                if (h != exports(mine).optJSONObject(n)?.str("hash")) c.kept(Shared.bodyKey(n))?.str("text")?.let { t -> withContext(Dispatchers.IO) { store.receive(p.id, n, t, x) } }
+                else if (h != exports(theirs).optJSONObject(n)?.str("hash")) store.body(n)?.takeIf { Shared.hash(it) == h }?.let { c.keep(Shared.bodyKey(n), JSONObject().put("text", it)) }
+            }
+            store.take(p.id, u1, all); if (tellsLoaded) load(all)
+            if (!Shared.same(all, theirs)) c.keep(Shared.KEY, all)
+        }
         private const val CAMERA_EVERY = 20_000L; private const val SEEK = 120_000L
         /** Friendlier names for the network names these printers use. Anything can be renamed in the app. */
         private val NAMES = mapOf("lava" to "Snapmaker U1") + KNOWN
