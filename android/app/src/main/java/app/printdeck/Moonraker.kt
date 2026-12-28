@@ -93,6 +93,7 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
         }
         val want = JSONObject()
         names.filter { n -> n in WANTED || WANTED_PREFIX.any { n.startsWith(it) } || Light.isLight(n) || AirFilter.isFilter(n) }.forEach { want.put(it, JSONObject.NULL) }
+        if (isU1) Tuning.WANTED.forEach { (n, l) -> if (n in names) want.put(n, org.json.JSONArray(l)) }
         val s = try {
             post("/printer/objects/query", body = JSONObject().put("objects", want)).getJSONObject("result").getJSONObject("status")
         } catch (e: ApiError) {
@@ -291,6 +292,39 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
         }
     }
 
+    /**
+     * Runs [script] to its end, however long that takes, and answers with what the printer said meanwhile. When the phone loses touch, the printer
+     * carries on: then this waits behind it with a command that does nothing (M400) and reads in the console how it went. Nothing is sent twice.
+     */
+    suspend fun act(script: String): List<String> {
+        val from = said(1).lastOrNull()?.time ?: 0.0
+        try { gcode(script) } catch (e: ApiError) { throw e } catch (e: Unauthorized) { throw e } catch (e: IOException) {
+            val until = System.nanoTime() + 45 * 60_000_000_000L
+            while (true) {
+                kotlinx.coroutines.delay(3_000); if (System.nanoTime() > until) throw e
+                try { poll().let { if (it.phase == Phase.Down || it.phase == Phase.Starting) throw ApiError(0, "The printer stopped. ${it.message}".trim()) }; gcode("M400"); break } catch (x: ApiError) { throw x } catch (x: Unauthorized) { throw x } catch (x: IOException) { }
+            }
+            val all = said(1000); val lines = all.filter { it.time > from }
+            // When the console has scrolled past everything from before, the command itself may be gone from it too.
+            if ((from == 0.0 || lines.size < all.size) && lines.none { it.command && it.text.trim() == script.trim() }) throw ApiError(0, "The printer didn't hear it. Try again.")
+            lines.firstOrNull { !it.command && it.text.startsWith("!!") }?.let { throw ApiError(0, readable(it.text.removePrefix("!!"))) }
+        }
+        return said(1000).filter { it.time > from && !it.command }.map { it.text }
+    }
+    /** One of the U1's own calls for what can't wait in line behind a running command. */
+    suspend fun press(path: String) { val r = post("/printer/$path").optJSONObject("result"); if (r?.str("state") == "error") throw ApiError(400, r.str("message").ifBlank { "The printer refused that" }) }
+
+    /** Ends a calibration that the printer is still in, such as one from before the app was closed. */
+    suspend fun endCalibration() {
+        when (poll().tuning?.running) {
+            Calibration.Level -> press("bed_mesh/abort_probe_mesh")
+            Calibration.Offsets -> { press("extruder_offset_calibration/probe_abort"); act("EXTRUDER_OFFSET_ACTION_EXIT") }
+            Calibration.Screws -> { press("auto_screws_tilt_adjust/abort_screws_adjust"); act("AUTO_SCREWS_TILT_ADJUST_EXIT") }
+            Calibration.Home -> act("EXIT_HOMING_ORIGIN_CALIBRATION")
+            else -> {}
+        }
+    }
+
     fun currentMeta() = meta
     suspend fun metadata(file: String) = Meta.from(get("/server/files/metadata", "filename" to file).getJSONObject("result"), file)
     suspend fun files() = get("/server/files/list", "root" to "gcodes").getJSONArray("result").objects()
@@ -353,7 +387,8 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     var asks = false; private set
     private var asked: Prompt? = null
     suspend fun prompt(): Prompt? = Prompt.read(console(), asked).also { asked = it }
-    suspend fun console() = get("/server/gcode_store", "count" to "150").getJSONObject("result").getJSONArray("gcode_store").objects()
+    suspend fun console() = said(150)
+    private suspend fun said(many: Int) = get("/server/gcode_store", "count" to "$many").getJSONObject("result").getJSONArray("gcode_store").objects()
         .map { ConsoleLine(it.str("message"), it.str("type") == "command", it.num("time")) }
 
     suspend fun webcams(): List<Webcam> {
@@ -430,7 +465,10 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
         private val WANTED_PREFIX = listOf("heater_generic ", "filament_switch_sensor ", "filament_motion_sensor ", "filament_feed ")
 
         /** Klipper wraps G-code errors in a Python dict; show only its message. */
-        fun readable(m: String) = (Regex("""['"]message['"]:\s*(['"])(.*?)\1\s*[,}]""").find(m)?.groupValues?.get(2) ?: m).replace("\\n", "\n").trim()
+        fun readable(m: String) = coded(m) ?: (Regex("""['"]message['"]:\s*(['"])(.*?)\1\s*[,}]""").find(m)?.groupValues?.get(2) ?: m).replace("\\n", "\n").trim()
+
+        /** The U1 packs many of its errors in a line of its own: {"coded": "0003-0530-0000-0011", "msg":"The plate has not been removed"}. */
+        private fun coded(m: String) = if ("\"coded\"" !in m && "\\\"coded" !in m) null else Regex("""\\?"msg\\?"\s*:\s*\\?"(.*?)\\?"\s*[,}]""").find(m)?.groupValues?.get(1)?.trim()?.ifEmpty { null }?.replaceFirstChar { it.uppercase() }
 
         fun isTimeout(e: Throwable) = e is SocketTimeoutException
     }

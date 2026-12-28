@@ -22,8 +22,8 @@ android {
         applicationId = if (u1) "app.nozzlewise.u1" else "app.printdeck"
         minSdk = 26
         targetSdk = 36
-        versionCode = if (u1) 10 else 54
-        versionName = if (u1) "0.9.9" else "2.1.17"
+        versionCode = if (u1) 11 else 56
+        versionName = if (u1) "0.9.10" else "2.1.19"
         manifestPlaceholders["label"] = if (u1) "Nozzlewise for U1" else "Nozzlewise"
         buildConfigField("boolean", "U1", "$u1")
         buildConfigField("boolean", "TEST_SERVER", "${hasProperty("abis")}") // lets emulator builds join a simulated tailnet

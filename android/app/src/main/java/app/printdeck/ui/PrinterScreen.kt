@@ -123,7 +123,7 @@ private enum class Ask { Stop, Cancel, Restart }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PrinterScreen(s: PrinterState, snack: SnackbarHostState, back: () -> Unit, edit: () -> Unit, web: () -> Unit, history: () -> Unit = {}, care: () -> Unit = {}, startTab: Int = 0) {
+fun PrinterScreen(s: PrinterState, snack: SnackbarHostState, back: () -> Unit, edit: () -> Unit, web: () -> Unit, history: () -> Unit = {}, care: () -> Unit = {}, startTab: Int = 0, calibrate: () -> Unit = {}) {
     val repo = LocalContext.current.repo
     val id = s.printer.id
     var tab by rememberSaveable { mutableIntStateOf(startTab) }
@@ -148,6 +148,7 @@ fun PrinterScreen(s: PrinterState, snack: SnackbarHostState, back: () -> Unit, e
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text("Print history") }, { menu = false; history() })
                     DropdownMenuItem({ Text("Maintenance") }, { menu = false; care() })
+                    if (s.isU1 && s.link == Link.Online) DropdownMenuItem({ Text("Calibration") }, { menu = false; calibrate() })
                     DropdownMenuItem({ Text("Printer settings") }, { menu = false; edit() })
                     if (s.link == Link.Online) DropdownMenuItem({ Text("Check for updates") }, { menu = false; checking = true })
                     DropdownMenuItem({ Text("Open full web interface") }, { menu = false; web() })
@@ -183,7 +184,7 @@ fun PrinterScreen(s: PrinterState, snack: SnackbarHostState, back: () -> Unit, e
                 fun keep(l: List<Section>?) { repo.state(id)?.printer?.let { p -> repo.edit(p.copy(layout = if (l == null) p.layout - page else p.layout + (page to Arrange.words(p.layout[page], l)))) } }
                 key(page) { Arranging(Arrange.parts(page, s), m, ::keep, { keep(null) }.takeIf { page in s.printer.layout }) { moving = false } }
             }
-            tab == 0 -> PrintTab(s, n, m, care, { ask = Ask.Cancel }) { tab = 2 }
+            tab == 0 -> PrintTab(s, n, m, care, calibrate, { ask = Ask.Cancel }) { tab = 2 }
             tab == 1 -> ControlTab(s, n, m)
             tab == 2 -> FilesTab(s, n, m) { tab = 0 }
             else -> ConsoleTab(s, m)
@@ -227,7 +228,7 @@ private fun NeedsKey(s: PrinterState, m: Modifier) {
 // region Print
 
 @Composable
-private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit, cancel: () -> Unit, files: () -> Unit) {
+private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit, calibrate: () -> Unit, cancel: () -> Unit, files: () -> Unit) {
     val repo = LocalContext.current.repo
     val id = s.printer.id
     var full by rememberSaveable { mutableStateOf(false) }
@@ -241,6 +242,7 @@ private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit
             if (n.phase == Phase.Down) Primary("Restart Klipper") { repo.command(id, "Restarting") { firmwareRestart() } }
         }
         else if (n.faults.isNotEmpty()) Trouble("The printer reports a problem", n.faults.joinToString("\n") { it.message }) {}
+        CalibrationNote(s, calibrate)
         Boxes(Arrange.parts(Arrange.PRINT, s)) { part -> when (part.substringBefore(' ')) {
             "camera" -> {
                 val frame = Modifier.fillMaxWidth().aspectRatio(if (cam?.screen == true) 1.5f else 16f / 9).clip(corner())

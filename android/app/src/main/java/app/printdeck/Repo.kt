@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -137,6 +138,8 @@ class Repo(private val ctx: Context) {
     private val notifier = Notifier(ctx)
     /** Toolheads that this phone is having loaded or unloaded, and how the last try of each went if it went wrong. By printer and number. */
     val feeding = MutableStateFlow<Set<Pair<String, Int>>>(emptySet()); val feedTrouble = MutableStateFlow<Map<Pair<String, Int>, String>>(emptyMap())
+    /** The calibration that this phone runs on a printer, or ran last until its result is tapped away; and the printers where one is running. */
+    val calibrators = MutableStateFlow<Map<String, Calibrator>>(emptyMap()); val calibrating = MutableStateFlow<Set<String>>(emptySet())
     /** What waits for a person, shown in the middle of the screen. */
     val alerts = Alerts(prefs.getString("alerts", null)) { prefs.edit().putString("alerts", it).apply() }
     private val clients = HashMap<String, Moonraker>()
@@ -182,7 +185,7 @@ class Repo(private val ctx: Context) {
         Widget.follow(ctx, scope, printers, look, checked)
         printers.value.forEach { startLoop(it.printer.id) }
         // The background service, and with it the watching notification, runs only while there is a print to watch.
-        scope.launch { combine(printers, settings, feeding) { _, s, f -> s.watch && printing() || f.isNotEmpty() }.distinctUntilChanged().drop(1).collectLatest { on ->
+        scope.launch { combine(printers, settings, feeding, calibrating) { _, s, f, k -> s.watch && printing() || f.isNotEmpty() || k.isNotEmpty() }.distinctUntilChanged().drop(1).collectLatest { on ->
             if (!on) { delay(1_500); withTimeoutOrNull(15_000) { telling.first { it == 0 } } } // let the last alert and its photo go out first
             WatchService.sync(ctx, this@Repo)
         } }
@@ -469,6 +472,7 @@ class Repo(private val ctx: Context) {
      */
     fun startPrint(id: String, file: String, anyway: Boolean, known: Meta? = null, nozzles: Set<Int>? = null, prelude: Prelude? = null, tune: Set<Int>? = null) = scope.launch {
         val c = client(id) ?: return@launch
+        if (id in calibrating.value) { messages.tryEmit("Not started. The printer is still calibrating."); return@launch }
         try {
             if (!anyway) {
                 val meta = known ?: runCatching { c.metadata(file) }.getOrNull()
@@ -548,6 +552,25 @@ class Repo(private val ctx: Context) {
         }
     }
 
+    /** Only ever after the person said yes. Goes on when its page is closed. */
+    fun calibrate(id: String, what: Calibration, bed: Int = 60, nozzles: List<Int> = emptyList()) {
+        val c = client(id) ?: return; if (id in calibrating.value) return; cut(id)?.let { messages.tryEmit(it); return }
+        val k = Calibrator(c, what, bed, nozzles); calibrators.update { it + (id to k) }; calibrating.update { it + id }
+        scope.launch {
+            // Someone who has put the phone away hears about it. On the screen the page itself shows it.
+            val told = launch { k.at.map { it.ask }.distinctUntilChanged().collect { a -> val (t, x) = when (a) {
+                is Calibrator.Ask.Wipe -> "Wipe nozzle ${a.nozzle + 1}" to "It's hot. Use the brass brush, then tap in the app."
+                is Calibrator.Ask.PlateOff -> "Take the steel plate off" to "Then tap in the app, and it goes on measuring."
+                Calibrator.Ask.Turn -> "Turn the wheels" to "The corners are measured. The app shows which wheel to turn."
+                null -> return@collect }
+                if (!seen) send(id, Event(Kind.Hands, t, x), null) } }
+            try { val end = k.run(); if (!seen) send(id, Event(Kind.Hands, if (end.good) "${what.title} is done" else if (end.stopped) "${what.title} was stopped" else "${what.title} didn't work", end.text), null) }
+            finally { told.cancel(); calibrating.update { it - id }; wake() }
+        }
+    }
+    /** The result was read. */
+    fun calibrated(id: String) { if (id !in calibrating.value) calibrators.update { it - id } }
+
     /** Notes nozzle [n] as high flow or standard: on the printer where its firmware keeps that, else only here. Returns what went wrong. */
     suspend fun setFlow(id: String, n: Int, high: Boolean): String? {
         val s = state(id) ?: return "That printer isn't in Nozzlewise any more."; fun with(p: Printer) = p.copy(highFlow = if (high) p.highFlow + n else p.highFlow - n)
@@ -559,7 +582,7 @@ class Repo(private val ctx: Context) {
             wake(); why.ifEmpty { null }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
     }
-    fun setHardened(id: String, n: Int, on: Boolean) { state(id)?.printer?.let { p -> edit(p.copy(hardened = if (on) p.hardened + n else p.hardened - n)) } }
+    fun setHardened(id: String, n: Int, on: Boolean) { state(id)?.printer?.let { edit(it.harden(n, on)) } }
 
     fun hold(id: String) { command(id, quiet = true) { pause() }; notifier.clear(id); alerts.drop { it.printer == id && (it.offerPause || it.camera) } }
 
@@ -571,7 +594,10 @@ class Repo(private val ctx: Context) {
     suspend fun share(id: String) {
         if (BuildConfig.U1) return // for the owner's own app until they say otherwise
         val s = state(id) ?: return; val c = client(id) ?: return; val store = ctx.presets; if (s.snap == null) return
-        try { withTimeoutOrNull(30_000) { even(c, store, s.printer, s.isU1, s.tellsLoaded && !s.isU1) { all -> state(id)?.printer?.let { p -> Shared.loaded(p, all) }?.let(::edit) } } } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+        try { withTimeoutOrNull(30_000) { even(c, store, s.printer, s.isU1, s.tellsLoaded && !s.isU1) { all ->
+            if (s.tellsLoaded && !s.isU1) state(id)?.printer?.let { p -> Shared.loaded(p, all) }?.let(::edit)
+            state(id)?.printer?.let { p -> Shared.hardened(p, all) }?.let(::edit)
+        } } } catch (e: CancellationException) { throw e } catch (e: Exception) { }
     }
 
     /** Asks how long the printer has printed, and says which jobs around it are due. */
@@ -622,7 +648,7 @@ class Repo(private val ctx: Context) {
                             val on = if (p.spoolman) snap.spools?.slots.orEmpty().filter { it.present && it.spool > 0 }.map { it.spool }.toSet() else emptySet()
                             if (on != weighed || on.isNotEmpty() && clock - weighedAt > 60_000) { weighed = on; weighedAt = clock; launch { weigh(id) } }
                         }
-                        val told = ctx.presets.changes.value to state(id)?.printer?.loadedAt
+                        val told = state(id)?.printer.let { p -> Triple(ctx.presets.changes.value, p?.loadedAt, p?.hardenedAt) }
                         if (sharing?.isActive != true && snap.phase != Phase.Starting && snap.phase != Phase.Down && (sharedAt == 0L || told != sharedFor || clock - sharedAt > (if (visible.value) 20_000 else 600_000))) { sharedAt = clock; sharedFor = told; sharing = launch { share(id) } }
                         // Snapmaker's own camera service goes to sleep a while after it was last asked for pictures.
                         if ((visible.value || snap.phase == Phase.Printing && settings.value.watch) && clock - wokeAt > (if (BuildConfig.U1 && visible.value) 12_000 else 60_000)) state(id)?.webcam?.let { wokeAt = clock; c.wakeCamera(it) }
@@ -676,6 +702,7 @@ class Repo(private val ctx: Context) {
                 val s = state(id) ?: return@launch
                 val busy = s.snap?.busy == true
                 val pause = when {
+                    id in calibrating.value -> 1_000L
                     feeding.value.any { it.first == id } -> 2_000L
                     visible.value -> if (s.link == Link.Offline || way == null) 4_000L else 1_500L
                     busy -> if (s.snap?.let(FinishShot::closing) == true) 2_500L else 10_000L
@@ -876,7 +903,7 @@ class Repo(private val ctx: Context) {
                 if (h != exports(mine).optJSONObject(n)?.str("hash")) c.kept(Shared.bodyKey(n))?.str("text")?.let { t -> withContext(Dispatchers.IO) { store.receive(p.id, n, t, x) } }
                 else if (h != exports(theirs).optJSONObject(n)?.str("hash")) store.body(n)?.takeIf { Shared.hash(it) == h }?.let { c.keep(Shared.bodyKey(n), JSONObject().put("text", it)) }
             }
-            store.take(p.id, u1, all); if (tellsLoaded) load(all)
+            store.take(p.id, u1, all); load(all)
             if (!Shared.same(all, theirs)) c.keep(Shared.KEY, all)
         }
         private const val CAMERA_EVERY = 20_000L; private const val SEEK = 120_000L

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Vibration
@@ -40,6 +41,7 @@ private val TIPS = listOf(
     "Printers" to listOfNotNull(
         Tip(Icons.Outlined.TouchApp, "Hold a printer in the list", if (BuildConfig.U1) "For updates, print history, maintenance, settings and remote access." else "For updates, print history, maintenance, settings and power."),
         Tip(Icons.Outlined.Palette, if (BuildConfig.U1) "Tap a toolhead" else "Tap a U1 toolhead", "To set its filament, colour, temperature and nozzle, or to load and unload it. With Spoolman on the paxx12 firmware, also to choose its spool."),
+        Tip(Icons.Outlined.Straighten, if (BuildConfig.U1) "Calibrate the printer" else "Calibrate the U1", "In the menu at the top right of its page, or in the list's own menu. The app says which ones run by themselves and which need you."),
         if (BuildConfig.U1) null else Tip(Icons.Outlined.Palette, "Tap Loaded filament", "On the Creator Pro, to say which filament and colour is in it."),
         Tip(Icons.Outlined.Fullscreen, "Tap the video", "For the full screen button. Zoom with two fingers, or tap twice."),
         Tip(Icons.Outlined.Block, "Tap Skip objects during a print", "To leave out one part that failed. The rest keeps printing."),

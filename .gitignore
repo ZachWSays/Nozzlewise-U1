@@ -12,3 +12,10 @@ build-u1/
 .idea/
 .claude/
 .DS_Store
+# The Linux app
+nozzlewise-linux/build/
+nozzlewise-linux/buildSrc/build/
+nozzlewise-linux/buildSrc/.gradle/
+nozzlewise-linux/.gradle/
+nozzlewise-linux/.kotlin/
+nozzlewise-linux/dist/

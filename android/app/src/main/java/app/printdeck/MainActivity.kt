@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.printdeck.ui.AddPrinter
 import app.printdeck.ui.EditPrinter
 import app.printdeck.ui.HistoryScreen
+import app.printdeck.ui.CalibrationScreen
 import app.printdeck.ui.MaintenanceScreen
 import app.printdeck.ui.Home
 import app.printdeck.ui.NoNetwork
@@ -157,9 +158,10 @@ private fun Root(repo: Repo, target: String?, opened: () -> Unit, openPage: (Str
         at == "updates" -> UpdatesScreen(snack, ::back)
         at == "tips" -> TipsScreen(snack, ::back)
         at == "look" -> AppearanceScreen(snack, ::back)
-        s != null && at.startsWith("printer/") -> PrinterScreen(s, snack, ::back, { go("edit/${s.printer.id}") }, { go("web/${s.printer.id}") }, { go("history/${s.printer.id}") }, { go("care/${s.printer.id}") })
+        s != null && at.startsWith("printer/") -> PrinterScreen(s, snack, ::back, { go("edit/${s.printer.id}") }, { go("web/${s.printer.id}") }, { go("history/${s.printer.id}") }, { go("care/${s.printer.id}") }, calibrate = { go("tune/${s.printer.id}") })
         s != null && at.startsWith("history/") -> HistoryScreen(s, snack, ::back)
         s != null && at.startsWith("care/") -> MaintenanceScreen(s, snack, ::back)
+        s != null && at.startsWith("tune/") -> CalibrationScreen(s, snack, ::back)
         s != null && at.startsWith("edit/") -> EditPrinter(s, snack, ::back) { stack = listOf("home") }
         s != null && at.startsWith("web/") -> WebScreen(s.printer, snack, ::back)
         else -> { val hint by repo.hint.collectAsStateWithLifecycle(); val news by updater.news.collectAsStateWithLifecycle(); LifecycleResumeEffect(Unit) { updater.glance(); onPauseOrDispose { } }; Home(printers, tail, searching, settings.watch, snack, { go("printer/$it") }, tabs, { go(if (repo.lan != null) "find" else "add") }, { go("settings") }, { updater.glance(now = true) }, news, { stack = listOf("home", "settings", "updates") }, updater::notNow, ::go, hint, repo::hinted) }

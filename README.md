@@ -54,6 +54,7 @@ The same list is in the app under **Settings**, then **Tips**.
 | Open updates, print history, maintenance or settings | **Hold** the printer in the list |
 | Set a toolhead's filament, colour, temperature or nozzle | **Tap** the toolhead |
 | Choose a toolhead's spool from Spoolman | **Tap** the toolhead, then **Spool** (paxx12's firmware, see [Spoolman](#spoolman)) |
+| Calibrate the printer | The **⋮** menu on its page, or **hold** it in the list, then **Calibration** |
 | Load or unload filament | **Tap** the toolhead, then **Load** or **Unload** (not during a print) |
 | Print a kit with many parts | Download them all in the **3Drop** tab, tap **Choose** and tick the ones for this plate |
 | Turn the 3D view | Drag with **one finger**, with **Look** on |
@@ -81,6 +82,7 @@ The same list is in the app under **Settings**, then **Tips**.
 - Change speed, flow, part fan and nozzle height during a print.
 - Temperatures, homing and moving, the light and its brightness, and the printer's macros. It asks before it runs a macro.
 - Load and unload each nozzle with the U1's own feeders, when no print is running.
+- All of the U1's own calibrations: bed leveling, flow, vibration, home, motor vibration, toolhead offsets and manual leveling. They are sorted by how much they need you, and the app leads you through the ones that do.
 - Set the filament and colour on each toolhead. The choice is saved on the printer, so its screen shows it too. Spools the U1 read by their tag can't be changed.
 - Set each nozzle to standard or high flow, and mark hardened ones.
 - The printer's files, a console for G-code, and its web interface inside the app.

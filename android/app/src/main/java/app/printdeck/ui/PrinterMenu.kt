@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.CellTower
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +65,7 @@ fun PrinterMenu(s: PrinterState, close: () -> Unit, go: (String) -> Unit, update
         Choice(Icons.Outlined.SystemUpdateAlt, "Check for updates", if (here) null else "The printer isn't answering", here) { close(); updates() }
         Choice(Icons.Outlined.History, "Print history") { close(); go("history/$id") }
         Choice(Icons.Outlined.Build, "Maintenance") { close(); go("care/$id") }
+        if (s.isU1) Choice(Icons.Outlined.Straighten, "Calibration", if (here) null else "The printer isn't answering", here) { close(); go("tune/$id") }
         Choice(Icons.Outlined.Settings, "Printer settings") { close(); go("edit/$id") }
         if (BuildConfig.U1) Choice(Icons.Outlined.CellTower, "Remote access", if (s.printer.away.isEmpty()) "Not set up" else null) { close(); go("remote/$id") }
         if (s.printer.plug != null) {

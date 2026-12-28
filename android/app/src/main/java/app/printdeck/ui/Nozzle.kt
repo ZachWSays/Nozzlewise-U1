@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.printdeck.BuildConfig
 import app.printdeck.Filaments
 import app.printdeck.Heater
 import app.printdeck.Inside
@@ -159,7 +160,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
                 trouble?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 val hard = n in s.printer.hardened
                 Row(Modifier.fillMaxWidth().toggleable(hard, role = Role.Switch) { repo.setHardened(s.printer.id, n, it) }.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("Hardened", style = MaterialTheme.typography.titleMedium); Quiet("For filaments with carbon or glass fibre, which wear down other nozzles. The printer can't tell, so it's kept in this app.") }
+                    Column(Modifier.weight(1f)) { Text("Hardened", style = MaterialTheme.typography.titleMedium); Quiet("For filaments with carbon or glass fibre, which wear down other nozzles. The printer can't tell, so " + if (BuildConfig.U1) "it's kept in this app." else "say it here. Your other devices with Nozzlewise take it over.") }
                     Switch(hard, null)
                 }
             }

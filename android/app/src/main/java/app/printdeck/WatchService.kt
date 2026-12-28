@@ -35,12 +35,12 @@ class WatchService : Service() {
         lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "printdeck:printing").apply { setReferenceCounted(false) }
         show()
         scope.launch {
-            combine(repo.printers, repo.tail, repo.pictures, repo.feeding) { p, t, pics, f -> listOf(!t.needsLogin, pics, f) + p.map { Notifier.line(it) + it.printer.name + (it.offlineSince > 0 && System.currentTimeMillis() - it.offlineSince >= 10 * 60_000) + it.snap?.filename } }
+            combine(repo.printers, repo.tail, repo.pictures, repo.feeding, repo.calibrating) { p, t, pics, f, k -> listOf(!t.needsLogin, pics, f, k) + p.map { Notifier.line(it) + it.printer.name + (it.offlineSince > 0 && System.currentTimeMillis() - it.offlineSince >= 10 * 60_000) + it.snap?.filename } }
                 .distinctUntilChanged()
                 .collect {
                     show()
                     // Stay awake only while something is printing, and a moment longer to send the last alert.
-                    if (repo.printers.value.any { it.snap?.phase == Phase.Printing && (it.offlineSince == 0L || System.currentTimeMillis() - it.offlineSince < 10 * 60_000) }) lock.acquire(48 * 3600_000L) else if (repo.feeding.value.isNotEmpty()) lock.acquire(16 * 60_000L) else if (lock.isHeld) lock.acquire(25_000)
+                    if (repo.printers.value.any { it.snap?.phase == Phase.Printing && (it.offlineSince == 0L || System.currentTimeMillis() - it.offlineSince < 10 * 60_000) }) lock.acquire(48 * 3600_000L) else if (repo.calibrating.value.isNotEmpty()) lock.acquire(2 * 3600_000L) else if (repo.feeding.value.isNotEmpty()) lock.acquire(16 * 60_000L) else if (lock.isHeld) lock.acquire(25_000)
                 }
         }
     }
@@ -73,7 +73,7 @@ class WatchService : Service() {
         private const val ID = 100
         fun wanted(r: Repo) = r.settings.value.watch && r.printers.value.isNotEmpty()
         /** Without the background-use permission Android would not let the short look-ins below run on time, so then the service has to stay. */
-        private fun needed(ctx: Context, r: Repo) = r.printers.value.isNotEmpty() && r.feeding.value.isNotEmpty() || wanted(r) && (r.printing() || !free(ctx)) // loading and unloading are followed to the end
+        private fun needed(ctx: Context, r: Repo) = r.printers.value.isNotEmpty() && (r.feeding.value.isNotEmpty() || r.calibrating.value.isNotEmpty()) || wanted(r) && (r.printing() || !free(ctx)) // loading, unloading and calibrations are followed to the end
         private fun free(ctx: Context) = ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
 
         fun sync(ctx: Context, r: Repo) {

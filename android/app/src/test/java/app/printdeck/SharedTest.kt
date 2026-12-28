@@ -19,6 +19,20 @@ class SharedTest {
         val old = printer("PLA", 0); assertEquals("PETG", Shared.loaded(old, Shared.merge(doc(old), doc(printer("PETG", 0))))!!.loaded)
         assertFalse(doc(printer("", 0)).has("loaded")); assertEquals("PLA", Shared.merge(doc(old), JSONObject()).getJSONObject("loaded").str("name")); assertFalse(Shared.of(old, false, JSONObject()).has("loaded"))
     }
+    @Test fun `hardened nozzles go from one to the other, each by itself`() {
+        fun of(p: Printer) = Shared.of(p, false, JSONObject())
+        val plain = printer("", 0)
+        // Marked before marks had a time: a computer that knows nothing takes them over, and says nothing of its own.
+        val phone = plain.copy(hardened = setOf(0, 2)); assertFalse(of(plain).has("hardened")); val all = Shared.merge(of(plain), of(phone))
+        assertNull(Shared.hardened(phone, all)); val pc = Shared.hardened(plain, all)!!; assertEquals(setOf(0, 2), pc.hardened); assertNull(Shared.hardened(pc, all)); assertTrue(Shared.same(Shared.merge(of(pc), all), all))
+        // One off here and another on there, at the same time: both hold.
+        val off = pc.harden(2, false); val on = phone.harden(3, true); val both = Shared.merge(of(off), Shared.merge(of(on), all))
+        assertEquals(setOf(0, 3), Shared.hardened(on, both)!!.hardened); assertEquals(setOf(0, 3), Shared.hardened(off, both)!!.hardened)
+        // The mark that was taken off doesn't come back from an old one.
+        assertEquals(setOf(0, 3), Shared.hardened(phone, Shared.merge(of(phone), both))!!.hardened)
+        // Something older than what is here changes nothing.
+        assertNull(Shared.hardened(off, all)); assertEquals(off, Printer.from(JSONObject(off.toJson().toString())))
+    }
     @Test fun `each nozzle and spool goes by itself`() {
         val a = JSONObject("""{"nozzles":{"0":{"filament":"A","at":5},"1":{"filament":"B","at":9}},"spools":{"U1":{"PLA|1.5":{"filament":"A","at":1}}}}"""); val b = JSONObject("""{"nozzles":{"0":{"filament":"C","at":7},"3":{"filament":"D","at":2}},"later":{"x":1}}""")
         val m = Shared.merge(a, b); fun at(n: String) = m.getJSONObject("nozzles").getJSONObject(n).str("filament")

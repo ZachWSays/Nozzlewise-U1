@@ -143,6 +143,7 @@ func TestSimulatedPrinters(t *testing.T) {
 }
 
 type sim struct {
+	kept           map[string]any // Moonraker's own storage, where the phones share what they know
 	spool          string
 	z              float64
 	noPower, dead  bool
@@ -171,6 +172,7 @@ type sim struct {
 	used           [4]bool
 	refuse         string
 	sent           []map[string]any // uploaded files
+	cal            calibration
 }
 
 func (s *sim) set(v string) {
@@ -228,6 +230,9 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.speed == 0 {
 		s.speed = 1
 	}
+	if s.cal.mesh == "" {
+		s.cal = calibration{mesh: "idle", offsets: "idle", wheels: "adjust_idle", moto: "idle"}
+	}
 	if s.led == nil {
 		s.led = map[string][]float64{"led_strip": {1, 1, 1, 0}, "chamber_ring": {0, 0, 0, 0}, "cavity_led": {0, 0, 0, 1}}
 	}
@@ -241,9 +246,30 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		return
 	}
+	if r.URL.Path == "/server/database/item" {
+		if r.Method == "POST" {
+			var in struct {
+				Key   string
+				Value any
+			}
+			json.NewDecoder(r.Body).Decode(&in)
+			if s.kept == nil {
+				s.kept = map[string]any{}
+			}
+			s.kept[in.Key] = in.Value
+			ok(map[string]any{"key": in.Key, "value": in.Value})
+		} else if v, there := s.kept[r.FormValue("key")]; there {
+			ok(map[string]any{"key": r.FormValue("key"), "value": v})
+		} else {
+			fail(404, "Key not found")
+		}
+		return
+	}
+	var body []byte
 	if r.Method == "POST" && !strings.Contains(r.URL.Path, "query") {
 		b, _ := io.ReadAll(r.Body)
 		s.command(b)
+		body = b
 		s.log = append(s.log, r.URL.String()+" "+string(b))
 	}
 	type m = map[string]any
@@ -260,7 +286,7 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/printer/objects/list":
 		o := []string{"webhooks", "print_stats", "virtual_sdcard", "toolhead", "gcode_move", "heater_bed", "extruder", "fan", "exclude_object", "filament_switch_sensor runout", "gcode_macro LOAD_FILAMENT", "gcode_macro UNLOAD_FILAMENT", "gcode_macro BED_MESH_ALL", "gcode_macro _x"}
 		if s.u1 {
-			o = append(o, "dragonbreath", "heater_generic dragonbreath", "output_pin dragonbreath_filter", "purifier", "temperature_sensor cavity", "led cavity_led", "extruder1", "extruder2", "extruder3", "machine_state_manager", "print_task_config")
+			o = append(o, "dragonbreath", "heater_generic dragonbreath", "output_pin dragonbreath_filter", "purifier", "temperature_sensor cavity", "led cavity_led", "extruder1", "extruder2", "extruder3", "machine_state_manager", "print_task_config", "bed_mesh", "stepper_resonance_calibrate", "extruder_offset_calibration", "auto_screws_tilt_adjust")
 		}
 		if !s.u1 {
 			o = append(o, "pca9533 led_strip", "neopixel chamber_ring")
@@ -315,6 +341,7 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			for i, t := range []float64{0, 0, 0} {
 				st[fmt.Sprintf("extruder%d", i+1)] = m{"temperature": near(t) + float64(i)*3, "target": t}
 			}
+			s.calibrating(st)
 		}
 		ok(m{"status": st})
 	case p == "/server/files/metadata":
@@ -350,7 +377,7 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		ok(m{"count": len(j), "jobs": j})
 	case p == "/server/gcode_store":
-		ok(m{"gcode_store": []m{{"message": "G28", "type": "command", "time": 1}, {"message": "// probe at 110.000,110.000 is z=0.012500", "type": "response", "time": 2}, {"message": "M104 S220", "type": "command", "time": 3}, {"message": "!! Must home axis first", "type": "response", "time": 4}}})
+		ok(m{"gcode_store": append([]m{{"message": "G28", "type": "command", "time": 1}, {"message": "// probe at 110.000,110.000 is z=0.012500", "type": "response", "time": 2}, {"message": "M104 S220", "type": "command", "time": 3}, {"message": "!! Must home axis first", "type": "response", "time": 4}}, s.cal.said...)})
 	case p == "/printer/print/start":
 		s.file, s.base, s.skipped = r.FormValue("filename"), 0, nil
 		s.state = "standby"
@@ -376,11 +403,25 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ok("ok")
 		time.AfterFunc(5*time.Second, func() { s.mu.Lock(); s.dead = true; s.mu.Unlock() })
 	case p == "/printer/gcode/script":
+		var c struct {
+			Script string `json:"script"`
+		}
+		json.Unmarshal(body, &c)
+		if s.u1 {
+			if err := s.calibrate(c.Script); err != nil {
+				fail(400, err.Error())
+				return
+			}
+		}
 		ok("ok")
 	case p == "/":
 		w.Header().Set("Content-Type", "text/html")
 		io.WriteString(w, "<h1>Fluidd stand-in on "+s.name+"</h1>")
 	default:
+		if a, there := s.press(p); there && s.u1 {
+			ok(a)
+			return
+		}
 		fail(404, "Not Found")
 	}
 }

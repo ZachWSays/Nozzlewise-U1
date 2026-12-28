@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /**
  * What every phone should know about a printer's filament, kept in Moonraker's own storage on that printer: what is loaded, which preset goes
- * with it, and the presets of an Orca export. Each entry says when a person last changed it, and the newest one counts. An entry from before
+ * with it, which nozzles are hardened, and the presets of an Orca export. Each entry says when a person last changed it, and the newest one counts. An entry from before
  * this was kept has 0 there and gives way to whatever the printer already has.
  */
 object Shared {
@@ -38,8 +38,18 @@ object Shared {
 
     fun of(p: Printer, tellsLoaded: Boolean, presets: JSONObject): JSONObject = presets.put("v", VERSION).apply {
         if (tellsLoaded && (p.loaded.isNotEmpty() || p.loadedAt > 0)) put("loaded", JSONObject().put("name", p.loaded).put(AT, p.loadedAt).apply { p.loadedColour?.let { put("colour", it) } })
+        // A mark that was taken off stays as "not hardened", or it would come back.
+        val marks = p.hardened + p.hardenedAt.keys
+        if (marks.isNotEmpty()) put("hardened", JSONObject().apply { marks.forEach { put("$it", JSONObject().put("on", it in p.hardened).put(AT, p.hardenedAt[it] ?: 0L)) } })
     }
     /** [p] with what is loaded according to [all], or null when that is nothing new. */
     fun loaded(p: Printer, all: JSONObject): Printer? = all.optJSONObject("loaded")?.takeIf { it.optLong(AT) >= p.loadedAt }
         ?.let { p.copy(loaded = it.str("name").take(20), loadedColour = if (it.has("colour")) it.optInt("colour") and 0xFFFFFF else null, loadedAt = it.optLong(AT)) }?.takeIf { it != p }
+    /** [p] with the hardened nozzles according to [all], or null when that is nothing new. */
+    fun hardened(p: Printer, all: JSONObject): Printer? {
+        val marks = all.optJSONObject("hardened") ?: return null; var now = p
+        for (k in marks.keys()) { val n = k.toIntOrNull() ?: continue; val x = marks.optJSONObject(k) ?: continue; val at = x.optLong(AT); val was = p.hardenedAt[n] ?: 0
+            if (at >= was && (x.optBoolean("on") != n in p.hardened || at != was)) now = now.harden(n, x.optBoolean("on"), at) }
+        return now.takeIf { it != p }
+    }
 }
