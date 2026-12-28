@@ -1,0 +1,19 @@
+name: Release
+on:
+  push:
+    branches: ["release-files/**"]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          gh auth setup-git
+          git clone -q --depth 2 -b "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GH_REPO" work
+          cd work
+          bash tools/release/publish.sh
