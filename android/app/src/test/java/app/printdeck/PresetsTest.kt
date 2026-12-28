@@ -173,11 +173,19 @@ class PresetsTest {
 
     @Test fun `walls and infill for one model`() {
         val p = JSONObject("""{"wall_loops":"3","sparse_infill_density":"12.5%","sparse_infill_pattern":"tpmsd","spiral_mode":"0"}""")
-        assertEquals("nothing chosen", p.toString(), Inside().into(p).toString()); assertEquals(Inside(3, 13, "tpmsd", 0.2, "auto_brim", 0.0), Inside().with(p))
+        assertEquals("nothing chosen", p.toString(), Inside().into(p).toString()); assertEquals(Inside(3, 13, "tpmsd", 0.2, "auto_brim", 0.0, 3, 3), Inside().with(p))
         val o = Inside(infill = 40).into(p); assertEquals("40%", o.getString("sparse_infill_density")); assertEquals("3", o.getString("wall_loops")); assertEquals("tpmsd", o.getString("sparse_infill_pattern"))
         val all = Inside(5, 0, "gyroid").into(p); assertEquals("5", all.getString("wall_loops")); assertEquals("0%", all.getString("sparse_infill_density")); assertEquals("gyroid", all.getString("sparse_infill_pattern"))
         val vase = JSONObject("""{"wall_loops":"1","sparse_infill_density":"0%","spiral_mode":"1"}"""); assertEquals("a vase stays one", vase.toString(), Inside(4, 20, "grid").into(vase).toString())
         val known = File("src/main/assets/slicing/settings.txt").readLines().first { it.startsWith("sparse_infill_pattern") }.substringAfter("= ").split('|')
         assertTrue("the engine knows them all", known.containsAll(Inside.patterns.map { it.first })); assertEquals("Tpmsd", Inside.name("tpmsd"))
+    }
+
+    @Test fun `solid layers are what is chosen, and shown as the process really prints them`() {
+        val p = JSONObject("""{"layer_height":"0.2","nozzle_diameter":["0.4"],"top_shell_layers":"3","top_shell_thickness":"1.0","bottom_shell_layers":"3","bottom_shell_thickness":"0"}""")
+        Inside().with(p).let { assertEquals(5, it.top); assertEquals(3, it.bottom) }; assertEquals(9, Inside(layer = 0.12).with(p).top); assertEquals(0, Inside(top = 0).with(p).top)
+        val o = Inside(top = 2).into(p); assertEquals("2", o.getString("top_shell_layers")); assertEquals("0", o.getString("top_shell_thickness")); assertEquals(2, Inside().with(o).top); assertEquals("3", o.getString("bottom_shell_layers"))
+        p.put("top_shell_layers", "0"); assertEquals(0, Inside().with(p).top)
+        val vase = JSONObject("""{"spiral_mode":"1","top_shell_layers":"0","bottom_shell_layers":"3"}"""); Inside(top = 4, bottom = 6).into(vase).let { assertEquals("0", it.getString("top_shell_layers")); assertEquals("6", it.getString("bottom_shell_layers")) }
     }
 }

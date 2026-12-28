@@ -53,12 +53,14 @@ The same list is in the app under **Settings**, then **Tips**.
 |---|---|
 | Open updates, print history, maintenance or settings | **Hold** the printer in the list |
 | Set a toolhead's filament, colour, temperature or nozzle | **Tap** the toolhead |
+| Choose a toolhead's spool from Spoolman | **Tap** the toolhead, then **Spool** (paxx12's firmware, see [Spoolman](#spoolman)) |
 | Load or unload filament | **Tap** the toolhead, then **Load** or **Unload** (not during a print) |
 | Print a kit with many parts | Download them all in the **3Drop** tab, tap **Choose** and tick the ones for this plate |
 | Turn the 3D view | Drag with **one finger**, with **Look** on |
 | Zoom or slide the 3D view | Use **two fingers** |
 | Move a model on the bed | Tap **Move**, then drag it |
 | Lay a model on another side | Tap **Lay on a face**, then tap that side |
+| See the camera full screen | **Tap** the video, then the full screen button. Zoom with two fingers, or tap twice |
 | Leave out one part that failed | Tap **Skip objects** during the print |
 | Move the boxes on a printer's page | Tap the **grid button** at the top, then drag the dots. Drag the bar on the edge to change the width |
 | Open a model from another app | **Share** the file to Nozzlewise |
@@ -67,7 +69,7 @@ The same list is in the app under **Settings**, then **Tips**.
 ## Everything it does
 
 **Watching**
-- Camera, progress, time left, layer and temperatures. The camera also shows on the first screen, and tapping it on the printer's page makes it full screen.
+- Camera, progress, time left, layer and temperatures. The camera also shows on the first screen, and on the printer's page you can make it full screen and zoom in up to five times.
 - Alerts when a print finishes, pauses or goes wrong, and when maintenance is due. You can also turn on alerts for a print starting, its third layer and a cancelled print.
 - "Goes wrong" covers failed prints, filament running out, faults the U1 reports itself (its own spaghetti detection too), a temperature that drifts off, a print that stops moving, and a printer that stops answering.
 - A camera check on the phone looks for spaghetti every 20 seconds. It misses some failures, so it's only a second pair of eyes. It can pause the print by itself if you turn that on.
@@ -90,7 +92,7 @@ The same list is in the app under **Settings**, then **Tips**.
 - OrcaSlicer's U1 presets for 0.2, 0.4, 0.6 and 0.8 mm nozzles are built in. You can also import your own from Orca as a "Printer config bundle".
 - Move, turn, resize, copy, lay on a face, and put several different models on one plate.
 - Several colours, matched to the spools that are loaded, with a prime tower. Or print models one after another, which needs no tower.
-- Normal and tree supports, layer height, walls, infill and its pattern, and brim. It tells you when a part seems to need supports.
+- Normal and tree supports, layer height, walls, top and bottom layers, infill and its pattern, and brim. It tells you when a part seems to need supports.
 - Look through the finished layers in 3D, then send the file or save the G-code.
 - Before a print starts, it checks that the loaded filament matches the file.
 
@@ -108,13 +110,14 @@ It works on both. [paxx12's extended firmware](https://github.com/paxx12/Snapmak
 | USB camera | No | Yes, once it's turned on in the firmware. Pick it from the drop-down on the camera picture |
 | The printer's touchscreen | No | Can be viewed in the same drop-down, once Remote Screen is on in the firmware. View only: taps don't go through |
 | Chamber heater and filter | No | Yes, see [DragonBreath and Panda Breath](#dragonbreath-and-panda-breath) |
+| Spoolman | No | Yes, see [Spoolman](#spoolman) |
 | Key | Not needed | Only if you turned on "Require Login". Copy the API key from Fluidd's settings into the app |
 | Remote access | The app installs Tailscale on the printer | The app switches on the firmware's own Tailscale, which paxx12 calls experimental |
 | Tailscale updates | The app tells you, and you tap Update | Come with the firmware |
 
 The rest works the same way on both, including slicing, loading and unloading, the filament check and the top cover.
 
-You turn on USB cameras, Remote Screen and the chamber heater in the firmware's own settings page, at `http://<printer address>/firmware-config`. The app doesn't change them.
+You turn on USB cameras, Remote Screen, Spoolman and the chamber heater in the firmware's own settings page, at `http://<printer address>/firmware-config`. The app doesn't change them.
 
 ## Top cover
 
@@ -141,11 +144,32 @@ The Panda Breath is a chamber heater and air filter by BIQU. [DragonBreath](http
 
 Read [paxx12's page about chamber heaters](https://snapmakeru1-extended-firmware.pages.dev/panda_breath) before you use one. It says the U1's motherboard needs extra cooling first.
 
+## Spoolman
+
+[Spoolman](https://github.com/Donkie/Spoolman) keeps a list of your spools and how much is left on each. You run it yourself, for example on a Raspberry Pi. The app works with it on paxx12's firmware only.
+
+**To set it up:**
+1. Open the firmware's settings page at `http://<printer address>/firmware-config`.
+2. Under **Settings**, then **Integrations**, turn on **Spoolman Integration** and enter Spoolman's address, such as `http://192.168.1.100:7912`.
+3. There is nothing to set in the app. It asks through the printer.
+
+**What you get:**
+- Tap a toolhead, then **Spool**, to pick what is on it from a list you can search. The printer fills in the filament and colour.
+- The grams left, on each toolhead with a spool from Spoolman.
+- A note before a print if a spool may run out. You can start anyway.
+
+**Good to know:**
+- A spool can't be changed during a print, or on an empty toolhead.
+- To set filament and colour by hand again, open **Spool** and tap **Take this spool off**.
+- If the printer read a tag on the spool, the firmware links that tag to the spool you pick. Taking the spool off unlinks it.
+- New spools are added in Spoolman, not in the app.
+- We tested this with a simulated U1, not yet on a real one. Please open an issue if something is off.
+
 ## Good to know
 
 - Alerts come from your phone, not from a server. If the phone is off or has no connection, nobody is told. Allow background use when the app asks, or Android may delay them.
 - There is no iPhone version, and it isn't on Google Play.
-- It has no timelapse or Spoolman support.
+- It has no timelapse.
 
 ## Away from home
 

@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -91,8 +90,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import app.printdeck.ConsoleLine
 import app.printdeck.GFile
 import app.printdeck.Heater
@@ -231,7 +228,7 @@ private fun NeedsKey(s: PrinterState, m: Modifier) {
 private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit, cancel: () -> Unit, files: () -> Unit) {
     val repo = LocalContext.current.repo
     val id = s.printer.id
-    var full by remember { mutableStateOf(false) }
+    var full by rememberSaveable { mutableStateOf(false) }
     var again by remember { mutableStateOf(false) }
     var skip by remember { mutableStateOf(false) }
     var heat by remember { mutableStateOf<Heater?>(null) }
@@ -244,10 +241,9 @@ private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit
         else if (n.faults.isNotEmpty()) Trouble("The printer reports a problem", n.faults.joinToString("\n") { it.message }) {}
         Boxes(Arrange.parts(Arrange.PRINT, s)) { part -> when (part.substringBefore(' ')) {
             "camera" -> {
-                if (cam != null) Box {
-                    Camera(s, cam, Modifier.fillMaxWidth().aspectRatio(if (cam.screen) 1.5f else 16f / 9).clip(corner()).clickable { full = true }, fill = !cam.screen)
-                    CameraPicker(s, cam, Modifier.align(Alignment.TopEnd).padding(8.dp))
-                }
+                val frame = Modifier.fillMaxWidth().aspectRatio(if (cam?.screen == true) 1.5f else 16f / 9).clip(corner())
+                // One stream at a time, which also keeps the large one smooth.
+                if (cam != null) { if (full) Box(frame.background(Color(0xFF120B19))) else ZoomCamera(s, cam, frame) { full = true } }
             }
             "job" -> if (n.busy || n.phase == Phase.Complete || n.phase == Phase.Cancelled) Job(s, n)
             "buttons" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -277,12 +273,7 @@ private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit
     heat?.let { SetTemperature(s, it) { heat = null } }
     if (skip && n.busy) key(n.filename) { SkipObjects(n, { skip = false }) { p -> repo.command(id, "Skipping ${p.label}") { skip(p.name) } } }
     if (again) StartDialog(s, n, n.filename, s.meta?.takeIf { it.filename == n.filename }, { again = false }) {}
-    if (full && cam != null) Dialog({ full = false }, DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color(0xFF120B19)).clickable { full = false }) {
-            Camera(s, cam, Modifier.fillMaxSize(), fill = false)
-            CameraPicker(s, cam, Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp))
-        }
-    }
+    if (full && cam != null) FullCamera(s, cam) { full = false }
 }
 
 @Composable

@@ -73,7 +73,7 @@ private enum class Feed(val label: String) { Video("live video (H.264)"), Mjpeg(
 
 /** Shows the best feed the camera offers: hardware video, then MJPEG, then repeated stills. Runs only while on screen, and keeps the screen on unless it is not to stay [awake]. */
 @Composable
-fun Camera(s: PrinterState, cam: Webcam, modifier: Modifier = Modifier, fill: Boolean = true, awake: Boolean = true) {
+fun Camera(s: PrinterState, cam: Webcam, modifier: Modifier = Modifier, fill: Boolean = true, awake: Boolean = true, zoom: Zoom? = null) {
     val repo = LocalContext.current.repo
     val feeds = remember(cam) { listOfNotNull(Feed.Video.takeIf { cam.h264 != null }, Feed.Mjpeg.takeIf { cam.mjpeg != null }, Feed.Stills) }
     var at by remember(cam) { mutableStateOf(0) }
@@ -87,6 +87,9 @@ fun Camera(s: PrinterState, cam: Webcam, modifier: Modifier = Modifier, fill: Bo
         while (true) { pictures.set(0); val from = System.nanoTime(); delay(2000); quiet = if (pictures.get() > 0) 0 else quiet + 2; fps = (pictures.get() * 1e9 / (System.nanoTime() - from)).roundToInt() }
     }
     val feed = feeds[at.coerceAtMost(feeds.lastIndex)]
+
+    /** Large pictures are read at half their size or less, but not while someone looks closely. */
+    fun detail() = if (zoom?.near == true) 4_000 else 700
 
     /** Keeps one feed running. One that fails twice from the start hands over to the next; one that was working gets a third try. */
     suspend fun keep(run: suspend (onPicture: () -> Unit) -> Unit) {
@@ -113,7 +116,7 @@ fun Camera(s: PrinterState, cam: Webcam, modifier: Modifier = Modifier, fill: Bo
     // timeout from the last touch: letting go for even a moment of slow video could switch the screen off at once.
     val watching = awake && quiet < 30
     Box(modifier.then(if (watching) Modifier.keepScreenOn() else Modifier).clipToBounds().background(Color(0xFF120B19)).semantics { contentDescription = "Camera on ${s.printer.name}" }, Alignment.Center) {
-        when (feed) {
+        Box(Modifier.fillMaxSize().then(if (zoom != null) Modifier.zoomed(zoom) else Modifier)) { when (feed) {
             Feed.Video -> VideoSurface(cam, fill) { surface, onSize -> keep { onPicture -> LiveVideo.playH264(repo.client(s.printer.id)!!.open(cam.h264!!), surface, onSize, onPicture) } }
             Feed.Mjpeg -> Pictures(cam, feed, fill) { show ->
                 keep { onPicture ->
@@ -121,7 +124,7 @@ fun Camera(s: PrinterState, cam: Webcam, modifier: Modifier = Modifier, fill: Bo
                         coroutineScope {
                             // Decoding keeps only the newest picture, so a slow phone skips frames instead of lagging behind.
                             val newest = Channel<ByteArray>(Channel.CONFLATED)
-                            val decoder = launch(Dispatchers.Default) { for (j in newest) (Repo.decode(j, 700) ?: continue).let { show(Repo.orient(it, cam)); withContext(Dispatchers.Main) { onPicture() } } }
+                            val decoder = launch(Dispatchers.Default) { for (j in newest) (Repo.decode(j, detail()) ?: continue).let { show(Repo.orient(it, cam)); withContext(Dispatchers.Main) { onPicture() } } }
                             try { val m = MjpegReader(r.body!!.source()); while (true) newest.send(m.next()) } finally { decoder.cancel() }
                         }
                     }
@@ -130,10 +133,10 @@ fun Camera(s: PrinterState, cam: Webcam, modifier: Modifier = Modifier, fill: Bo
             Feed.Stills -> Pictures(cam, feed, fill) { show ->
                 keep { onPicture ->
                     val j = repo.client(s.printer.id)!!.bytes(cam.snapshot)
-                    withContext(Dispatchers.Default) { Repo.decode(j, 700) }?.let { show(Repo.orient(it, cam)); onPicture() } ?: throw IllegalStateException("Not a picture")
+                    withContext(Dispatchers.Default) { Repo.decode(j, detail()) }?.let { show(Repo.orient(it, cam)); onPicture() } ?: throw IllegalStateException("Not a picture")
                 }
             }
-        }
+        } }
         if (showing && !broken) fps?.let {
             Text("$it fps", Modifier.align(Alignment.BottomEnd).padding(10.dp, 6.dp), color = Color.White, fontSize = 12.sp, style = MaterialTheme.typography.labelSmall.copy(shadow = Shadow(Color.Black, blurRadius = 4f)))
         }

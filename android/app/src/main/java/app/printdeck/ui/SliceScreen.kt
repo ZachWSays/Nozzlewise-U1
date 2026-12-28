@@ -518,14 +518,19 @@ private fun Hint(text: String, show: () -> Unit, add: () -> Unit) = Column(Modif
 private fun InsidePanel(s: Inside, profile: JSONObject, enabled: Boolean, set: (Inside) -> Unit) {
     val now = s.with(profile); val own = Inside().with(profile); var open by rememberSaveable { mutableStateOf(false) }
     FoldPanel("Print settings", "${Inside.trim(now.layer!!)} mm layers, " + (if (Inside.vase(profile)) "vase" else "${now.walls} ${if (now.walls == 1) "wall" else "walls"}, ${now.infill}% ${Inside.name(now.pattern!!).lowercase()}") + (if (now.brim != "no_brim" && now.brim != "auto_brim") ", brim" else "") + if (s != Inside()) ". Changed for this model" else "", open, { open = it }) {
-    // What equals the process is left to it.
-    fun put(n: Inside) = set(Inside(n.walls.takeIf { it != own.walls }, n.infill.takeIf { it != own.infill }, n.pattern.takeIf { it != own.pattern }, n.layer.takeIf { it != own.layer }, n.brim.takeIf { it != own.brim }, n.brimWidth.takeIf { it != own.brimWidth }))
+    // What equals the process is left to it. How many solid layers that is depends on their height, so those stay as they were unless changed.
+    val same = Inside(layer = s.layer).with(profile)
+    fun put(n: Inside) = set(Inside(n.walls.takeIf { it != own.walls }, n.infill.takeIf { it != own.infill }, n.pattern.takeIf { it != own.pattern }, n.layer.takeIf { it != own.layer }, n.brim.takeIf { it != own.brim }, n.brimWidth.takeIf { it != own.brimWidth },
+        if (n.top == now.top) s.top else n.top.takeIf { it != same.top }, if (n.bottom == now.bottom) s.bottom else n.bottom.takeIf { it != same.bottom }))
     fun mm(d: Double) = "${Inside.trim(d)} mm"
     val heights = (Inside.layers(profile) + own.layer!! + now.layer!!).distinct().sorted()
     Choose("Layer height", mm(now.layer), heights.map(::mm), enabled) { n -> put(now.copy(layer = heights.first { mm(it) == n })) }
-    if (Inside.vase(profile)) Quiet("This process prints a vase: one wall, and nothing inside.") else {
+    val bottoms = @Composable { Choose("Bottom layers", "${now.bottom}", ((0..10) + same.bottom!! + now.bottom!!).distinct().sorted().map { "$it" }, enabled) { put(now.copy(bottom = it.toInt())) } }
+    if (Inside.vase(profile)) { bottoms(); Quiet("This process prints a vase: one wall, and nothing inside.") } else {
         val walls = ((1..8) + own.walls!! + now.walls!!).distinct().sorted()
         Choose("Walls", "${now.walls}", walls.map { "$it" }, enabled) { put(now.copy(walls = it.toInt())) }
+        Choose("Top layers", "${now.top}", ((0..10) + same.top!! + now.top!!).distinct().sorted().map { "$it" }, enabled) { put(now.copy(top = it.toInt())) }
+        bottoms()
         val infill = ((0..100 step 5) + own.infill!! + now.infill!!).distinct().sorted()
         Choose("Infill", "${now.infill}%", infill.map { "$it%" }, enabled) { put(now.copy(infill = it.removeSuffix("%").toInt())) }
         val kinds = (Inside.patterns.map { it.first } + own.pattern!! + now.pattern!!).distinct()
@@ -541,7 +546,7 @@ private fun InsidePanel(s: Inside, profile: JSONObject, enabled: Boolean, set: (
     }
     if (s == Inside()) Quiet("As in your process. A change here is only for this model. A brim is a thin edge around the first layer that helps small or tall parts hold on to the bed.")
     else {
-        val was = listOfNotNull(s.layer?.let { mm(own.layer) + " layers" }, s.walls?.let { "${own.walls} ${if (own.walls == 1) "wall" else "walls"}" }, s.infill?.let { "${own.infill}% infill" }, s.pattern?.let { Inside.name(own.pattern!!) }, s.brim?.let { "brim: " + brim(own.brim).lowercase() }, s.brimWidth?.takeIf { s.brim == null }?.let { "a brim of " + mm(own.brimWidth!!) })
+        val was = listOfNotNull(s.layer?.let { mm(own.layer) + " layers" }, s.walls?.let { "${own.walls} ${if (own.walls == 1) "wall" else "walls"}" }, s.top?.let { "${same.top} top layers" }, s.bottom?.let { "${same.bottom} bottom layers" }, s.infill?.let { "${own.infill}% infill" }, s.pattern?.let { Inside.name(own.pattern!!) }, s.brim?.let { "brim: " + brim(own.brim).lowercase() }, s.brimWidth?.takeIf { s.brim == null }?.let { "a brim of " + mm(own.brimWidth!!) })
         Quiet("Your process has ${was.joinToString()}.")
         Secondary("Back to the process", Modifier.fillMaxWidth(), enabled) { set(Inside()) }
     }

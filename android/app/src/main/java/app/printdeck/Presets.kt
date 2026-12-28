@@ -269,16 +269,24 @@ data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedO
     }
 }
 
-/** Settings of the process for this model alone. Null means "as the process says", as in [Supports]. [brimWidth] only counts for a brim that isn't "auto". */
-data class Inside(val walls: Int? = null, val infill: Int? = null, val pattern: String? = null, val layer: Double? = null, val brim: String? = null, val brimWidth: Double? = null) {
+/** Settings of the process for this model alone. Null means "as the process says", as in [Supports]. [brimWidth] only counts for a brim that isn't "auto". [top] and [bottom] count solid layers. */
+data class Inside(val walls: Int? = null, val infill: Int? = null, val pattern: String? = null, val layer: Double? = null, val brim: String? = null, val brimWidth: Double? = null, val top: Int? = null, val bottom: Int? = null) {
     fun with(p: JSONObject) = Inside(walls ?: p.optString("wall_loops").toIntOrNull() ?: 2, infill ?: p.optString("sparse_infill_density").removeSuffix("%").toDoubleOrNull()?.roundToInt() ?: 15, pattern ?: p.optString("sparse_infill_pattern").ifEmpty { "crosshatch" },
-        own(p) ?: p.optString("layer_height").toDoubleOrNull() ?: 0.2, brim ?: p.optString("brim_type").ifEmpty { "auto_brim" }, brimWidth ?: p.optString("brim_width").toDoubleOrNull() ?: 0.0)
+        own(p) ?: p.optString("layer_height").toDoubleOrNull() ?: 0.2, brim ?: p.optString("brim_type").ifEmpty { "auto_brim" }, brimWidth ?: p.optString("brim_width").toDoubleOrNull() ?: 0.0, top ?: solid(p, "top"), bottom ?: solid(p, "bottom"))
+    /** What the process really comes to: it also names a least thickness, and prints more layers until that is reached. */
+    private fun solid(p: JSONObject, side: String): Int {
+        val n = p.optString("${side}_shell_layers").toIntOrNull() ?: 3; val thick = p.optString("${side}_shell_thickness").toDoubleOrNull() ?: 0.0; val h = own(p) ?: p.optString("layer_height").toDoubleOrNull() ?: 0.2
+        return if (n < 1 || h <= 0) n else maxOf(n, kotlin.math.ceil(thick / h - 1e-4).toInt())
+    }
     /** The chosen layer height, unless this printer can't do it: it may have been chosen for another one. */
     private fun own(p: JSONObject) = layer?.takeIf { l -> layers(p).any { kotlin.math.abs(it - l) < 1e-6 } }
     fun into(p: JSONObject): JSONObject {
         val o = JSONObject(p.toString())
         own(p)?.let { o.put("layer_height", trim(it)) }; brim?.let { o.put("brim_type", it) }; brimWidth?.let { o.put("brim_width", trim(it)) }
+        // The number chosen is the number printed, so the least thickness has to go.
+        bottom?.let { o.put("bottom_shell_layers", "$it").put("bottom_shell_thickness", "0") }
         if (vase(p)) return o
+        top?.let { o.put("top_shell_layers", "$it").put("top_shell_thickness", "0") }
         walls?.let { o.put("wall_loops", "$it") }; infill?.let { o.put("sparse_infill_density", "$it%") }; pattern?.let { o.put("sparse_infill_pattern", it) }
         return o
     }
