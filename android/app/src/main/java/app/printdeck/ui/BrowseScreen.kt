@@ -85,6 +85,7 @@ fun BrowseScreen(snack: SnackbarHostState, offline: Boolean, tabs: @Composable (
                 key(again) {
                     AndroidView({ c ->
                         WebView(c).apply {
+                            fillsScreen()
                             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
                             settings.useWideViewPort = true; settings.loadWithOverviewMode = true // as phone browsers do: a page that is too wide, such as 3Drop's, is shrunk to fit
                             settings.allowFileAccess = false; settings.allowContentAccess = false

@@ -250,6 +250,9 @@ fun AddPrinter(searching: Boolean, snack: SnackbarHostState, back: () -> Unit) {
     }
 }
 
+/** Without a size of its own, Android tells the page that the window is 0 high. Menus as tall as the window, such as Fluidd's, then can't be seen. */
+fun WebView.fillsScreen() { layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT) }
+
 /** Fluidd or Mainsail itself, loaded through the in-app tunnel. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -271,6 +274,7 @@ fun WebScreen(p: Printer, snack: SnackbarHostState, back: () -> Unit) {
         else if (failed) Quiet("The web interface at $at didn't load. Go back and try again.", Modifier.padding(pad).padding(20.dp))
         else if (ready) AndroidView({ c ->
             WebView(c).apply {
+                fillsScreen()
                 settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.mediaPlaybackRequiresUserGesture = false
                 webViewClient = object : WebViewClient() {
                     // Without this, a crash inside the web engine would take the whole app down.
