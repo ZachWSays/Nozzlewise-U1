@@ -57,6 +57,16 @@ import app.printdeck.Heater
 import app.printdeck.Inside
 import app.printdeck.PrinterState
 import app.printdeck.Reel
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import app.printdeck.Roll
 import app.printdeck.Slot
 import app.printdeck.Tint
 import androidx.compose.runtime.collectAsState
@@ -65,7 +75,7 @@ import app.printdeck.repo
 import app.printdeck.tool
 import kotlinx.coroutines.launch
 
-private enum class Page(val title: String) { All(""), Filament("Filament"), Colour("Colour"), Heat("Temperature"), Tip("Nozzle") }
+private enum class Page(val title: String) { All(""), Spool("Spool"), Filament("Filament"), Colour("Colour"), Heat("Temperature"), Tip("Nozzle") }
 
 /** What opens from a toolhead: the filament the printer has on record for it, its colour, and the nozzle's temperature. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,8 +94,13 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
         page = Page.All; saving = true; trouble = null
         scope.launch { try { trouble = repo.setSpool(s.printer.id, n, reel, colour) } finally { saving = false } }
     }
+    fun save(roll: Roll?) {
+        page = Page.All; saving = true; trouble = null
+        scope.launch { try { trouble = repo.setRoll(s.printer.id, n, roll) } finally { saving = false } }
+    }
     BackHandler(page != Page.All) { page = Page.All }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+    // The list of spools scrolls by itself, as it can be a long one.
+    Column(Modifier.fillMaxWidth().then(if (page == Page.Spool) Modifier.fillMaxHeight(0.9f).imePadding() else Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp))) {
         if (page == Page.All) Text(h.label, Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), style = MaterialTheme.typography.titleLarge)
         else Row(Modifier.fillMaxWidth().padding(8.dp, 0.dp, 24.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ page = Page.All }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
@@ -94,8 +109,13 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
         when (page) {
             Page.All -> {
                 // The printer resets its flow tuning for a nozzle when its filament is changed, so not in the middle of a print.
-                val locked = when { slot == null -> "The printer hasn't said what is loaded here."; !slot.present -> "Nothing is loaded here."; slot.tagged -> "Read from the spool's own tag, so it can't be changed here."; s.snap.busy -> "Filament and colour can be changed after the print."; else -> null }
+                val locked = when { slot == null -> "The printer hasn't said what is loaded here."; !slot.present -> "Nothing is loaded here."; slot.spool > 0 && s.spoolman && !s.snap.busy -> "Filament and colour come from Spoolman. To set them by hand, take the spool off first."; slot.tagged -> "Read from the spool's own tag, so it can't be changed here."; s.snap.busy -> "Filament and colour can be changed after the print."; else -> null }
                 val known = slot?.present == true && slot.type.isNotEmpty()
+                if (s.spoolman) {
+                    val roll = slot?.takeIf { it.present && it.spool > 0 }?.let { s.rolls[it.spool] ?: Roll(it.spool) }
+                    Line("Spool", roll?.let { listOfNotNull(it.title, it.grams?.let { g -> "$g left" }).joinToString(", ") } ?: "Choose from Spoolman", slot?.present == true && s.snap?.busy == false && !saving) { page = Page.Spool }
+                    HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+                }
                 Line("Filament", if (slot?.present == false) "Empty" else if (known) slot!!.title else "Not set", locked == null && !saving) { page = Page.Filament }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                 Line("Colour", slot?.color?.takeIf { known }?.let(Filaments::colourName) ?: if (known) "Not set" else "", locked == null && known && !saving, slot?.color?.takeIf { known }) { page = Page.Colour }
@@ -111,6 +131,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
                 trouble?.let { Text(it, Modifier.padding(24.dp, 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 locked?.let { Quiet(it, Modifier.padding(24.dp, 8.dp)) }
             }
+            Page.Spool -> SpoolList(s, n, slot, ::save)
             Page.Filament -> FilamentList(slot) { save(it, null) }
             Page.Colour -> Colours(slot?.color) { save(null, it) }
             Page.Tip -> Column(Modifier.padding(24.dp, 8.dp), Arrangement.spacedBy(12.dp)) {
@@ -175,6 +196,38 @@ private fun Line(name: String, now: String, enabled: Boolean, dot: Int? = null, 
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.alpha(if (enabled) 1f else 0f))
     }
+
+/** Everything the person has in Spoolman. */
+@Composable
+private fun SpoolList(s: PrinterState, n: Int, slot: Slot?, pick: (Roll?) -> Unit) {
+    val repo = LocalContext.current.repo; var ask by remember { mutableIntStateOf(0) }; var find by rememberSaveable { mutableStateOf("") }
+    val got by produceState<Result<List<Roll>>?>(null, ask) { value = null; value = repo.rolls(s.printer.id) }
+    val all = got?.getOrNull(); val now = slot?.spool ?: 0; val c = MaterialTheme.colorScheme
+    val elsewhere = s.snap?.spools?.slots.orEmpty().withIndex().filter { (i, x) -> i != n && x.present && x.spool > 0 }.associate { (i, x) -> x.spool to i + 1 }
+    if (got == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(24.dp, 12.dp).semantics { contentDescription = "Asking Spoolman" })
+    got?.exceptionOrNull()?.let { Column(Modifier.padding(24.dp, 8.dp), Arrangement.spacedBy(12.dp)) { Text(it.message ?: "Spoolman didn't answer.", color = c.error); Secondary("Try again") { ask++ } } }
+    if (now > 0) Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { pick(null) }.heightIn(min = 56.dp).padding(24.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Take this spool off", style = MaterialTheme.typography.bodyLarge)
+    } else if (slot?.tagged == true) Quiet("This spool has a tag of its own. Spoolman will remember it with the spool you choose.", Modifier.padding(24.dp, 4.dp))
+    if (all == null) return
+    if (all.isEmpty()) { Quiet("There are no spools in Spoolman yet. Add them on its own page.", Modifier.padding(24.dp, 8.dp)); return }
+    if (all.size > 5) OutlinedTextField(find, { find = it }, Modifier.fillMaxWidth().padding(24.dp, 4.dp), placeholder = { Text("Search spools") }, singleLine = true, shape = buttonCorner())
+    val shown = remember(all, find) { Roll.search(all, find) }
+    if (shown.isEmpty()) Quiet("No spool fits that.", Modifier.padding(24.dp, 8.dp))
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 24.dp)) {
+        items(shown, { it.id }) { r ->
+            val on = r.id == now; val ink = if (on) c.onSecondaryContainer else c.onSurface
+            Row(Modifier.fillMaxWidth().clip(corner(0.5f)).background(if (on) c.secondaryContainer else Color.Transparent).clickable(role = Role.Button) { pick(r) }.semantics { selected = on }.heightIn(min = 64.dp).padding(12.dp, 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                Box(Modifier.size(32.dp).background(r.color?.let(::rgb) ?: Color.Transparent, CircleShape).border(1.dp, c.outline, CircleShape))
+                Column(Modifier.weight(1f)) {
+                    Text(r.title, color = ink, style = MaterialTheme.typography.bodyLarge)
+                    Text(listOfNotNull(r.name.takeIf { it.isNotEmpty() && it != r.title }, "#${r.id}", r.place.ifEmpty { null }, elsewhere[r.id]?.let { "in nozzle $it" }).joinToString(", "), color = if (on) ink else LocalQuiets.current.text, style = MaterialTheme.typography.bodyMedium)
+                }
+                r.grams?.let { Text(it, Modifier.semantics { contentDescription = "$it left" }, color = ink, style = MaterialTheme.typography.bodyLarge) }
+            }
+        }
+    }
+}
 
 @Composable
 private fun FilamentList(slot: Slot?, pick: (Reel) -> Unit) = Column(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(4.dp)) {

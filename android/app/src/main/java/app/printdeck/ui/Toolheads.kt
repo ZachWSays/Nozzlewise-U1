@@ -32,24 +32,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.printdeck.Heater
+import app.printdeck.Roll
 import app.printdeck.Slot
 import app.printdeck.Tint
 import app.printdeck.tool
 
 /** The toolheads side by side, as they hang in the printer: filament on top, nozzle below. Two in a row where large text needs the room. */
 @Composable
-fun Toolheads(tools: List<Heater>, slots: List<Slot>?, active: String?, set: (Heater) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+fun Toolheads(tools: List<Heater>, slots: List<Slot>?, active: String?, rolls: Map<Int, Roll> = emptyMap(), set: (Heater) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val gap = 8.dp; val fits = (maxWidth - gap * (tools.size - 1)) / tools.size / LocalDensity.current.fontScale >= 72.dp
+    fun left(h: Heater) = slots?.getOrNull(h.tool ?: -1)?.takeIf { it.present }?.let { rolls[it.spool]?.grams }
+    val weighed = tools.any { left(it) != null }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         tools.chunked(if (fits) tools.size else 2).forEach { row -> Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(gap)) {
-            row.forEach { h -> Toolhead(h, slots?.getOrNull(h.tool ?: -1), slots != null, h.name == active, Modifier.weight(1f)) { set(h) } }
+            row.forEach { h -> Toolhead(h, slots?.getOrNull(h.tool ?: -1), slots != null, h.name == active, if (weighed) left(h).orEmpty() else null, Modifier.weight(1f)) { set(h) } }
             if (!fits && row.size == 1) Spacer(Modifier.weight(1f))
         } }
     }
 }
 
 @Composable
-private fun Toolhead(h: Heater, slot: Slot?, known: Boolean, active: Boolean, m: Modifier, set: () -> Unit) {
+private fun Toolhead(h: Heater, slot: Slot?, known: Boolean, active: Boolean, /** What Spoolman says is left. Empty keeps the room, as the others have it. */ left: String?, m: Modifier, set: () -> Unit) {
     val c = MaterialTheme.colorScheme; val on = h.target > 0
     val ink = if (active) c.onSecondaryContainer else c.onSurface; val faint = if (active) ink else c.onSurfaceVariant
     val metal = c.outline; val spool = slot?.takeIf { it.present }?.color?.let(::rgb)
@@ -69,6 +72,7 @@ private fun Toolhead(h: Heater, slot: Slot?, known: Boolean, active: Boolean, m:
             }
             Spacer(Modifier.height(6.dp))
             if (known) Text(if (slot == null) "Not set" else if (empty) "Empty" else slot.type.ifEmpty { "Not set" }, color = if (empty) faint else ink, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            left?.let { Text(it, if (it.isEmpty()) Modifier else Modifier.semantics { contentDescription = "$it left" }, color = faint, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false) }
             Text("${Math.round(h.temp)}°", color = ink, style = MaterialTheme.typography.headlineSmall, maxLines = 1, softWrap = false)
             Text(if (on) "to ${Math.round(h.target)}°" else "Off", style = MaterialTheme.typography.bodySmall, color = if (on && !active) c.primary else faint, maxLines = 1, softWrap = false)
         }

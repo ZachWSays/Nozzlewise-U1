@@ -55,9 +55,13 @@ data class PrinterState(
     val hours: Double? = null,
     /** What the plug last reported, whether the printer is booting after being switched on, and the current step of switching off. */
     val power: Power? = null, val booting: Boolean = false, val powerStep: String? = null, val powerNote: String? = null,
+    /** The spools of Spoolman that are loaded now, by their number there. */
+    val rolls: Map<Int, Roll> = emptyMap(),
     /** The phone isn't on the printer's network and has no other way to it, so not hearing from it means nothing. */
     val away: Boolean = false,
 ) {
+    /** Spoolman is set up on this printer, which takes the paxx12 firmware. */
+    val spoolman get() = isU1 && Roll.MACRO in macros
     /** One nozzle and no spool record of its own, so the person can say what is loaded. */
     val tellsLoaded get() = snap != null && snap.spools == null && snap.heaters.count { it.name.startsWith("extruder") } == 1
     /** The printer's own record if it has one, otherwise what the person entered, which also holds while the printer is off. */
@@ -497,6 +501,30 @@ class Repo(private val ctx: Context) {
         } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
     }
 
+    /** The person's spools in Spoolman, newest use first. */
+    suspend fun rolls(id: String): Result<List<Roll>> = try {
+        val c = client(id) ?: throw ApiError(0, "That printer isn't in Nozzlewise any more."); cut(id)?.let { throw ApiError(0, it) }
+        Result.success(withTimeoutOrNull(20_000) { c.rolls() } ?: throw ApiError(0, "Spoolman didn't answer. Try again."))
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(IOException(explain(e))) }
+
+    /** Puts a spool of Spoolman, or none, at nozzle [n], then shows what the printer says itself. Returns what went wrong. */
+    suspend fun setRoll(id: String, n: Int, roll: Roll?): String? {
+        val c = client(id) ?: return "That printer isn't in Nozzlewise any more."
+        return try {
+            val why = withTimeoutOrNull(30_000) { c.setRoll(n, roll?.id ?: 0) ?: "" } ?: "The printer didn't answer. Try again."
+            if (roll != null && why.isEmpty()) set(id) { it.copy(rolls = it.rolls + (roll.id to roll)) }
+            readSpools(id); wake(); why.ifEmpty { null }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
+    }
+
+    /** Looks up how much is left on the loaded spools. Without an answer nothing is shown, rather than something old. */
+    suspend fun weigh(id: String) {
+        val s = state(id) ?: return; val c = client(id) ?: return
+        val ids = if (s.spoolman) s.snap?.spools?.slots.orEmpty().filter { it.present && it.spool > 0 }.map { it.spool }.toSet() else emptySet()
+        val found = try { withTimeoutOrNull(12_000) { ids.mapNotNull { c.roll(it) } }.orEmpty() } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+        set(id) { it.copy(rolls = found.associateBy { r -> r.id }) }
+    }
+
     /** Only ever after the person said yes. Goes on when its page is closed. */
     fun feed(id: String, n: Int, load: Boolean) {
         val at = id to n; val c = client(id) ?: return; if (feeding.value.any { it.first == id }) return
@@ -546,7 +574,7 @@ class Repo(private val ctx: Context) {
             var cameraAt = 0L
             var pictureAt = 0L
             var camsFor: Moonraker? = null
-            var camsAt = 0L
+            var camsAt = 0L; var weighed = emptySet<Int>(); var weighedAt = 0L
             var historyAt = 0L
             var hoursAt = 0L; var askedAt = 0L
             var phase: Phase? = null
@@ -575,6 +603,10 @@ class Repo(private val ctx: Context) {
                         if (snap.phase != Phase.Printing) set(id) { it.copy(risk = null, cameraSilent = false) }
                         set(id) { it.copy(link = Link.Online, offlineSince = 0, booting = false, power = if (it.printer.plug != null && it.powerStep == null) Power.On else it.power, away = false, snap = snap, meta = c.currentMeta(), error = "", macros = c.macros, isU1 = c.isU1, whiteOnly = c.whiteOnly, withWhite = c.withWhite) }
                         keepLit(id)
+                        if (visible.value) state(id)?.let { p ->
+                            val on = if (p.spoolman) snap.spools?.slots.orEmpty().filter { it.present && it.spool > 0 }.map { it.spool }.toSet() else emptySet()
+                            if (on != weighed || on.isNotEmpty() && clock - weighedAt > 60_000) { weighed = on; weighedAt = clock; launch { weigh(id) } }
+                        }
                         // Snapmaker's own camera service goes to sleep a while after it was last asked for pictures.
                         if ((visible.value || snap.phase == Phase.Printing && settings.value.watch) && clock - wokeAt > (if (BuildConfig.U1 && visible.value) 12_000 else 60_000)) state(id)?.webcam?.let { wokeAt = clock; c.wakeCamera(it) }
                         // At home again after using remote access, or that was only a short break: the direct way is better.

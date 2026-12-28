@@ -107,6 +107,7 @@ import app.printdeck.Section
 import app.printdeck.tool
 import app.printdeck.PrinterState
 import app.printdeck.Repo
+import app.printdeck.Roll
 import app.printdeck.Snapshot
 import app.printdeck.Spools
 import app.printdeck.fileTitle
@@ -259,7 +260,7 @@ private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit
                 }
                 if (n.busy) Secondary(if (n.skipped.isEmpty()) "Skip objects" else "Skip objects (${n.skipped.size} skipped)", Modifier.fillMaxWidth()) { skip = true }
             }
-            "heads" -> if (n.phase != Phase.Down && n.phase != Phase.Starting) Heads(n) { heat = it }
+            "heads" -> if (n.phase != Phase.Down && n.phase != Phase.Starting) Heads(n, s.rolls) { heat = it }
             "heat" -> if (n.phase != Phase.Down && n.phase != Phase.Starting) n.heaters.find { part == "heat ${it.name}" }?.let { h -> Temperature(h, n.spools) { heat = h } }
             "filament" -> if (s.tellsLoaded) LoadedFilament(s) else if (n.phase != Phase.Down && n.phase != Phase.Starting) SyncSpools(s, n.spools != null)
             "care" -> s.hours?.let { h -> s.printer.care.filter { it.due(h) }.takeIf { it.isNotEmpty() }?.let { due ->
@@ -310,7 +311,7 @@ private fun Job(s: PrinterState, n: Snapshot) = Panel {
 private fun Fact(k: String, v: String, m: Modifier) = Column(m) { Text(k, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(v, style = MaterialTheme.typography.titleMedium) }
 
 @Composable
-private fun Heads(n: Snapshot, set: (Heater) -> Unit) { val tools = n.heaters.filter { it.tool != null }.sortedBy { it.tool }; if (tools.size > 1) Toolheads(tools, n.spools?.slots, n.activeTool, set) }
+private fun Heads(n: Snapshot, rolls: Map<Int, Roll>, set: (Heater) -> Unit) { val tools = n.heaters.filter { it.tool != null }.sortedBy { it.tool }; if (tools.size > 1) Toolheads(tools, n.spools?.slots, n.activeTool, rolls, set) }
 
 @Composable
 private fun Temperature(h: Heater, spools: Spools?, set: () -> Unit) = Column(Modifier.fillMaxWidth().clip(corner(0.8f)).box(0.8f).clickable(onClickLabel = "Set ${h.label} temperature", onClick = set).padding(16.dp, 12.dp)) {
@@ -423,7 +424,7 @@ private fun ControlTab(s: PrinterState, n: Snapshot, m: Modifier) {
     fun jog(axis: String, sign: String) = send("SAVE_GCODE_STATE NAME=printdeck_move\nG91\nG1 $axis$sign$dist F${if (axis == "Z") 600 else 6000}\nRESTORE_GCODE_STATE NAME=printdeck_move")
     Scroll(m) {
         Boxes(Arrange.parts(Arrange.CONTROL, s)) { part -> when (part.substringBefore(' ')) {
-            "heads" -> Heads(n) { heat = it }
+            "heads" -> Heads(n, s.rolls) { heat = it }
             "heat" -> n.heaters.find { part == "heat ${it.name}" }?.let { h -> Temperature(h, n.spools) { heat = h } }
             "move" -> Panel {
                 PanelTitle("Move")
@@ -509,6 +510,8 @@ fun StartDialog(s: PrinterState, n: Snapshot, path: String, known: Meta?, close:
     if (changing) { PickLoaded(s) { changing = false }; return }
     val check = if (ready) FilamentCheck.check(meta, s.spools(n)?.let { if (nozzles != null) it.straight() else it }) else null
     val wrong = check is FilamentCheck.Wrong
+    LaunchedEffect(s.printer.id) { repo.weigh(s.printer.id) }
+    val short = if (n.busy) null else Roll.short(meta, s.spools(n)?.let { if (nozzles != null) it.straight() else it }, s.rolls)
     fun go(anyway: Boolean) { close(); repo.startPrint(s.printer.id, path, anyway, known.takeIf { nozzles != null }, nozzles); started() }
     if (sure && wrong && !n.busy) {
         Confirm("Start with the wrong filament?", "${check!!.text}\n\nPrinting at the wrong temperature can clog the nozzle or ruin the print.", "Print anyway", true, { sure = false }) { go(true) }
@@ -525,6 +528,7 @@ fun StartDialog(s: PrinterState, n: Snapshot, path: String, known: Meta?, close:
                 Icon(when (check) { is FilamentCheck.Match -> Icons.Outlined.Check; is FilamentCheck.Wrong -> Icons.Outlined.ReportGmailerrorred; else -> Icons.AutoMirrored.Outlined.HelpOutline }, null, tint = ink)
                 Text(check.text, color = ink)
             }
+            short?.let { Text("$it\nYou can start anyway, or load a fuller spool.", color = MaterialTheme.colorScheme.onSurface) }
             nozzles?.takeIf { (n.spools?.slots?.size ?: 0) > 1 }?.let { Text("Prints with ${nozzleWords(it)}") }
             meta?.let { if (it.estimated > 0) Text("Takes about ${PrintWatcher.duration(it.estimated)}" + if (it.filamentG > 0) " and ${Math.round(it.filamentG)} g of filament" else "") }
             Text(if (n.busy) "Another print is running, so this can't start yet." else if (wrong && s.tellsLoaded) "Load the right filament, then update what's loaded." else if (wrong) "Load the right filament, or change what the printer says is loaded, and this updates by itself." else "Make sure the bed is clear. You won't be there to check.", color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -205,10 +205,43 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
         if (!isU1 || slot == null) return "The printer didn't say what's loaded. It may still be starting up."
         if (now.busy) return "It's printing. This can be changed after the print."
         if (!slot.present) return "Nothing is loaded in nozzle ${n + 1}."
+        if (slot.spool > 0 && spoolman) return "This comes from Spoolman. Take the spool off there first."
         if (slot.tagged) return "The printer read this spool's own tag, so it can't be changed here."
         gcode("SET_PRINT_FILAMENT_CONFIG CONFIG_EXTRUDER='$n'" + (reel?.let { " FILAMENT_TYPE='${it.type}' FILAMENT_SUBTYPE='${it.kind}' VENDOR='${Filaments.GENERIC}'" } ?: "") + (colour?.let { " FILAMENT_COLOR_RGBA='%06XFF'".format(it) } ?: ""))
         val new = poll().spools?.slots?.getOrNull(n)
         return if ((reel == null || new?.type == reel.type && new.kind == reel.kind) && (colour == null || new?.color == colour)) null else "The printer didn't take the change. Try again."
+    }
+
+    private val spoolman get() = isU1 && Roll.MACRO in macros
+
+    /** Asks Spoolman through the printer, which knows where it is. */
+    private suspend fun roller(path: String): Any? {
+        val r = post("/server/spoolman/proxy", body = JSONObject().put("request_method", "GET").put("path", path).put("use_v2_response", true)).opt("result")
+        // An older Moonraker hands over Spoolman's answer as it is.
+        if (r !is JSONObject || !r.has("response") || !r.has("error")) return r
+        r.optJSONObject("error")?.let { throw ApiError(it.optInt("status_code"), if (it.optInt("status_code") == 404) "Spoolman doesn't have this spool any more." else "The printer can't reach Spoolman. See if it is running.") }
+        return r.opt("response")
+    }
+
+    /** Every spool in use. */
+    suspend fun rolls(): List<Roll> = Roll.list(roller("/v1/spool") as? org.json.JSONArray ?: throw ApiError(0, "The printer didn't pass on Spoolman's list. Try again."))
+    /** The one with this number, or null if it was deleted there. */
+    suspend fun roll(id: Int): Roll? = try { (roller("/v1/spool/$id") as? JSONObject)?.let(Roll::from) } catch (e: ApiError) { if (e.code == 404) null else throw e }
+
+    /**
+     * Has the paxx12 firmware take over spool [id] from Spoolman for nozzle [n], or none with 0. It looks the spool up by itself a
+     * moment later, sets filament and colour by it, and links the spool's tag if it read one. Nothing heats or moves.
+     */
+    suspend fun setRoll(n: Int, id: Int): String? {
+        val now = poll(); val slot = now.spools?.slots?.getOrNull(n)
+        if (slot == null) return "The printer didn't say what's loaded. It may still be starting up."
+        if (!spoolman) return "Spoolman isn't set up on the printer any more."
+        if (now.busy) return "It's printing. This can be changed after the print."
+        if (!slot.present) return "Nothing is loaded in nozzle ${n + 1}."
+        if (id > 0 && roll(id) == null) return "Spoolman doesn't have this spool any more."
+        gcode("${Roll.MACRO} CHANNEL=$n SPOOL_ID=$id")
+        repeat(20) { if (poll().spools?.slots?.getOrNull(n)?.spool == id) return null; kotlinx.coroutines.delay(500) }
+        return "The printer didn't take the change. See if Spoolman is running, then try again."
     }
 
     /** Tells the U1 that nozzle [n] is high flow or standard, as its own screen does. It is a note: nothing heats or moves. */

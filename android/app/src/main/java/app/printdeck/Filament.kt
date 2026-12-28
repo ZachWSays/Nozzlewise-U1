@@ -3,7 +3,8 @@ package app.printdeck
 import org.json.JSONObject
 
 /** What a printer says is loaded at one nozzle. [type] is empty when nobody told it; [kind] is a variety such as "Matte". */
-data class Slot(val type: String, val color: Int?, val present: Boolean = true, val kind: String = "", val vendor: String = "", /** Read from the spool's own tag. */ val tagged: Boolean = false) {
+data class Slot(val type: String, val color: Int?, val present: Boolean = true, val kind: String = "", val vendor: String = "", /** Read from the spool's own tag. */ val tagged: Boolean = false,
+    /** Its number in Spoolman, 0 without one. The printer then calls the filament [tagged] too. */ val spool: Int = 0) {
     val words get() = "$type $kind".trim()
     /** Such as "Silk PLA", with the brand if the printer knows one. */
     val title get() = "${vendor.takeUnless { it.equals(Filaments.GENERIC, true) }.orEmpty()} ${Filaments.name(type, kind)}".trim()
@@ -21,12 +22,12 @@ data class Spools(val slots: List<Slot>, val map: List<Int>) {
             fun known(s: String) = s.trim().takeUnless { it.isEmpty() || it.equals("NONE", true) || it == "null" }.orEmpty()
             val types = o.optJSONArray("filament_type").strings().ifEmpty { return null }
             val sub = o.optJSONArray("filament_sub_type").strings(); val color = o.optJSONArray("filament_color_rgba").strings(); val vendor = o.optJSONArray("filament_vendor").strings()
-            val there = o.optJSONArray("filament_exist"); val tag = o.optJSONArray("filament_official")
+            val there = o.optJSONArray("filament_exist"); val tag = o.optJSONArray("filament_official"); val rolls = o.optJSONArray("filament_spool_id")
             return Spools(types.mapIndexed { i, t ->
                 val type = known(t); val kind = known(sub.getOrElse(i) { "" })
                 // "PLA" with sub type "CF" is written the way slicers write it; names such as Basic or Matte don't change the material.
                 val filled = type.isNotEmpty() && kind.uppercase() in setOf("CF", "GF")
-                Slot(if (filled) "$type-$kind" else type, if (type.isEmpty()) null else color.getOrNull(i)?.take(6)?.let(Tint::parse), there?.optBoolean(i, true) ?: true, if (filled) "" else kind, known(vendor.getOrElse(i) { "" }), tag?.optBoolean(i) ?: false)
+                Slot(if (filled) "$type-$kind" else type, if (type.isEmpty()) null else color.getOrNull(i)?.take(6)?.let(Tint::parse), there?.optBoolean(i, true) ?: true, if (filled) "" else kind, known(vendor.getOrElse(i) { "" }), tag?.optBoolean(i) ?: false, rolls?.optInt(i) ?: 0)
             }, o.optJSONArray("extruder_map_table").doubles().map { it.toInt() })
         }
     }
