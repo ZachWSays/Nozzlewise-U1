@@ -1,6 +1,8 @@
 package app.printdeck
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -332,6 +334,26 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     suspend fun deleteFile(path: String) = call(Request.Builder().url(fileUrl(path)).delete())
     fun fileUrl(path: String): HttpUrl = (p.base + "/server/files/gcodes").toHttpUrl().newBuilder().apply { path.split('/').forEach(::addPathSegment) }.build()
 
+    /** Where the nozzle is at this moment, or null while the printer can't say. Small enough to ask for a few times a second. */
+    suspend fun motion(): Motion? {
+        val r = post("/printer/objects/query", body = JSONObject().put("objects", MOTION)).optJSONObject("result") ?: return null
+        val s = r.optJSONObject("status") ?: return null; val head = s.optJSONObject("toolhead"); val live = s.optJSONObject("motion_report")
+        val at = (live?.optJSONArray("live_position") ?: head?.optJSONArray("position")).doubles().takeIf { it.size > 2 } ?: return null
+        val off = s.optJSONObject("gcode_move")?.optJSONArray("homing_origin").doubles(); fun off(i: Int) = off.getOrElse(i) { 0.0 }
+        return Motion(r.optDouble("eventtime").takeIf { it.isFinite() } ?: (System.nanoTime() / 1e9), at[0] - off(0), at[1] - off(1), at[2] - off(2), live?.num("live_velocity") ?: 0.0, s.optJSONObject("virtual_sdcard")?.num("file_position")?.toLong() ?: 0, Heater(head?.str("extruder").orEmpty(), 0.0, 0.0).tool ?: 0)
+    }
+
+    /** Gets a file that is on the printer. [heard] is told how far it is, from 0 to 1, when the size is known. */
+    suspend fun fetch(path: String, to: File, heard: (Float) -> Unit) = withContext(Dispatchers.IO) {
+        val call = open(fileUrl(path).toString()); val stop = launch(Dispatchers.Default) { try { awaitCancellation() } finally { call.cancel() } } // reading waits for nobody
+        try { call.execute().use { r ->
+            if (!r.isSuccessful) throw ApiError(r.code, "The printer wouldn't hand over the file (${r.code})")
+            val b = r.body!!; val all = b.contentLength(); var n = 0L; val buf = ByteArray(1 shl 16)
+            to.outputStream().use { o -> b.byteStream().use { i -> while (true) { val k = i.read(buf); if (k < 0) break; o.write(buf, 0, k); n += k; if (all > 0) heard(n.toFloat() / all) } } }
+            if (all > 0 && n != all) throw IOException("The file came only in part")
+        } } finally { stop.cancel() }
+    }
+
     suspend fun start(file: String) {
         val r = post("/printer/print/start", "filename" to file, slow = true).optJSONObject("result")
         if (r?.str("state") == "error") throw ApiError(400, r.str("message").ifBlank { "The printer refused to start" }) // the U1 says no this way
@@ -460,6 +482,7 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     companion object {
         private const val STOCK_U1 = "/files/camera/monitor.jpg"
         private val JSON = "application/json".toMediaType()
+        private val MOTION = JSONObject().apply { for ((k, v) in mapOf("motion_report" to listOf("live_position", "live_velocity"), "virtual_sdcard" to listOf("file_position"), "toolhead" to listOf("extruder", "position"), "gcode_move" to listOf("homing_origin"))) put(k, org.json.JSONArray(v)) }
         private val WANTED = setOf("machine_state_manager", "print_stats", "virtual_sdcard", "webhooks", "heater_bed", "toolhead", "gcode_move", "fan", "exclude_object", "exception_manager",
             "purifier", "dragonbreath", "print_task_config", "temperature_sensor cavity", "extruder", "extruder1", "extruder2", "extruder3", "extruder4", "extruder5")
         private val WANTED_PREFIX = listOf("heater_generic ", "filament_switch_sensor ", "filament_motion_sensor ", "filament_feed ")

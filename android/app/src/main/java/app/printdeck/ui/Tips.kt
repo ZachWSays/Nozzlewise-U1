@@ -45,6 +45,7 @@ private val TIPS = listOf(
         Tip(Icons.Outlined.Straighten, if (BuildConfig.U1) "Calibrate the printer" else "Calibrate the U1", "In the menu at the top right of its page, or in the list's own menu. The app says which ones run by themselves and which need you."),
         if (BuildConfig.U1) null else Tip(Icons.Outlined.Palette, "Tap Loaded filament", "On the Creator Pro, to say which filament and colour is in it."),
         Tip(Icons.Outlined.Fullscreen, "Tap the video", "For the full screen button. Zoom with two fingers, or tap twice."),
+        Tip(Icons.Outlined.ViewInAr, "Tap 3D print on the video", "To watch the print grow in 3D, with the nozzle at work. Drag to turn it, and use the slider to look back at earlier layers."),
         Tip(Icons.Outlined.Block, "Tap Skip objects during a print", "To leave out one part that failed. The rest keeps printing."),
         Tip(Icons.Outlined.DashboardCustomize, "Tap the grid button on a printer's page", "To move its boxes by their dots, and to make them half or full width by the bar on their edge."),
     ),

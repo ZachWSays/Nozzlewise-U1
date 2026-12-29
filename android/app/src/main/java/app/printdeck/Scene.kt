@@ -32,6 +32,17 @@ data class Eye(val yaw: Double, val pitch: Double, val far: Double, val x: Doubl
         val rows = arrayOf(row(right, 1 / (TAN * aspect)), row(up, 1 / TAN), row(back, (end + near) / (near - end)).also { it[3] += 2 * end * near / (near - end) }, row(back, -1.0))
         return FloatArray(16) { rows[it % 4][it / 4].toFloat() }
     }
+    /** From the same side, so near that all [points] just fit between these edges of the picture, which go from -1 to 1. */
+    fun framed(points: List<DoubleArray>, aspect: Double, left: Double, right: Double, low: Double, high: Double): Eye {
+        var e = this
+        repeat(12) {
+            val m = e.matrix(aspect); var x0 = 1e9; var x1 = -1e9; var y0 = 1e9; var y1 = -1e9
+            for (p in points) { val on = { r: Int -> m[r] * p[0] + m[r + 4] * p[1] + m[r + 8] * p[2] + m[r + 12] }; val w = on(3).coerceAtLeast(1.0); val u = on(0) / w; val v = on(1) / w; x0 = minOf(x0, u); x1 = max(x1, u); y0 = minOf(y0, v); y1 = max(y1, v) }
+            val k = max((x1 - x0) / (right - left), (y1 - y0) / (high - low)).coerceIn(0.5, 2.0)
+            e = e.pinch(1.0, ((left + right) / 2 * k - (x0 + x1) / 2) * 500 * aspect, -((low + high) / 2 * k - (y0 + y1) / 2) * 500, 1000).let { it.copy(far = (it.far * k).coerceIn(15.0, 1500.0)) }
+        }
+        return e
+    }
     private fun row(v: DoubleArray, k: Double) = doubleArrayOf(v[0] * k, v[1] * k, v[2] * k, -(v[0] * at[0] + v[1] * at[1] + v[2] * at[2]) * k)
 
     /** The line of sight through a point on the screen, as where it starts and which way it goes. */
@@ -160,16 +171,45 @@ void main() { color = vec4(vColor, 1.0); }"""
     fun rgb(c: Int) = floatArrayOf((c shr 16 and 255) / 255f, (c shr 8 and 255) / 255f, (c and 255) / 255f)
 }
 
-/** Draws [scene] each time it is asked to. All of it runs on OpenGL's own thread. */
-class SceneDrawer(private val broken: () -> Unit) : GLSurfaceView.Renderer {
+/** What drawing with OpenGL takes. All of it runs on OpenGL's own thread. */
+abstract class Drawer(private val broken: () -> Unit) : GLSurfaceView.Renderer {
+    protected var wide = 1; protected var high = 1; protected var dead = false
+    protected class Failed(why: String) : Exception(why)
+    override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { wide = w; high = h; GLES30.glViewport(0, 0, w, h) }
+    protected fun guard(f: () -> Unit) { try { f() } catch (e: Failed) { android.util.Log.e("PrintDeck", "3D view: ${e.message}"); dead = true; broken() } }
+
+    protected fun at(p: Int, name: String) = GLES30.glGetUniformLocation(p, name)
+    protected fun set(p: Int, name: String, m: FloatArray) = GLES30.glUniformMatrix4fv(at(p, name), 1, false, m, 0)
+    protected fun color(p: Int, c: Int) = GLES30.glUniform3fv(at(p, "uColor"), 1, Shaders.rgb(c), 0)
+    protected fun points(b: Int) { GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, b); GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 12, 0) }
+    protected fun drop(b: Int) { if (b != 0) GLES30.glDeleteBuffers(1, intArrayOf(b), 0) }
+    protected fun floats(a: FloatArray) = Mesh.room(a.size).apply { put(a); rewind() }
+    protected fun buffer(b: java.nio.FloatBuffer) = buffer(b, b.capacity() * 4)
+    protected fun buffer(b: java.nio.Buffer, bytes: Int): Int {
+        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
+        val id = IntArray(1); GLES30.glGenBuffers(1, id, 0); GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, id[0])
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, bytes, b, GLES30.GL_STATIC_DRAW)
+        if (GLES30.glGetError() != GLES30.GL_NO_ERROR) { drop(id[0]); throw Failed("no room for $bytes bytes") }
+        return id[0]
+    }
+    protected fun program(vertex: String, fragment: String): Int {
+        val p = GLES30.glCreateProgram(); val ok = IntArray(1)
+        for ((kind, text) in listOf(GLES30.GL_VERTEX_SHADER to vertex, GLES30.GL_FRAGMENT_SHADER to fragment)) {
+            val s = GLES30.glCreateShader(kind); GLES30.glShaderSource(s, text); GLES30.glCompileShader(s); GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
+            if (ok[0] == 0) throw Failed(GLES30.glGetShaderInfoLog(s)); GLES30.glAttachShader(p, s); GLES30.glDeleteShader(s)
+        }
+        GLES30.glLinkProgram(p); GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0); if (ok[0] == 0) throw Failed(GLES30.glGetProgramInfoLog(p))
+        return p
+    }
+}
+
+/** Draws [scene] each time it is asked to. */
+class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
     @Volatile var scene: Scene? = null
     private var model = 0; private var flat = 0; private var line = 0
     private var bar = 0; private var body = 0; private var bodyOf: java.nio.FloatBuffer? = null; private var tones = 0
     private var plate = 0; private var plateOf: Bed? = null; private var gridPoints = 0
     private var lines = IntArray(0); private var linesOf: Toolpath? = null
-    private var wide = 1; private var high = 1; private var dead = false
-
-    private class Failed(why: String) : Exception(why)
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // A new surface has lost everything that was put in the graphics memory.
@@ -180,7 +220,6 @@ class SceneDrawer(private val broken: () -> Unit) : GLSurfaceView.Renderer {
         }
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
     }
-    override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { wide = w; high = h; GLES30.glViewport(0, 0, w, h) }
 
     override fun onDrawFrame(gl: GL10?) {
         val s = scene
@@ -188,7 +227,6 @@ class SceneDrawer(private val broken: () -> Unit) : GLSurfaceView.Renderer {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         if (s != null && !dead) guard { draw(s) }
     }
-    private fun guard(f: () -> Unit) { try { f() } catch (e: Failed) { android.util.Log.e("PrintDeck", "3D view: ${e.message}"); dead = true; broken() } }
 
     private fun draw(s: Scene) {
         val eye = s.eye.matrix(wide.toDouble() / high); val back = FloatArray(3) { s.eye.back[it].toFloat() }
@@ -243,29 +281,6 @@ class SceneDrawer(private val broken: () -> Unit) : GLSurfaceView.Renderer {
         }
     }
 
-    private fun at(p: Int, name: String) = GLES30.glGetUniformLocation(p, name)
-    private fun set(p: Int, name: String, m: FloatArray) = GLES30.glUniformMatrix4fv(at(p, name), 1, false, m, 0)
-    private fun color(p: Int, c: Int) = GLES30.glUniform3fv(at(p, "uColor"), 1, Shaders.rgb(c), 0)
-    private fun points(b: Int) { GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, b); GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 12, 0) }
-    private fun drop(b: Int) { if (b != 0) GLES30.glDeleteBuffers(1, intArrayOf(b), 0) }
-    private fun floats(a: FloatArray) = Mesh.room(a.size).apply { put(a); rewind() }
-    private fun buffer(b: java.nio.FloatBuffer) = buffer(b, b.capacity() * 4)
-    private fun buffer(b: java.nio.Buffer, bytes: Int): Int {
-        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
-        val id = IntArray(1); GLES30.glGenBuffers(1, id, 0); GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, id[0])
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, bytes, b, GLES30.GL_STATIC_DRAW)
-        if (GLES30.glGetError() != GLES30.GL_NO_ERROR) { drop(id[0]); throw Failed("no room for $bytes bytes") }
-        return id[0]
-    }
-    private fun program(vertex: String, fragment: String): Int {
-        val p = GLES30.glCreateProgram(); val ok = IntArray(1)
-        for ((kind, text) in listOf(GLES30.GL_VERTEX_SHADER to vertex, GLES30.GL_FRAGMENT_SHADER to fragment)) {
-            val s = GLES30.glCreateShader(kind); GLES30.glShaderSource(s, text); GLES30.glCompileShader(s); GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
-            if (ok[0] == 0) throw Failed(GLES30.glGetShaderInfoLog(s)); GLES30.glAttachShader(p, s); GLES30.glDeleteShader(s)
-        }
-        GLES30.glLinkProgram(p); GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0); if (ok[0] == 0) throw Failed(GLES30.glGetProgramInfoLog(p))
-        return p
-    }
     private companion object {
         val STILL = FloatArray(16) { if (it % 5 == 0) 1f else 0f }
         val COLORS = Toolpath.kinds.flatMap { Shaders.rgb(it.second).toList() }.toFloatArray()

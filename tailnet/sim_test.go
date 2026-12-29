@@ -34,6 +34,10 @@ func TestSimulatedPrinters(t *testing.T) {
 	good, bad := photos(t)
 	u1 := &sim{name: "lava", state: "standby", target: 0, cam: good, u1: true, spool: "PCTG"}
 	ff := &sim{name: "secondpi", state: "standby", cam: good, locked: true}
+	if f := os.Getenv("SIM_GCODE"); f != "" {
+		u1.play = play(f)
+		ff.play = play(os.Getenv("SIM_GCODE2"))
+	}
 	printer(t, ctl, "lava", 80, u1)
 	printer(t, ctl, "secondpi", 7125, ff)
 	printerAlso(t, "secondpi", 80, ff)
@@ -142,6 +146,8 @@ func TestSimulatedPrinters(t *testing.T) {
 	t.Fatal(http.ListenAndServe("127.0.0.1:8899", nil))
 }
 
+var began = time.Now()
+
 type sim struct {
 	kept           map[string]any // Moonraker's own storage, where the phones share what they know
 	spool          string
@@ -173,6 +179,7 @@ type sim struct {
 	refuse         string
 	sent           []map[string]any // uploaded files
 	cal            calibration
+	play           *played
 }
 
 func (s *sim) set(v string) {
@@ -207,9 +214,17 @@ func (s *sim) set(v string) {
 
 func (s *sim) progress() float64 {
 	if s.state == "printing" {
-		return math.Min(0.999, s.base+time.Since(s.since).Seconds()/5400)
+		return math.Min(0.999, s.base+time.Since(s.since).Seconds()/s.long())
 	}
 	return s.base
+}
+
+// long is how many seconds the print takes.
+func (s *sim) long() float64 {
+	if s.play != nil {
+		return s.play.long
+	}
+	return 5400
 }
 
 func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -317,6 +332,19 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"heater_bed":     m{"temperature": near(bed), "target": bed}, "extruder": m{"temperature": near(s.target), "target": s.target}, "fan": m{"speed": 0.6},
 			"exclude_object":                s.parts(),
 			"filament_switch_sensor runout": m{"enabled": true, "filament_detected": true}}
+		if s.play != nil {
+			x, y, z, v, read, tool := s.play.now(pr * s.play.long)
+			if s.state != "printing" {
+				v = 0
+			}
+			st["motion_report"] = m{"live_position": []float64{x, y, z, 0}, "live_velocity": v}
+			st["virtual_sdcard"] = m{"progress": pr, "file_position": read}
+			st["gcode_move"].(m)["gcode_position"] = []float64{x, y, z, 0}
+			st["toolhead"].(m)["position"] = []float64{x, y, z, 0}
+			if s.u1 && tool < len(s.tools) && s.tools[tool] > 0 {
+				st["toolhead"].(m)["extruder"] = fmt.Sprintf("extruder%d", s.tools[tool])
+			}
+		}
 		if s.u1 {
 			st["purifier"] = m{"power_detected": true, "mode": s.mode, "exhaust_fan": m{"speed": s.exhaust, "delay": 180}, "inner_fan": m{"speed": s.inner, "delay": 180}}
 			reason := s.dragon
@@ -343,7 +371,11 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			s.calibrating(st)
 		}
-		ok(m{"status": st})
+		ok(m{"status": st, "eventtime": time.Since(began).Seconds()})
+	case p == "/server/files/metadata" && s.play != nil:
+		ok(m{"estimated_time": s.play.long, "size": len(s.play.text), "modified": 1798156800, "gcode_start_byte": 1000, "gcode_end_byte": len(s.play.text) - 1000, "layer_height": 0.2, "first_layer_height": 0.2, "layer_count": strings.Count(string(s.play.text), "\n;LAYER_CHANGE"), "object_height": 40, "filament_weight_total": 27.4, "filament_type": "PLA;PLA", "filament_weight": []float64{20.4, 7}, "thumbnails": []m{{"width": 300, "relative_path": ".thumbs/t.png"}}})
+	case strings.HasPrefix(p, "/server/files/gcodes/") && strings.HasSuffix(p, ".gcode") && s.play != nil:
+		http.ServeContent(w, r, "a.gcode", time.Time{}, strings.NewReader(string(s.play.text)))
 	case p == "/server/files/metadata":
 		ok(m{"estimated_time": 5400, "gcode_start_byte": 1000, "gcode_end_byte": 8001000, "layer_height": 0.2, "first_layer_height": 0.2, "layer_count": 180, "object_height": 36, "filament_weight_total": 27.4, "filament_type": "PLA;PETG", "filament_weight": []float64{27.4, 0}, "thumbnails": []m{{"width": 300, "relative_path": ".thumbs/t.png"}}})
 	case p == "/server/files/list":

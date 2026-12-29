@@ -74,6 +74,8 @@ data class PrinterState(
     /** Red, green, blue and white. A light without a white of its own may still report one, which it shows as all three. */
     fun glow(l: Light): List<Double> = l.color.map { if (l.coarse) Light.fromCoarse(it) else it }.let { if (l.id in whiteOnly) listOf(0.0, 0.0, 0.0, it.max()) else if (l.id !in withWhite && it[3] > 0.01 && it.take(3).all { c -> c < 0.01 }) listOf(it[3], it[3], it[3], 0.0) else if (l.id in withWhite) it else it.take(3) + 0.0 }
     val switchedOff get() = link == Link.Offline && power == Power.Off
+    /** There is a print to show in 3D: one that is going on, or that has just finished. */
+    val solidToo get() = snap != null && snap.filename.isNotEmpty() && (snap.busy || snap.phase == Phase.Complete)
     val webcam get() = webcams.find { it.name == printer.camera && !it.screen } ?: webcams.firstOrNull { !it.screen }
 }
 

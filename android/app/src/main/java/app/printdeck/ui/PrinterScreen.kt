@@ -237,6 +237,7 @@ private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit
     var heat by remember { mutableStateOf<Heater?>(null) }
     val views by repo.viewing.collectAsState()
     val cam = s.webcams.find { it.name == views[id] } ?: s.webcam
+    val solid = s.solidToo && (s.printer.solid || cam == null); val live = rememberLive(s, n, solid)
     Scroll(m) {
         if (n.phase == Phase.Down || n.phase == Phase.Failed) Trouble(if (n.phase == Phase.Down) "Klipper stopped" else "The print failed", n.message.trim()) {
             if (n.phase == Phase.Down) Primary("Restart Klipper") { repo.command(id, "Restarting") { firmwareRestart() } }
@@ -245,9 +246,12 @@ private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit
         CalibrationNote(s, calibrate)
         Boxes(Arrange.parts(Arrange.PRINT, s)) { part -> when (part.substringBefore(' ')) {
             "camera" -> {
-                val frame = Modifier.fillMaxWidth().aspectRatio(if (cam?.screen == true) 1.5f else 16f / 9).clip(corner())
+                val frame = Modifier.fillMaxWidth().aspectRatio(if (solid) livePictureShape() else if (cam?.screen == true) 1.5f else 16f / 9).clip(corner())
                 // One stream at a time, which also keeps the large one smooth.
-                if (cam != null) { if (full) Box(frame.background(Color(0xFF120B19))) else ZoomCamera(s, cam, frame) { full = true } }
+                if (cam != null || solid) Box(frame.background(Color(0xFF120B19))) { if (!full) {
+                    if (solid) LivePicture(live, s, Modifier.fillMaxSize()) { full = true } else if (cam != null) ZoomCamera(s, cam, Modifier.fillMaxSize()) { full = true }
+                    if (cam != null && s.solidToo) PictureChoice(solid, Modifier.align(Alignment.TopStart).padding(8.dp)) { to -> repo.state(id)?.printer?.let { repo.edit(it.copy(solid = to)) } }
+                } }
             }
             "job" -> if (n.busy || n.phase == Phase.Complete || n.phase == Phase.Cancelled) Job(s, n)
             "buttons" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -277,7 +281,7 @@ private fun PrintTab(s: PrinterState, n: Snapshot, m: Modifier, care: () -> Unit
     heat?.let { SetTemperature(s, it) { heat = null } }
     if (skip && n.busy) key(n.filename) { SkipObjects(n, { skip = false }) { p -> repo.command(id, "Skipping ${p.label}") { skip(p.name) } } }
     if (again) StartDialog(s, n, n.filename, s.meta?.takeIf { it.filename == n.filename }, { again = false }) {}
-    if (full && cam != null) FullCamera(s, cam) { full = false }
+    if (full && solid) FullLive(live, s) { full = false } else if (full && cam != null) FullCamera(s, cam) { full = false }
 }
 
 @Composable

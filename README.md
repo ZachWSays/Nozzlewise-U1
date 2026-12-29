@@ -56,6 +56,7 @@ The same list is in the app under **Settings**, then **Tips**.
 | Change the prime tower or switch it off | **Prime tower** in the **Slice** tab, with a model that needs one |
 | Print supports with another filament | **Supports** in the **Slice** tab, then **Supports printed with** or **Layer touching the model** |
 | Lay a model on another side | Tap **Lay on a face**, then tap that side |
+| Watch the print in 3D | Tap **3D print** on the video. Drag sideways to turn it, zoom with two fingers, tap twice for the whole print |
 | See the camera full screen | **Tap** the video, then the full screen button. Zoom with two fingers, or tap twice |
 | Leave out one part that failed | Tap **Skip objects** during the print |
 | Move the boxes on a printer's page | Tap the **grid button** at the top, then drag the dots. Drag the bar on the edge to change the width |
@@ -68,12 +69,20 @@ The same list is in the app under **Settings**, then **Tips**.
 
 <table>
 <tr>
+<td width="50%"><img src="docs/screenshots/live-3d.jpg" alt="Tap 3D print on the video to watch the print grow in 3D"></td>
+<td width="50%"><img src="docs/screenshots/live-3d-full.jpg" alt="The live 3D view full screen, following the nozzle"></td>
+</tr>
+</table>
+
+<table>
+<tr>
 <td width="50%"><img src="docs/screenshots/full-screen-camera.jpg" alt="Tap the video, then the full screen button. Pinch or tap twice to zoom"></td>
 <td width="50%"><img src="docs/screenshots/hold-the-printer.jpg" alt="Hold the printer in the list for more: updates, history, maintenance, calibration and settings"></td>
 </tr>
 </table>
 
 - Camera, progress, time left, layer and temperatures. The camera also shows on the first screen, and on the printer's page you can make it full screen and zoom in up to five times.
+- The print in 3D, live. Tap **3D print** on the video: what is done shows in your loaded colours, the rest like glass, with all four toolheads and the one at work. Turn it, follow the nozzle, or slide back to earlier layers. It is drawn from the print file, about a second behind the printer, so it can't show a failed print. That's what the camera is for.
 - Alerts when a print finishes, pauses or goes wrong, and when maintenance is due. You can also turn on alerts for a print starting, its third layer and a cancelled print.
 - "Goes wrong" covers failed prints, filament running out, faults the U1 reports itself (its own spaghetti detection too), a temperature that drifts off, a print that stops moving, and a printer that stops answering.
 - A camera check on the phone looks for spaghetti every 20 seconds. It misses some failures, so it's only a second pair of eyes. It can pause the print by itself if you turn that on.

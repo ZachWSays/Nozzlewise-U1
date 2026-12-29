@@ -45,7 +45,7 @@ object Arrange {
         val heads = Section("heads", "Toolheads", fits = false).takeIf { tools > 1 }
         val warm = heat.mapIndexed { i, h -> Section("heat ${h.name}", h.label, half = i < heat.lastIndex || i % 2 == 1) }
         return if (page == CONTROL) listOfNotNull(heads) + warm + listOfNotNull(Section("move", "Move", fits = false), Section("fan", "Part fan").takeIf { n.fan != null }, Section("macros", "Macros").takeIf { s.macros.isNotEmpty() })
-        else listOfNotNull(Section("camera", "Camera").takeIf { s.webcam != null }, Section("job", "Progress", "During and after a print"), Section("buttons", "Print buttons", "Pause, Cancel, Choose a file"), heads) + warm + listOfNotNull(
+        else listOfNotNull(Section("camera", if (s.webcam != null) "Camera and 3D print" else "3D print", if (s.webcam != null) null else "During and after a print"), Section("job", "Progress", "During and after a print"), Section("buttons", "Print buttons", "Pause, Cancel, Choose a file"), heads) + warm + listOfNotNull(
             Section("filament", "Loaded filament").takeIf { s.isU1 || s.tellsLoaded }, Section("care", "Maintenance", "When something is due").takeIf { s.printer.care.isNotEmpty() }, Section("cover", "Top cover").takeIf { n.cover != null }) +
             n.filters.map { Section("filter ${it.pin}", it.name) } + n.lights.map { Section("light ${it.id}", if (n.lights.size == 1) "Light" else pretty(it.name)) } +
             listOfNotNull(Section("tune", "Fine-tune", "During a print"), Section("power", "Power").takeIf { s.printer.plug != null }, Section("watching", "What is being watched", "During a print"))

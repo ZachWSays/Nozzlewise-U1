@@ -36,9 +36,9 @@ class ArrangeTest {
 
     @Test fun `only what a printer has is offered`() {
         val one = PrinterState(Printer("c", "Creator", "h", 1), Link.Online, Snapshot(heaters = listOf(Heater("extruder", 20.0, 0.0), Heater("heater_bed", 20.0, 0.0))))
-        assertEquals(listOf("job", "buttons", "heat extruder", "heat heater_bed", "filament", "tune", "watching"), Arrange.parts(Arrange.PRINT, one).ids()); assertEquals(listOf(true, true), Arrange.parts(Arrange.PRINT, one).filter { it.id.startsWith("heat") }.map { it.half })
+        assertEquals("without a camera there is still the print in 3D", listOf("camera", "job", "buttons", "heat extruder", "heat heater_bed", "filament", "tune", "watching"), Arrange.parts(Arrange.PRINT, one).ids()); assertEquals(listOf(true, true), Arrange.parts(Arrange.PRINT, one).filter { it.id.startsWith("heat") }.map { it.half })
         val four = one.copy(isU1 = true, snap = Snapshot(heaters = listOf("extruder", "extruder1", "extruder2", "extruder3", "heater_bed").map { Heater(it, 20.0, 0.0, true) }, lights = listOf(Light("led cavity", listOf(0.0, 0.0, 0.0, 0.0))), filters = listOf(AirFilter("output_pin filter", false))))
-        assertEquals(listOf("job", "buttons", "heads", "heat heater_bed", "filament", "filter output_pin filter", "light led cavity", "tune", "watching"), Arrange.parts(Arrange.PRINT, four).ids()); assertFalse("a bed alone takes the row", Arrange.parts(Arrange.PRINT, four)[3].half)
+        assertEquals(listOf("camera", "job", "buttons", "heads", "heat heater_bed", "filament", "filter output_pin filter", "light led cavity", "tune", "watching"), Arrange.parts(Arrange.PRINT, four).ids()); assertFalse("a bed alone takes the row", Arrange.parts(Arrange.PRINT, four)[4].half)
         assertEquals(listOf("heads", "heat heater_bed", "move"), Arrange.parts(Arrange.CONTROL, four).ids())
     }
 }
