@@ -259,20 +259,42 @@ class PresetResolver(private val engine: EngineSettings, private val builtIn: (S
 
 /**
  * What the owner wants for supports with this model. Null means "as the process says", and a profile stays exactly as it was
- * until something here differs from it.
+ * until something here differs from it. [base] and [face] are the nozzles, from 0, for the supports and for their layers that touch the model;
+ * null prints them with what the model is printed with.
  */
-data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedOnly: Boolean? = null, val angle: Int? = null) {
+data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedOnly: Boolean? = null, val angle: Int? = null, val base: Int? = null, val face: Int? = null) {
     /** With the process's own values filled in. */
-    fun with(p: JSONObject): Supports = Supports(on ?: (p.optString("enable_support") == "1"), tree ?: p.optString("support_type").startsWith("tree"), bedOnly ?: (p.optString("support_on_build_plate_only") == "1"), angle ?: p.optString("support_threshold_angle").toDoubleOrNull()?.toInt() ?: 30)
+    fun with(p: JSONObject): Supports = Supports(on ?: (p.optString("enable_support") == "1"), tree ?: p.optString("support_type").startsWith("tree"), bedOnly ?: (p.optString("support_on_build_plate_only") == "1"), angle ?: p.optString("support_threshold_angle").toDoubleOrNull()?.toInt() ?: 30, base, face)
+    /** The nozzles that print supports, on a printer with [count] of them. */
+    fun nozzles(p: JSONObject, count: Int) = if (with(p).on == true && count > 1) setOfNotNull(base, face).filter { it < count }.toSet() else emptySet()
     fun into(p: JSONObject): JSONObject {
         val o = JSONObject(p.toString()); val all = with(p)
         if (all.on != true) return o.put("enable_support", "0")
         o.put("enable_support", "1").put("support_on_build_plate_only", if (all.bedOnly == true) "1" else "0").put("support_threshold_angle", "${all.angle}")
-        o.put("support_filament", "0").put("support_interface_filament", "0") // the one filament there is, not the nozzle a process may name
+        // 0 is whatever is being printed with, not the nozzle a process may name.
+        val count = p.optJSONArray("nozzle_diameter")?.length() ?: 1; fun of(n: Int?) = if (n != null && count > 1 && n < count) "${n + 1}" else "0"
+        o.put("support_filament", of(base)).put("support_interface_filament", of(face))
         val type = if (all.tree == true) "tree(auto)" else "normal(auto)"
         // "Manual" only supports what was painted in the slicer, and an STL has nothing painted. A style belongs to its own type.
         if (p.optString("support_type") != type) { if (p.optString("support_type").startsWith("tree") != all.tree) o.put("support_style", "default"); o.put("support_type", type) }
         return o
+    }
+    companion object {
+        /** The nozzles that this profile prints supports with, besides those of the model. */
+        fun named(p: JSONObject) = if (p.optString("enable_support") != "1") emptySet() else listOf("support_filament", "support_interface_filament").mapNotNull { p.optString(it).toIntOrNull()?.minus(1)?.takeIf { n -> n >= 0 && n < (p.optJSONArray("nozzle_diameter")?.length() ?: 1) } }.toSet()
+        private val PETG = setOf("PETG", "PCTG", "PET")
+        /** Whether these two come apart by themselves, so that no gap is needed between them. [made] says that the first was made for supports. */
+        fun parts(face: String, model: String, made: Boolean = false): Boolean { val a = FilamentCheck.family(face); val b = FilamentCheck.family(model); return a != b && (made || a == "PLA" && b in PETG || a in PETG && b == "PLA") }
+        /** Closes the gap under the model where the supports' last layers don't stick to it, for a smooth underside. [model] are the nozzles that print the model. */
+        fun close(p: JSONObject, model: Set<Int>): Boolean {
+            if (p.optString("enable_support") != "1") return false; val n = (p.optString("support_interface_filament").toIntOrNull() ?: 0) - 1; if (n < 0 || n in model) return false
+            fun of(k: String, i: Int): String = p.optJSONArray(k)?.let { a -> a.optString(if (i < a.length()) i else 0) } ?: p.optString(k)
+            val made = of("filament_is_support", n) == "1" || of("filament_soluble", n) == "1"
+            if (model.any { !parts(of("filament_type", n), of("filament_type", it), made) }) return false
+            p.put("support_top_z_distance", "0").put("support_interface_spacing", "0").put("support_interface_pattern", "rectilinear_interlaced")
+            if ((p.optString("support_interface_top_layers").toIntOrNull() ?: 0) < 2) p.put("support_interface_top_layers", "2")
+            return true
+        }
     }
 }
 

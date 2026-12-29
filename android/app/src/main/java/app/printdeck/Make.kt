@@ -9,9 +9,11 @@ import java.nio.FloatBuffer
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 /** What a shape in a model is for, with the word Bambu Studio and Orca have for it. A zone isn't printed itself: what is inside it gets its colour. */
@@ -168,49 +170,100 @@ class Drawn(val xyz: FloatBuffer, val tone: ByteArray) {
     }
 }
 
+/** What the owner wants for the tower with this model. Null means that the app or the process decides. [wall] is the nozzle, from 0, that prints its outside, and [x] and [y] are its middle on the bed. */
+data class TowerWish(val on: Boolean = true, val kind: String? = null, val wall: Int? = null, val x: Double? = null, val y: Double? = null) {
+    val moved get() = x != null && y != null
+}
+
 /**
- * The block printed beside a model in several colours, where each nozzle gets its filament flowing before it goes to the model. [x] and [y] are its
- * lower left corner in the printer's own millimetres, and [room] is what is kept free for it with its brim: from x, y, to x, y.
+ * The block printed beside a model in several colours, where each nozzle gets its filament flowing before it goes to the model. [x] and [y] are where the
+ * engine puts it, in the printer's own millimetres, and [room] is what is kept free for it with its brim: from x, y, to x, y. [trouble] says why it can't stand there.
  */
-class Tower(val x: Double, val y: Double, val room: DoubleArray) {
+class Tower(val x: Double, val y: Double, val room: DoubleArray, private val wish: TowerWish = TowerWish(), val trouble: String? = null) {
     /** Tells the engine about it. [at] is the same place in the engine's coordinates. */
-    fun into(p: JSONObject, nozzles: Int, at: FloatArray): JSONObject = p.put("enable_prime_tower", "1").put("wipe_tower_rotation_angle", "0").put("print_sequence", "by layer")
-        // Newer presets ask for a ribbed tower, whose size isn't known here. The cone keeps a tall one steady too.
-        .apply { if (optString("wipe_tower_wall_type") == "rib") { put("wipe_tower_wall_type", "cone"); if (first("wipe_tower_cone_angle", 0.0) <= 0) put("wipe_tower_cone_angle", "15") } }
+    fun into(p: JSONObject, nozzles: Int, at: FloatArray): JSONObject = dressed(p, wish).put("enable_prime_tower", "1").put("wipe_tower_rotation_angle", "0").put("print_sequence", "by layer")
+        .put("wipe_tower_filament", if (wish.wall != null && wish.wall < nozzles) "${wish.wall + 1}" else "0")
         .put("wipe_tower_x", JSONArray(List(nozzles) { "${at[0]}" })).put("wipe_tower_y", JSONArray(List(nozzles) { "${at[1]}" }))
 
     companion object {
-        const val NO_ROOM = "There's no room beside the model for the tower that gets each nozzle flowing. Move the model towards a corner, make it smaller, print fewer copies, or print it in one colour."
+        const val NO_ROOM = "There's no room beside the model for the tower that gets each nozzle flowing. Drag the tower to a free place, move the model towards a corner, make it smaller, print fewer copies, or print it in one colour."
+        const val CLOSE = "The tower is too close to the model. Drag it further away, or let the app place it."
+        const val TOUCH = "The tower and the model, or something printed around it such as supports or a brim, would touch. Move the tower further away and slice again."
+        /** Orca's own names. */
+        val KINDS = listOf("rectangle" to "Rectangle", "cone" to "Cone", "rib" to "Ribbed")
         private const val APART = 8.0
         private fun JSONObject.first(k: String, other: Double) = (optJSONArray(k)?.optString(0) ?: optString(k)).trimEnd('%').toDoubleOrNull() ?: other
+        private fun JSONObject.most(k: String, other: Double) = (optJSONArray(k)?.let { a -> List(a.length()) { a.optString(it) } } ?: listOf(optString(k))).map { it.trimEnd('%').toDoubleOrNull() ?: other }.max()
 
-        /** How wide and deep it gets, without its brim, worked out as the engine's WipeTower2.cpp does. */
-        fun size(p: JSONObject, colours: Int, height: Double): Pair<Double, Double> {
-            val wide = p.first("prime_tower_width", 60.0); val line = p.first("nozzle_diameter", 0.4) * 1.25; val inner = wide - 3 * line
-            val layer = min(p.first("layer_height", 0.2), p.first("initial_layer_print_height", 0.2)); val area = layer * (line - layer * (1 - Math.PI / 4))
-            val each = ((p.first("prime_volume", 45.0) / area / inner).toInt() + 2) * line * p.first("wipe_tower_extra_spacing", 100.0) / 100
-            val deep = (colours - 1) * each + 2 * line
+        /** The kind that is printed. Newer presets ask for ribs. Those get a cone, which also keeps a tall tower steady, unless the owner chose ribs here. */
+        fun kind(p: JSONObject, w: TowerWish) = w.kind ?: p.optString("wipe_tower_wall_type").let { if (it == "rib") "cone" else it.ifEmpty { "rectangle" } }
+        private fun dressed(p: JSONObject, w: TowerWish): JSONObject {
+            val k = kind(p, w); val said = p.optString("wipe_tower_wall_type"); if (w.kind == null && (k == said || said.isEmpty())) return p
+            p.put("wipe_tower_wall_type", k)
+            return if (k != "cone") p.put("wipe_tower_cone_angle", "0") else if (p.first("wipe_tower_cone_angle", 0.0) <= 0) p.put("wipe_tower_cone_angle", "15") else p
+        }
+
+        /** How wide and deep it gets, without its brim, and how far its cone or ribs reach over the left and front edge of the block that the engine puts in its place. */
+        class Size(val wide: Double, val deep: Double, val left: Double, val front: Double)
+        /** Worked out as the engine's WipeTower2.cpp does. */
+        fun size(p: JSONObject, colours: Int, height: Double): Size {
+            val wide = p.first("prime_tower_width", 60.0); val line = p.first("nozzle_diameter", 0.4) * 1.25; val layer = min(p.first("layer_height", 0.2), p.first("initial_layer_print_height", 0.2))
+            val apart = p.first("wipe_tower_extra_spacing", 100.0) / 100; val flow = p.first("wipe_tower_extra_flow", 100.0) / 100
+            /** The lines it takes to put down this much, in lines this thick. */
+            fun lines(volume: Double, thick: Double, long: Double) = (volume / (layer * (thick - layer * (1 - Math.PI / 4))) / long).toInt() + 1
+            // Some filaments are also pushed out quickly before their nozzle is put away, in lines twice as thick.
+            val pushed = if ((p.optJSONArray("filament_multitool_ramming")?.let { a -> List(a.length()) { a.optString(it) } } ?: listOf(p.optString("filament_multitool_ramming"))).any { it == "1" }) p.most("filament_multitool_ramming_volume", 10.0) else 0.0
+            fun deep(wide: Double, colours: Int): Double {
+                val inner = wide - 3 * line; val each = (lines(p.first("prime_volume", 45.0) / flow, line, inner) + 1) * line * apart * flow + if (pushed > 0) lines(pushed, 2 * line, inner) * 2 * line * apart else 0.0
+                return (colours - 1) * each + 2 * line
+            }
+            val deep = deep(wide, colours)
+            if (p.optString("wipe_tower_wall_type") == "rib") {
+                // As wide as it is deep, with ribs that stick out at its corners.
+                val side = ceil(sqrt(deep * wide) / line - 1e-9) * line; val d = deep(side, colours); val across = hypot(side, d); val least = steady(height)
+                val rib = max(across, max(across, if (d < least) least * sqrt(2.0) else 0.0) + p.first("wipe_tower_extra_rib_length", 0.0)); val thick = min(p.first("wipe_tower_rib_width", 8.0), min(side, d) / 2)
+                val out = (rib - across + thick) / 2 / sqrt(2.0); return Size(max(side, d) + 2 * out, max(side, d) + 2 * out, out, out)
+            }
             // It stands on a cone that is wider the taller it gets.
             val r = tan(Math.toRadians(p.first("wipe_tower_cone_angle", 0.0) / 2)) * height; val w = 0.66 * wide; val across = hypot(w / 2, deep / 2)
             val stretch = if (r > across) { val s = (r - across) * 0.5 * deep / across; (w / 2 + s * w / deep + s * deep / w) / (w / 2) } else 1.0
-            return max(wide, 2 * r * stretch) to max(deep, 2 * r)
+            // The cone is around the middle of the block, which is less deep when no layer has all the changes.
+            val front = max(0.0, r + 2 - deep(wide, 2) / 2); return Size(max(wide, 2 * r * stretch), front + max(deep, deep / 2 + r), max(0.0, r * stretch - wide / 2), front)
+        }
+        /** How deep a tower with ribs has to reach for its height. */
+        private fun steady(height: Double): Double {
+            val t = listOf(5.0 to 5.0, 100.0 to 20.0, 250.0 to 40.0, 350.0 to 60.0); if (height <= t[0].first) return t[0].second
+            for ((a, b) in t.zipWithNext()) if (height <= b.first) return a.second + (height - a.first) / (b.first - a.first) * (b.second - a.second)
+            return t.last().second
         }
 
-        /** The nearest free place to the model, or null when the bed has none. */
-        fun of(p: JSONObject, at: Placed, bed: Bed, colours: Int, supports: Boolean): Tower? {
-            val wide = p.first("prime_tower_width", 60.0); val (w, d) = size(p, colours, at.size[2]); val brim = p.first("prime_tower_brim_width", 3.0).let { if (it < 0) 8.0 else it } + 1
-            val rw = w + 2 * brim; val rd = d + 2 * brim
-            val side = APART + (if (supports) 6 else 0) + if (p.optString("brim_type").let { it == "no_brim" || it.isEmpty() }) 0.0 else p.first("brim_width", 0.0)
-            val x0 = at.spots.minOf { it.x } - side; val x1 = at.spots.maxOf { it.x } + at.size[0] + side; val y0 = at.spots.minOf { it.y } - side; val y1 = at.spots.maxOf { it.y } + at.size[1] + side
+        /**
+         * Where the owner wants it, or else the nearest free place to the model. Without a free place it stands in a corner and says so. Null when the bed is too small for it.
+         * [copies] are the outlines of what is printed. Without them the whole group counts as one block.
+         */
+        fun of(p: JSONObject, at: Placed, bed: Bed, colours: Int, supports: Boolean, wish: TowerWish = TowerWish(), copies: List<Copy> = emptyList()): Tower? {
+            val o = dressed(JSONObject(p.toString()), wish); val size = size(o, colours, at.size[2]); val brim = o.first("prime_tower_brim_width", 3.0).let { if (it < 0) 8.0 else it } + 1
+            val rw = size.wide + 2 * brim; val rd = size.deep + 2 * brim; val more = (if (supports) 6 else 0) + if (o.optString("brim_type").let { it == "no_brim" || it.isEmpty() }) 0.0 else o.first("brim_width", 0.0)
+            val x0 = at.spots.minOf { it.x }; val x1 = at.spots.maxOf { it.x } + at.size[0]; val y0 = at.spots.minOf { it.y }; val y1 = at.spots.maxOf { it.y } + at.size[1]; val side = APART + more
             // The start code cleans the nozzle along the front edge.
             val left = bed.left + 2; val right = bed.right - 2 - rw; val front = bed.front + 12; val back = bed.back - 2 - rd; if (right < left || back < front) return null
+            fun tower(x: Double, y: Double, trouble: String?) = Tower(x + brim + size.left, y + brim + size.front, doubleArrayOf(x, y, x + rw, y + rd), wish, trouble)
+            if (wish.moved) {
+                val x = (wish.x!! - rw / 2).coerceIn(left, right); val y = (wish.y!! - rd / 2).coerceIn(front, back); val gap = 2 + more
+                val outlines = copies.map { it.outline }.ifEmpty { listOf(listOf(x0 to y0, x1 to y0, x1 to y1, x0 to y1)) }
+                return tower(x, y, CLOSE.takeIf { outlines.any { meets(it, x - gap, y - gap, x + rw + gap, y + rd + gap) } })
+            }
             fun steps(a: Double, b: Double, also: List<Double>) = generateSequence(a) { it + 5 }.takeWhile { it < b }.toList() + b + also.filter { it in a..b }
-            val spot = steps(left, right, listOf(x0 - rw, x1)).flatMap { x -> steps(front, back, listOf(y0 - rd, y1)).map { y -> x to y } }
-                .filter { (x, y) -> x + rw <= x0 + 1e-6 || x >= x1 - 1e-6 || y + rd <= y0 + 1e-6 || y >= y1 - 1e-6 }
-                .minByOrNull { (x, y) -> hypot(x + rw / 2 - (x0 + x1) / 2, y + rd / 2 - (y0 + y1) / 2) } ?: return null
-            val deep = (d - deepest(p, colours)) / 2
-            return Tower(spot.first + brim + (w - wide) / 2, spot.second + brim + deep, doubleArrayOf(spot.first, spot.second, spot.first + rw, spot.second + rd))
+            val spot = steps(left, right, listOf(x0 - side - rw, x1 + side)).flatMap { x -> steps(front, back, listOf(y0 - side - rd, y1 + side)).map { y -> x to y } }
+                .filter { (x, y) -> x + rw <= x0 - side + 1e-6 || x >= x1 + side - 1e-6 || y + rd <= y0 - side + 1e-6 || y >= y1 + side - 1e-6 }
+                .minByOrNull { (x, y) -> hypot(x + rw / 2 - (x0 + x1) / 2, y + rd / 2 - (y0 + y1) / 2) } ?: return tower(right, back, NO_ROOM)
+            return tower(spot.first, spot.second, null)
         }
-        private fun deepest(p: JSONObject, colours: Int) = size(p, colours, 0.0).second
+        /** Whether this outline, which has no hollows, reaches into the rectangle: there is no line between the two. */
+        private fun meets(o: List<Pair<Double, Double>>, x0: Double, y0: Double, x1: Double, y1: Double): Boolean {
+            val r = listOf(x0 to y0, x1 to y0, x1 to y1, x0 to y1)
+            fun between(a: Double, b: Double): Boolean { val p = o.map { it.first * a + it.second * b }; val q = r.map { it.first * a + it.second * b }; return p.max() <= q.min() || q.max() <= p.min() }
+            return !between(1.0, 0.0) && !between(0.0, 1.0) && o.indices.none { i -> val a = o[i]; val b = o[(i + 1) % o.size]; (a != b) && between(b.second - a.second, a.first - b.first) }
+        }
     }
 }

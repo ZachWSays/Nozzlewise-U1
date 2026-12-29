@@ -73,9 +73,9 @@ fun Mesh.faceAt(t: Turned, percent: Double, spots: List<Spot>, o: DoubleArray, d
 
 /**
  * Everything in one picture. Colours are 0xRRGGBB. [tints] are those of the model's filaments, or none to draw it all in [body]. With [spools], by nozzle,
- * the layers are in the colours they print in. [tower] is the room kept for the tower.
+ * the layers are in the colours they print in. [tower] is the room kept for the tower, drawn in [ground] with an edge in [edge].
  */
-class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null)
+class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate)
 
 object Shaders {
     const val MODEL = """#version 300 es
@@ -205,8 +205,8 @@ class SceneDrawer(private val broken: () -> Unit) : GLSurfaceView.Renderer {
         color(flat, s.line); GLES30.glDrawArrays(GLES30.GL_LINES, 4, gridPoints)
 
         s.tower?.let { r ->
-            val f = r.map { it.toFloat() }; val b = buffer(floats(floatArrayOf(f[0], f[1], 0.05f, f[2], f[1], 0.05f, f[2], f[3], 0.05f, f[0], f[3], 0.05f, f[0], f[1], 0.05f)))
-            points(b); color(flat, s.body); GLES30.glDrawArrays(GLES30.GL_LINE_STRIP, 0, 5); drop(b)
+            val f = r.map { it.toFloat() }; val b = buffer(floats(floatArrayOf(f[0], f[1], 0.03f, f[2], f[1], 0.03f, f[0], f[3], 0.03f, f[2], f[3], 0.03f, f[0], f[1], 0.05f, f[2], f[1], 0.05f, f[2], f[3], 0.05f, f[0], f[3], 0.05f, f[0], f[1], 0.05f)))
+            points(b); if (s.eye.pitch > 0) { color(flat, s.ground); GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4) }; color(flat, s.edge); GLES30.glDrawArrays(GLES30.GL_LINE_STRIP, 4, 5); drop(b)
         }
 
         s.mesh?.let { m ->

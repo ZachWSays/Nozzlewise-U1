@@ -124,6 +124,15 @@ class PresetsTest {
         val known = EngineSettings(File(assets, "settings.txt").readText()); for (k in listOf("support_type" to "tree(auto)", "support_type" to "normal(auto)", "support_style" to "default")) assertTrue(k.second in known[k.first]!!.choices)
         assertEquals("PLA", resolver.material(bundle, "Spool")); assertEquals("PETG", resolver.material(bundle, "Old"))
     }
+    @Test fun `supports can have nozzles of their own`() {
+        fun p(vararg types: String) = JSONObject().put("nozzle_diameter", JSONArray(List(types.size) { "0.4" })).put("filament_type", JSONArray(types.toList())).put("support_type", "tree(auto)").put("support_top_z_distance", "0.2")
+        val s = Supports(on = true, tree = true, face = 1); val o = s.into(p("PETG", "PLA", "PETG")); assertEquals("0", o.getString("support_filament")); assertEquals("2", o.getString("support_interface_filament")); assertEquals(setOf(1), Supports.named(o)); assertEquals(setOf(1), s.nozzles(o, 3))
+        assertTrue(Supports.close(o, setOf(0))); assertEquals("0", o.getString("support_top_z_distance"))
+        // The same family, or the model's own nozzle: the gap stays.
+        for (x in listOf(s.into(p("PLA", "PLA Silk")) to setOf(0), s.into(p("PETG", "PLA")) to setOf(0, 1), s.into(p("ABS", "PLA")) to setOf(0))) { assertFalse(Supports.close(x.first, x.second)); assertEquals("0.2", x.first.getString("support_top_z_distance")) }
+        assertTrue("made for supports", Supports.close(s.into(p("ABS", "PLA").put("filament_is_support", JSONArray(listOf("0", "1")))), setOf(0)))
+        assertEquals("one nozzle", "0", s.into(p("PETG")).getString("support_interface_filament")); assertEquals(emptySet<Int>(), Supports.named(s.copy(on = false).into(p("PETG", "PLA")))); assertEquals(emptySet<Int>(), s.nozzles(p("PETG"), 1))
+    }
     @Test fun `files that aren't a printer export are refused with a reason`() {
         assertThrows(PresetTrouble::class.java) { read("not a zip".toByteArray()) }
         assertThrows(PresetTrouble::class.java) { read(zip("filament/c.json" to base)) }

@@ -94,8 +94,8 @@ The same list is in the app under **Settings**, then **Tips**.
 - STL, 3MF and ZIP files. From a 3MF only the shapes and colours are used, never its printer settings.
 - OrcaSlicer's U1 presets for 0.2, 0.4, 0.6 and 0.8 mm nozzles are built in. You can also import your own from Orca as a "Printer config bundle".
 - Move, turn, resize, copy, lay on a face, and put several different models on one plate.
-- Several colours, matched to the spools that are loaded, with a prime tower. Or print models one after another, which needs no tower.
-- Normal and tree supports, layer height, walls, top and bottom layers, infill and its pattern, and brim. It tells you when a part seems to need supports.
+- Several colours, matched to the spools that are loaded, with a prime tower that you can move, change or switch off. Or print models one after another, which needs no tower.
+- Normal and tree supports, also with another filament such as PLA under PETG, layer height, walls, top and bottom layers, infill and its pattern, and brim. It tells you when a part seems to need supports.
 - Look through the finished layers in 3D, then send the file or save the G-code.
 - Before a print starts, it checks that the loaded filament matches the file.
 - Tick bed leveling, flow calibration or timelapse as you start a print. Your choice is remembered.

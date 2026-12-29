@@ -51,7 +51,7 @@ private val TIPS = listOf(
     "Models and slicing" to listOf(
         Tip(Icons.Outlined.Shield, "Tap the shield in the 3Drop tab", "To show ads again, if a page doesn't work without them. They are blocked from the start."),
         Tip(Icons.Outlined.Download, "Download a whole kit", "Get every part in the 3Drop tab, one by one or as a ZIP. Then tap Choose and tick the ones for this plate."),
-        Tip(Icons.Outlined.ViewInAr, "Drag with one finger", "With Look on, it turns the view. With Move on, it moves the model on the bed."),
+        Tip(Icons.Outlined.ViewInAr, "Drag with one finger", "With Look on, it turns the view. With Move on, it moves the model or the prime tower on the bed."),
         Tip(Icons.Outlined.ZoomOutMap, "Use two fingers", "To zoom and slide the view at any time."),
         Tip(Icons.Outlined.OpenWith, "Tap Lay on a face", "Then tap the side of the model that should sit on the bed."),
         Tip(Icons.Outlined.Share, "Share a model to Nozzlewise", "From your files or another app, and it opens in the Slice tab."),

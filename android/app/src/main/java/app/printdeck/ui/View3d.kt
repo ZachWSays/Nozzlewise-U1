@@ -79,10 +79,10 @@ enum class Finger(val label: String) { Look("Look"), Move("Move"), Face("Lay on 
 /**
  * The bed with the model on it, or with the finished layers up to [layer] when there is a [path].
  * [move] gets where the group should go, [tap] the line of sight under the finger.
- * [tints], [spools] and [tower] are as in [Scene]. [plain] is the colour of a model printed in one, if the spool's is known.
+ * [tints], [spools] and [tower] are as in [Scene], and [wrong] when the tower can't stand there. [shift] gets where its middle should go. [plain] is the colour of a model printed in one, if the spool's is known.
  */
 @Composable
-fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Double, path: Toolpath?, layer: Int, finger: Finger, modifier: Modifier, tints: List<Int> = emptyList(), plain: Int? = null, spools: List<Int> = emptyList(), tower: DoubleArray? = null, move: (Double, Double) -> Unit, tap: (DoubleArray, DoubleArray) -> Unit) {
+fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Double, path: Toolpath?, layer: Int, finger: Finger, modifier: Modifier, tints: List<Int> = emptyList(), plain: Int? = null, spools: List<Int> = emptyList(), tower: DoubleArray? = null, wrong: Boolean = false, shift: ((Double, Double) -> Unit)? = null, move: (Double, Double) -> Unit, tap: (DoubleArray, DoubleArray) -> Unit) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var eye by remember { mutableStateOf<Eye?>(null) }
     var broken by remember { mutableStateOf(false) }
@@ -102,7 +102,7 @@ fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Dou
     val e = eye
     val scene = e?.let {
         Scene(it, bed, mesh.takeIf { path == null && turned != null && placed != null }, if (turned != null && placed != null) placed.spots.map { s -> turned.matrix(percent, s) } else emptyList(), path, layer.coerceIn(0, (path?.layers ?: 1) - 1),
-            ink.background.toArgb(), ink.surfaceContainer.toArgb(), ink.outlineVariant.toArgb(), if (placed?.trouble != null) ink.error.toArgb() else plain?.let { app.printdeck.Shaders.lit(it) } ?: ink.primary.toArgb(), if (placed?.trouble != null) emptyList() else tints, spools, tower)
+            ink.background.toArgb(), ink.surfaceContainer.toArgb(), ink.outlineVariant.toArgb(), if (placed?.trouble != null) ink.error.toArgb() else plain?.let { app.printdeck.Shaders.lit(it) } ?: ink.primary.toArgb(), if (placed?.trouble != null) emptyList() else tints, spools, tower, (if (wrong) ink.error else ink.primary).toArgb(), (if (wrong) ink.errorContainer else ink.secondaryContainer).toArgb())
     }
     val context = LocalContext.current
     val drawer = remember { SceneDrawer { Handler(Looper.getMainLooper()).post { broken = true } } }
@@ -118,14 +118,16 @@ fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Dou
         life.addObserver(o); onDispose { life.removeObserver(o); surface.onPause() }
     }
 
-    val doing by rememberUpdatedState(finger); val onMove by rememberUpdatedState(move); val onTap by rememberUpdatedState(tap); val at by rememberUpdatedState(placed)
+    val doing by rememberUpdatedState(finger); val onMove by rememberUpdatedState(move); val onTap by rememberUpdatedState(tap); val at by rememberUpdatedState(placed); val block by rememberUpdatedState(tower); val onShift by rememberUpdatedState(shift)
     Box(modifier.clipToBounds().onSizeChanged { size = it }) {
         AndroidView({ surface }, Modifier.fillMaxSize()) { if (scene != null) { drawer.scene = scene; it.requestRender() } }
         Box(Modifier.fillMaxSize().semantics { contentDescription = if (path != null) "The finished layers in 3D" else "The model on the bed in 3D" }.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false); var moved = false; var many = false
-                var held: Pair<Double, Double>? = null; var from = 0.0 to 0.0
+                var held: Pair<Double, Double>? = null; var from = 0.0 to 0.0; var tall = false
                 fun bedAt(p: Offset) = eye?.onBed(p.x.toDouble(), p.y.toDouble(), this.size.width, this.size.height)
+                /** Whether this is the tower, which is dragged by itself, and where its middle is. */
+                fun tower(b: Pair<Double, Double>?) = block?.takeIf { r -> onShift != null && b != null && b.first in r[0]..r[2] && b.second in r[1]..r[3] }?.let { r -> (r[0] + r[2]) / 2 to (r[1] + r[3]) / 2 }
                 do {
                     val ev = awaitPointerEvent(); val on = ev.changes.filter { it.pressed }
                     if (on.size > 1) {
@@ -133,8 +135,8 @@ fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Dou
                         eye = eye?.pinch(zoom.toDouble(), pan.x.toDouble(), pan.y.toDouble(), this.size.height)
                     } else if (on.size == 1 && !many) {
                         val p = on[0]
-                        if (!moved && (p.position - down.position).getDistance() > viewConfiguration.touchSlop) { moved = true; held = bedAt(p.previousPosition); from = (at?.x ?: 0.0) to (at?.y ?: 0.0) }
-                        if (moved && doing == Finger.Move) { val h = held; val b = bedAt(p.position); if (h != null && b != null) onMove(from.first + b.first - h.first, from.second + b.second - h.second) }
+                        if (!moved && (p.position - down.position).getDistance() > viewConfiguration.touchSlop) { moved = true; held = bedAt(p.previousPosition); val b = tower(bedAt(down.position)); tall = b != null; from = b ?: ((at?.x ?: 0.0) to (at?.y ?: 0.0)) }
+                        if (moved && doing == Finger.Move) { val h = held; val b = bedAt(p.position); if (h != null && b != null) (if (tall) onShift else onMove)?.invoke(from.first + b.first - h.first, from.second + b.second - h.second) }
                         else if (moved) { val d = p.position - p.previousPosition; eye = eye?.orbit(d.x.toDouble(), d.y.toDouble()) }
                     }
                     ev.changes.forEach { it.consume() }

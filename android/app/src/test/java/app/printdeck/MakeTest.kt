@@ -33,10 +33,29 @@ class MakeTest {
     @Test fun `the tower stays off the model and on the bed`() {
         val bed = Bed(0.0, 0.0, 270.0, 270.0, 270.0); val p = JSONObject("""{"prime_tower_width":"30","nozzle_diameter":["0.4","0.4","0.4","0.4"],"layer_height":"0.2","initial_layer_print_height":"0.25","prime_volume":"45","wipe_tower_extra_spacing":"120%","wipe_tower_cone_angle":"15","prime_tower_brim_width":"5","brim_type":"auto_brim","brim_width":"5"}""")
         for (side in listOf(10f, 60f, 150f, 190f)) for (x in listOf(-200.0, 0.0, 200.0)) for (y in listOf(-200.0, 0.0, 200.0)) for (n in 2..4) {
-            val t = Turned.of(mesh(Make(listOf(block(Role.Solid, 1, listOf(0f, 0f, 0f), listOf(side, side, side))), emptyList())), Turn()); val at = Placed.of(t, Pose(x = x, y = y), bed); val r = Tower.of(p, at, bed, n, true)?.room ?: run { assertTrue("$side $x $y $n", side == 190f || side == 150f && x == 0.0 && y == 0.0); continue }; val s = at.spots[0]
+            val t = Turned.of(mesh(Make(listOf(block(Role.Solid, 1, listOf(0f, 0f, 0f), listOf(side, side, side))), emptyList())), Turn()); val at = Placed.of(t, Pose(x = x, y = y), bed); val r = Tower.of(p, at, bed, n, true)!!.takeIf { it.trouble == null }?.room ?: run { assertTrue("$side $x $y $n", side == 190f || side == 150f && x == 0.0 && y == 0.0); continue }; val s = at.spots[0]
             assertTrue(r[0] >= 0 && r[1] >= 10 && r[2] <= 270 && r[3] <= 270); assertTrue(r[2] < s.x - 5 || r[0] > s.x + side + 5 || r[3] < s.y - 5 || r[1] > s.y + side + 5)
         }
-        val t = Turned.of(mesh(Make(listOf(block(Role.Solid, 1, listOf(0f, 0f, 0f), listOf(250f, 250f, 5f))), emptyList())), Turn()); assertNull(Tower.of(p, Placed.of(t, Pose(), bed), bed, 2, false))
+        val t = Turned.of(mesh(Make(listOf(block(Role.Solid, 1, listOf(0f, 0f, 0f), listOf(250f, 250f, 5f))), emptyList())), Turn()); assertEquals(Tower.NO_ROOM, Tower.of(p, Placed.of(t, Pose(), bed), bed, 2, false)!!.trouble)
+        assertNull("a bed smaller than the tower", Tower.of(p, Placed.of(t, Pose(), bed), Bed(0.0, 0.0, 40.0, 40.0, 100.0), 2, false))
+    }
+    @Test fun `the tower goes where the owner puts it`() {
+        val bed = Bed(0.0, 0.0, 270.0, 270.0, 270.0); fun p() = JSONObject("""{"prime_tower_width":"30","nozzle_diameter":["0.4","0.4"],"layer_height":"0.2","initial_layer_print_height":"0.25","prime_volume":"45","wipe_tower_extra_spacing":"120%","prime_tower_brim_width":"5","brim_type":"no_brim","brim_width":"5"}""")
+        val t = Turned.of(mesh(Make(listOf(block(Role.Solid, 1, listOf(0f, 0f, 0f), listOf(40f, 40f, 20f))), emptyList())), Turn()); val at = Placed.of(t, Pose(copies = 2), bed); val copies = Copy.all("m", t, Pose(), at)
+        fun of(w: TowerWish, p: JSONObject = p()) = Tower.of(p, at, bed, 2, false, w, copies)!!
+        of(TowerWish(x = 60.0, y = 200.0)).let { assertNull(it.trouble); assertEquals(60.0, (it.room[0] + it.room[2]) / 2, 1e-9); assertEquals(200.0, (it.room[1] + it.room[3]) / 2, 1e-9) }
+        assertEquals(Tower.CLOSE, of(TowerWish(x = 135.0, y = 135.0)).trouble)
+        of(TowerWish(x = -50.0, y = 900.0)).let { assertNull(it.trouble); assertEquals(2.0, it.room[0], 1e-9); assertEquals(268.0, it.room[3], 1e-9) }
+        // Its kind, and the nozzle for its outside.
+        for ((k, a) in listOf("rectangle" to "0", "cone" to "15", "rib" to "0")) of(TowerWish(kind = k, wall = 1)).into(p(), 2, floatArrayOf(1f, 2f)).let { assertEquals(k, it.getString("wipe_tower_wall_type")); assertEquals(a, it.getString("wipe_tower_cone_angle")); assertEquals("2", it.getString("wipe_tower_filament")); assertEquals("1", it.getString("enable_prime_tower")) }
+        val plain = p().put("wipe_tower_wall_type", "rectangle").put("wipe_tower_cone_angle", "15"); of(TowerWish(), plain).into(plain, 2, floatArrayOf(1f, 2f)); assertEquals("nothing chosen", "15", plain.getString("wipe_tower_cone_angle")); assertEquals("0", plain.getString("wipe_tower_filament"))
+        // What some filaments push out before their nozzle is put away needs room as well.
+        val before = Tower.size(p(), 2, 20.0).deep; assertTrue(Tower.size(p().put("filament_multitool_ramming", org.json.JSONArray(listOf("0", "1"))).put("filament_multitool_ramming_volume", org.json.JSONArray(listOf("10", "5"))), 2, 20.0).deep > before + 1)
+    }
+    @Test fun `only a tower that really meets the model is refused`() {
+        val p = SliceProfile(JSONObject("""{"printable_area":["0x0","270x0","270x270","0x270"],"printable_height":"270","nozzle_diameter":["0.4","0.4"]}""").toString()); val a = File.createTempFile("tower", ".gcode"); val b = File.createTempFile("back", ".gcode")
+        fun clash(model: Double) = a.writeText(";TYPE:Outer wall\nG1 X$model Y100 E1\n;TYPE:Prime tower\nG1 X50 Y90 E1\nG1 X80 Y130 E1\n;TYPE:Outer wall\nG1 X$model Y101 E1\n").let { p.putBack(a, b, tower = doubleArrayOf(49.0, 89.0, 81.0, 110.0)); p.clash }
+        assertFalse("larger than expected, but free", clash(84.0)); assertTrue(clash(79.0)); assertTrue(clash(80.2)); assertFalse(clash(48.0)); a.delete(); b.delete()
     }
 
     private fun prepared(m: Make, pose: Pose, colours: Map<Int, Int>?, profile: JSONObject, dir: File, name: String = "Test"): Cut { val mesh = mesh(m); dir.mkdirs(); return Slicer.prepare(dir, Model(name, mesh), Turned.of(mesh, pose.turn), pose, profile, "U1", listOf(0x101010, 0xF0F0F0, 0xD02020, 0x2040C0), colours, 0) }

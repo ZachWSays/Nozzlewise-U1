@@ -6,12 +6,13 @@ import java.io.File
 import java.security.MessageDigest
 
 /** How a model was set up when it was last on the bench. Colours follow the spools, so of those only "all in one" is kept. */
-data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val inside: Inside = Inside(), val one: Boolean = false) {
+data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val inside: Inside = Inside(), val one: Boolean = false, val base: Int? = null, val face: Int? = null, val tower: TowerWish = TowerWish()) {
     fun toJson(): JSONObject = JSONObject().put("turn", JSONArray(pose.turn.m.toList())).put("percent", pose.percent).put("copies", pose.copies).put("x", pose.x).put("y", pose.y).put("one", one).apply {
         supports?.let { put("supports", it) }; inside.walls?.let { put("walls", it) }; inside.infill?.let { put("infill", it) }; inside.pattern?.let { put("pattern", it) }
         inside.layer?.let { put("layer", it) }; inside.brim?.let { put("brim", it) }; inside.brimWidth?.let { put("brimWidth", it) }; inside.top?.let { put("top", it) }; inside.bottom?.let { put("bottom", it) }
+        base?.let { put("base", it) }; face?.let { put("face", it) }; if (!tower.on) put("noTower", true); tower.wall?.let { put("towerWall", it) }; if (tower.moved) put("towerX", tower.x).put("towerY", tower.y)
     }
-    val plain get() = pose.turn.none && pose.percent == 100.0 && pose.copies == 1 && pose.x == 0.0 && pose.y == 0.0 && supports == null && inside == Inside() && !one
+    val plain get() = pose.turn.none && pose.percent == 100.0 && pose.copies == 1 && pose.x == 0.0 && pose.y == 0.0 && supports == null && inside == Inside() && !one && base == null && face == null && tower.copy(kind = null) == TowerWish()
 
     companion object {
         fun from(o: JSONObject): Setup? {
@@ -19,7 +20,8 @@ data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val ins
             if (m.size != 9 || m.any { !it.isFinite() } || !(percent in 0.1..100_000.0)) return null
             fun num(k: String) = if (o.has(k)) o.optDouble(k).takeIf { it.isFinite() } else null
             return Setup(Pose(Turn(m.toDoubleArray()), percent, o.optInt("copies", 1).coerceIn(1, 99), num("x") ?: 0.0, num("y") ?: 0.0), if (o.has("supports")) o.optBoolean("supports") else null,
-                Inside(num("walls")?.toInt(), num("infill")?.toInt(), o.optString("pattern").ifEmpty { null }, num("layer"), o.optString("brim").ifEmpty { null }, num("brimWidth"), num("top")?.toInt(), num("bottom")?.toInt()), o.optBoolean("one"))
+                Inside(num("walls")?.toInt(), num("infill")?.toInt(), o.optString("pattern").ifEmpty { null }, num("layer"), o.optString("brim").ifEmpty { null }, num("brimWidth"), num("top")?.toInt(), num("bottom")?.toInt()), o.optBoolean("one"),
+                num("base")?.toInt()?.takeIf { it >= 0 }, num("face")?.toInt()?.takeIf { it >= 0 }, TowerWish(!o.optBoolean("noTower"), null, num("towerWall")?.toInt()?.takeIf { it >= 0 }, num("towerX"), num("towerY")).let { if (it.moved) it else it.copy(x = null, y = null) })
         }
     }
 }

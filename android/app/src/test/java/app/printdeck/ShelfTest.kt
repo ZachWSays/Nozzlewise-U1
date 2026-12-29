@@ -13,7 +13,7 @@ class ShelfTest {
 
     @Test fun `a model comes back as it was set up`() {
         val s = Shelf(File(tmp.root, "models")); val f = file("a.stl", 100, 1)
-        val setup = Setup(Pose(Turn.about(0, 90).then(Turn.about(2, 15)), 62.5, 3, 4.0, -7.5), true, Inside(4, 0, "gyroid", 0.28, "outer_only", 8.0, 0, 7), true)
+        val setup = Setup(Pose(Turn.about(0, 90).then(Turn.about(2, 15)), 62.5, 3, 4.0, -7.5), true, Inside(4, 0, "gyroid", 0.28, "outer_only", 8.0, 0, 7), true, 0, 2, TowerWish(false, null, 1, 30.5, 200.0))
         val k = s.keep(f, "a.stl", 0, "a.stl", 1)!!; assertNull(k.setup); s.set(k.id, setup.toJson())
         val again = s.keep(f, "renamed.stl", 0, "renamed.stl", 2)!!; val b = Setup.from(again.setup!!)!!
         assertArrayEquals(setup.pose.turn.m, b.pose.turn.m, 0.0); assertEquals(setup.copy(pose = setup.pose.copy(turn = b.pose.turn)), b); assertFalse(b.plain); assertTrue(Setup().plain)
