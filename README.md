@@ -16,20 +16,12 @@ Built with AI, directed and tested by a U1 owner. Not made by or connected with 
 <td width="50%"><img src="docs/screenshots/download-a-kit.jpg" alt="Print a whole kit at once: tap Choose, then tick the parts for this plate"></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/hold-the-printer.jpg" alt="Hold the printer in the list for more: updates, history, maintenance and settings"></td>
-<td width="50%"><img src="docs/screenshots/tap-a-toolhead.jpg" alt="Tap a toolhead to change, load or unload its filament"></td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/screenshots/skip-objects.jpg" alt="Tap Skip objects during a print, then the object that failed"></td>
-<td width="50%"><img src="docs/screenshots/your-own-layout.jpg" alt="Tap the grid button, drag the dots to move a box and the bar to resize it"></td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/screenshots/3d-view.jpg" alt="One finger looks, moves or lays the model on a face; two fingers zoom and slide"></td>
-<td width="50%"><img src="docs/screenshots/themes.jpg" alt="Pick a theme, or use your own photo as the background"></td>
+<td width="50%"><img src="docs/screenshots/calibration.jpg" alt="The calibration page, and the boxes for bed leveling, flow calibration and timelapse when you start a print"></td>
+<td width="50%"><img src="docs/screenshots/it-calls-you.jpg" alt="A window that says to pull the filament out, and the other times the app calls you"></td>
 </tr>
 </table>
 
-The print states in the pictures on this page are examples.
+The print states and spools in the pictures on this page are examples. There are more pictures under [Everything it does](#everything-it-does).
 
 ## Install
 
@@ -60,7 +52,9 @@ The same list is in the app under **Settings**, then **Tips**.
 | Show ads again, if a page doesn't work without them | The **shield** at the top of the **3Drop** tab |
 | Turn the 3D view | Drag with **one finger**, with **Look** on |
 | Zoom or slide the 3D view | Use **two fingers** |
-| Move a model on the bed | Tap **Move**, then drag it |
+| Move a model or the prime tower on the bed | Tap **Move**, then drag it |
+| Change the prime tower or switch it off | **Prime tower** in the **Slice** tab, with a model that needs one |
+| Print supports with another filament | **Supports** in the **Slice** tab, then **Supports printed with** or **Layer touching the model** |
 | Lay a model on another side | Tap **Lay on a face**, then tap that side |
 | See the camera full screen | **Tap** the video, then the full screen button. Zoom with two fingers, or tap twice |
 | Leave out one part that failed | Tap **Skip objects** during the print |
@@ -70,37 +64,82 @@ The same list is in the app under **Settings**, then **Tips**.
 
 ## Everything it does
 
-**Watching**
+### Watching
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/full-screen-camera.jpg" alt="Tap the video, then the full screen button. Pinch or tap twice to zoom"></td>
+<td width="50%"><img src="docs/screenshots/hold-the-printer.jpg" alt="Hold the printer in the list for more: updates, history, maintenance, calibration and settings"></td>
+</tr>
+</table>
+
 - Camera, progress, time left, layer and temperatures. The camera also shows on the first screen, and on the printer's page you can make it full screen and zoom in up to five times.
 - Alerts when a print finishes, pauses or goes wrong, and when maintenance is due. You can also turn on alerts for a print starting, its third layer and a cancelled print.
 - "Goes wrong" covers failed prints, filament running out, faults the U1 reports itself (its own spaghetti detection too), a temperature that drifts off, a print that stops moving, and a printer that stops answering.
 - A camera check on the phone looks for spaghetti every 20 seconds. It misses some failures, so it's only a second pair of eyes. It can pause the print by itself if you turn that on.
-- When the printer needs you, for example to pull filament out, a window opens in the middle of the screen.
+- When the printer needs you, for example to pull filament out, or something goes wrong, a window opens in the middle of the screen. With the app closed you get an alert.
 - A home screen widget with progress and finishing time.
 
-**Controlling**
+### Controlling
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/tap-a-toolhead.jpg" alt="Tap a toolhead to change, load or unload its filament"></td>
+<td width="50%"><img src="docs/screenshots/filaments-by-brand.jpg" alt="Tap a toolhead, then Filament, and open a brand or search"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/skip-objects.jpg" alt="Tap Skip objects during a print, then the object that failed"></td>
+<td width="50%"><img src="docs/screenshots/spoolman.jpg" alt="Grams left on each toolhead, and the list of spools from Spoolman"></td>
+</tr>
+</table>
+
 - Pause, resume, cancel and emergency stop. Skip one failed object and let the rest finish.
 - Change speed, flow, part fan and nozzle height during a print.
 - Temperatures, homing and moving, the light and its brightness, and the printer's macros. It asks before it runs a macro.
 - Load and unload each nozzle with the U1's own feeders, when no print is running.
 - All of the U1's own calibrations: bed leveling, flow, vibration, home, motor vibration, toolhead offsets and manual leveling. They are sorted by how much they need you, and the app leads you through the ones that do.
-- Set the filament and colour on each toolhead. The choice is saved on the printer, so its screen shows it too. Spools the U1 read by their tag can't be changed.
+- Set the filament and colour on each toolhead. Filaments are sorted by brand, with a search: Generic, Snapmaker, Polymaker and more. The choice is saved on the printer, so its screen shows it too. Spools the U1 read by their tag can't be changed.
 - Set each nozzle to standard or high flow, and mark hardened ones.
 - The printer's files, a console for G-code, and its web interface inside the app.
 - Print history with "print again", and maintenance reminders that count printing hours.
 - Lists updates the printer's own updater knows about. It never installs anything on the printer from there.
 
-**Slicing on the phone**
+### Slicing on the phone
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/prime-tower.jpg" alt="Tap Move and drag the prime tower, or choose its type and nozzle"></td>
+<td width="50%"><img src="docs/screenshots/support-materials.jpg" alt="The support layer touching the model printed with another nozzle, and how it looks in the layers"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/print-settings.jpg" alt="Layer height, walls, top and bottom layers, infill and brim for the open model"></td>
+<td width="50%"><img src="docs/screenshots/3d-view.jpg" alt="One finger looks, moves or lays the model on a face; two fingers zoom and slide"></td>
+</tr>
+</table>
+
 - STL, 3MF and ZIP files. From a 3MF only the shapes and colours are used, never its printer settings.
 - OrcaSlicer's U1 presets for 0.2, 0.4, 0.6 and 0.8 mm nozzles are built in. You can also import your own from Orca as a "Printer config bundle".
 - Move, turn, resize, copy, lay on a face, and put several different models on one plate.
-- Several colours, matched to the spools that are loaded, with a prime tower that you can move, change or switch off. Or print models one after another, which needs no tower.
-- Normal and tree supports, also with another filament such as PLA under PETG, layer height, walls, top and bottom layers, infill and its pattern, and brim. It tells you when a part seems to need supports.
+- Several colours, matched to the spools that are loaded. Or print models one after another, which needs no tower.
+- Remembers what was loaded in each nozzle, so you can match colours and filaments with the printer off.
+- A prime tower you can drag where you want it. Choose a rectangle, cone or ribbed one and which nozzle prints its outside, or switch it off.
+- Normal and tree supports. Another nozzle can print all of them, or only the layer that touches the model. PLA under PETG, for example, doesn't stick, so the app then leaves no gap and the underside comes out smoother.
+- Layer height, walls, top and bottom layers, infill and its pattern, and brim. It tells you when a part seems to need supports.
 - Look through the finished layers in 3D, then send the file or save the G-code.
 - Before a print starts, it checks that the loaded filament matches the file.
-- Tick bed leveling, flow calibration or timelapse as you start a print. Your choice is remembered.
+- Tick bed leveling, flow calibration or the printer's own timelapse as you start a print. Your choice is remembered.
 
-**The app itself**
+### The app itself
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/your-own-layout.jpg" alt="Tap the grid button, drag the dots to move a box and the bar to resize it"></td>
+<td width="50%"><img src="docs/screenshots/themes.jpg" alt="Pick a theme, or use your own photo as the background"></td>
+</tr>
+</table>
+
+- Tells you about new versions, and downloads and installs them when you tap the button.
+- A page with tips, under **Settings**.
 - Themes, colours, fonts, your own background picture, and a layout you can rearrange.
 - Backup and restore of your settings.
 
@@ -173,7 +212,7 @@ Read [paxx12's page about chamber heaters](https://snapmakeru1-extended-firmware
 
 - Alerts come from your phone, not from a server. If the phone is off or has no connection, nobody is told. Allow background use when the app asks, or Android may delay them.
 - There is no iPhone version, and it isn't on Google Play.
-- It has no timelapse.
+- You can turn on the printer's timelapse when you start a print, but the app doesn't show the finished videos.
 
 ## Away from home
 
