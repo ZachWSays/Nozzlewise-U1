@@ -60,6 +60,8 @@ data class PrinterState(
     val rolls: Map<Int, Roll> = emptyMap(),
     /** The phone isn't on the printer's network and has no other way to it, so not hearing from it means nothing. */
     val away: Boolean = false,
+    /** What the printer last said is loaded, also from before the app was started. Only to slice with: a print is checked against what the printer says at that moment. */
+    val kept: Spools? = null,
 ) {
     /** Spoolman is set up on this printer, which takes the paxx12 firmware. */
     val spoolman get() = isU1 && Roll.MACRO in macros
@@ -67,6 +69,8 @@ data class PrinterState(
     val tellsLoaded get() = snap != null && snap.spools == null && snap.heaters.count { it.name.startsWith("extruder") } == 1
     /** The printer's own record if it has one, otherwise what the person entered, which also holds while the printer is off. */
     fun spools(now: Snapshot? = snap) = now?.spools ?: if ((tellsLoaded || snap == null && !isU1) && printer.loaded.isNotEmpty()) Spools.single(printer.loaded, printer.loadedColour) else null
+    /** What to slice with: as [spools], or what was there when the printer last answered. */
+    val seen get() = spools() ?: kept
     /** Red, green, blue and white. A light without a white of its own may still report one, which it shows as all three. */
     fun glow(l: Light): List<Double> = l.color.map { if (l.coarse) Light.fromCoarse(it) else it }.let { if (l.id in whiteOnly) listOf(0.0, 0.0, 0.0, it.max()) else if (l.id !in withWhite && it[3] > 0.01 && it.take(3).all { c -> c < 0.01 }) listOf(it[3], it[3], it[3], 0.0) else if (l.id in withWhite) it else it.take(3) + 0.0 }
     val switchedOff get() = link == Link.Offline && power == Power.Off
@@ -397,7 +401,7 @@ class Repo(private val ctx: Context) {
         val old = state(p.id)?.printer ?: return
         val moved = old.host != p.host || old.port != p.port || old.apiKey != p.apiKey
         if (moved) { clients.remove(p.id) }; if (moved || old.away != p.away || old.serial != p.serial) { ways.remove(p.id); homes.remove(p.id); aways.remove(p.id) }
-        printers.update { l -> l.map { if (it.printer.id == p.id) (if (moved) PrinterState(p) else it.copy(printer = p)) else it } }
+        printers.update { l -> l.map { if (it.printer.id == p.id) (if (moved) PrinterState(p, kept = it.kept) else it.copy(printer = p)) else it } }
         save(); wake()
     }
 
@@ -407,7 +411,7 @@ class Repo(private val ctx: Context) {
     fun remove(id: String) {
         loops.remove(id)?.cancel(); finish.remove(id); pictures.update { it - id }; clients.remove(id); watchers.remove(id)
         printers.update { l -> l.filterNot { it.printer.id == id } }
-        prefs.edit().remove("watch_$id").remove("prompt_$id").apply(); alerts.drop { it.printer == id }
+        prefs.edit().remove("watch_$id").remove("prompt_$id").remove("spools_$id").apply(); alerts.drop { it.printer == id }
         notifier.clear(id); save(); WatchService.sync(ctx, this)
     }
 
@@ -490,6 +494,8 @@ class Repo(private val ctx: Context) {
     /** What was ticked before the last print, for the next one. */
     var prelude: Prelude get() = Prelude.read(prefs.getString("prelude", null)); set(v) = prefs.edit().putString("prelude", v.saved).apply()
 
+    private fun keepSpools(id: String, now: Spools) { if (state(id)?.let { it.kept != now } == true) { set(id) { it.copy(kept = now) }; prefs.edit().putString("spools_$id", now.toJson().toString()).apply() } }
+
     /** Asks a printer what is loaded right now. Returns why it couldn't, or null. */
     suspend fun readSpools(id: String): String? {
         val c = client(id) ?: return "That printer isn't in Nozzlewise any more."
@@ -497,7 +503,7 @@ class Repo(private val ctx: Context) {
         return try {
             val now = withTimeoutOrNull(12_000) { c.poll() } ?: return "The printer didn't answer. Try again."
             if (now.spools == null) return "The printer didn't say what's loaded. It may still be starting up."
-            set(id) { it.copy(snap = it.snap?.copy(spools = now.spools) ?: now, isU1 = c.isU1) }; null
+            set(id) { it.copy(snap = it.snap?.copy(spools = now.spools) ?: now, isU1 = c.isU1) }; keepSpools(id, now.spools); null
         } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
     }
 
@@ -643,6 +649,7 @@ class Repo(private val ctx: Context) {
                         }
                         if (snap.phase != Phase.Printing) set(id) { it.copy(risk = null, cameraSilent = false) }
                         set(id) { it.copy(link = Link.Online, offlineSince = 0, booting = false, power = if (it.printer.plug != null && it.powerStep == null) Power.On else it.power, away = false, snap = snap, meta = c.currentMeta(), error = "", macros = c.macros, isU1 = c.isU1, whiteOnly = c.whiteOnly, withWhite = c.withWhite) }
+                        snap.spools?.let { keepSpools(id, it) }
                         keepLit(id)
                         if (visible.value) state(id)?.let { p ->
                             val on = if (p.spoolman) snap.spools?.slots.orEmpty().filter { it.present && it.spool > 0 }.map { it.spool }.toSet() else emptySet()
@@ -879,7 +886,7 @@ class Repo(private val ctx: Context) {
 
     private fun load() {
         val list = JSONArray(prefs.getString("printers", "[]")).objects().map(Printer::from)
-        printers.value = list.map(::PrinterState)
+        printers.value = list.map { p -> PrinterState(p, kept = runCatching { prefs.getString("spools_${p.id}", null)?.let { Spools.from(JSONObject(it)) } }.getOrNull()) }
         runCatching { prefs.getString("look", null)?.let { look.value = Look.from(JSONObject(it)) } }
         prefs.getString("settings", null)?.let(::JSONObject)?.let { o ->
             settings.value = settingsFrom(o)

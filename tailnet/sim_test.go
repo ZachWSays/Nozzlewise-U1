@@ -416,7 +416,7 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ok("ok")
 	case p == "/":
 		w.Header().Set("Content-Type", "text/html")
-		io.WriteString(w, "<h1>Fluidd stand-in on "+s.name+"</h1>")
+		io.WriteString(w, "<h1>Fluidd stand-in on "+s.name+"</h1><form onsubmit=\"event.preventDefault();o.textContent+=' entered: '+q.value\"><input id=q autofocus style='width:400px;height:40px'></form><p id=o></p>")
 	default:
 		if a, there := s.press(p); there && s.u1 {
 			ok(a)

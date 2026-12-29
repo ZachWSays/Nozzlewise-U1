@@ -208,12 +208,12 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val materials by produceState(emptyMap<String, String>(), choice?.printer, bundles) { value = choice?.let { withContext(Dispatchers.Default) { presets.materials(it.printer) } }.orEmpty() }
     val nozzles = ready?.takeIf { it.choice.printer == choice?.printer }?.flat?.json?.getJSONArray("nozzle_diameter")?.length() ?: 0
     // The presets don't say which printer they belong to. The number of nozzles usually does; a printer that is off may need pointing out once.
-    fun has(p: PrinterState) = if (p.isU1) 4 else p.snap?.heaters.orEmpty().count { it.name.startsWith("extruder") }
+    fun has(p: PrinterState) = if (p.isU1) 4 else p.snap?.heaters.orEmpty().count { it.name.startsWith("extruder") }.let { if (it == 0) p.kept?.slots?.size ?: 0 else it }
     val sure = printers.filter { nozzles > 0 && has(it) == nozzles }; val possible = printers.filter { nozzles > 0 && has(it).let { n -> n == 0 || n == nozzles } }
     var pointed by remember(choice?.printer) { mutableStateOf(choice?.printer?.let(presets::printerOf)) }
     val real = possible.find { it.printer.id == pointed } ?: sure.singleOrNull() ?: possible.singleOrNull()
     LaunchedEffect(sure.singleOrNull()?.printer?.id, choice?.printer) { val id = sure.singleOrNull()?.printer?.id; val c = choice; if (id != null && c != null && pointed == null && ready?.choice?.printer == c.printer) { presets.link(c.printer, id); pointed = id } }
-    val spools = real?.spools()
+    val spools = real?.seen // it may be off, or not have answered since the app was started
     val nozzle by slicer.nozzle.collectAsStateWithLifecycle()
     var syncing by remember { mutableStateOf(false) }; var fresh by remember { mutableStateOf(false) }
     LaunchedEffect(fresh) { if (fresh) { delay(6_000); fresh = false } }
@@ -254,7 +254,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     }
     val filaments = plan?.let { p -> List(nozzles) { p.filaments[it] ?: p.filaments.values.first() } }
     // What the printer knows about its nozzles goes before what the presets say. Presets for a printer nobody pointed out stay as they are.
-    val heads = real?.takeIf { it.isU1 && nozzles > 1 && (it.printer.highFlow.isNotEmpty() || it.snap?.nozzles.orEmpty().values.any { f -> f.high != null }) }?.let { r -> Heads(List(nozzles) { it in r.printer.highFlow }, plan?.nozzles?.values?.toSet() ?: setOf(nozzle ?: 0)) }
+    val heads = real?.takeIf { (it.isU1 || it.kept != null) && nozzles > 1 && (it.printer.highFlow.isNotEmpty() || it.snap?.nozzles.orEmpty().values.any { f -> f.high != null }) }?.let { r -> Heads(List(nozzles) { it in r.printer.highFlow }, plan?.nozzles?.values?.toSet() ?: setOf(nozzle ?: 0)) }
     LaunchedEffect(heads) { fits = heads; if (heads != null && slicer.fitted.let { it != null && it != heads.high }) slicer.cancel() }
     val mixed by produceState<Pair<List<String>, Ready>?>(null, choice, bundles, filaments, heads) {
         val c = choice; val f = filaments; if (c != null && f != null && f.none { it.isEmpty() }) value = f to withContext(Dispatchers.Default) {
@@ -336,7 +336,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                         Quiet(if (byPart) "Each model is finished before the next is started, so there's one nozzle change for each colour and no tower. The print head needs room, so they stand further apart, and tall ones may not fit. Try not to pause it: when the head moves away to park, it could hit a finished model." else "Everything grows together. With several colours, every layer changes nozzles and a tower is printed beside the models.")
                     }
                     if (m != null && !full && nozzles == 1 && wants.size > 1) Panel { PanelTitle("Colours"); Quiet("This model has ${wants.size} colours. This printer has one nozzle, so it's printed in one.") }
-                    if (m != null && several && c != null) ColoursPanel(make!!, plan, spools, nozzles, brands, materials, !working, plate?.items?.map { it.model.name.substringBeforeLast('.') }, byPart, { slicer.colour(chosen.copy(one = it)) },
+                    if (m != null && several && c != null) ColoursPanel(make!!, plan, spools, if (spools == null) "The app doesn't know yet what's loaded in the ${real?.printer?.name ?: "printer"}. " + (if (real == null && possible.size > 1) "Choose the printer at \"Send to\" below." else "Turn it on, then press Sync below. You can also choose the filaments yourself.") else if (real?.fresh() == false) "As last seen in the ${real.printer.name}. It isn't connected now." else null, nozzles, brands, materials, !working, plate?.items?.map { it.model.name.substringBeforeLast('.') }, byPart, { slicer.colour(chosen.copy(one = it)) },
                         { f, n -> slicer.colour(chosen.copy(nozzles = plan!!.nozzles + (f to n))) }) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
                     ready?.flat?.takeIf { m != null }?.let { Box(Modifier.bringIntoViewRequester(toSupports)) { SupportsPanel(supports, it.json, !working, holding, { holding = it }, slicer::support) } }
                     ready?.flat?.takeIf { m != null }?.let { InsidePanel(inside, it.json, !working, slicer::fill) }
@@ -487,19 +487,20 @@ private fun Dot(c: Int?) = Box(Modifier.size(16.dp).background(c?.let(::rgb) ?: 
 
 /** Which nozzle prints each colour of the model. [plan] is null while it is to be printed in one. */
 @Composable
-private fun ColoursPanel(m: Make, plan: Colouring?, spools: Spools?, nozzles: Int, brands: List<Brands.Brand>, materials: Map<String, String>, enabled: Boolean, models: List<String>?, byPart: Boolean, one: (Boolean) -> Unit, to: (Int, Int) -> Unit, use: (Int, String) -> Unit) = Panel {
+private fun ColoursPanel(m: Make, plan: Colouring?, spools: Spools?, note: String?, nozzles: Int, brands: List<Brands.Brand>, materials: Map<String, String>, enabled: Boolean, models: List<String>?, byPart: Boolean, one: (Boolean) -> Unit, to: (Int, Int) -> Unit, use: (Int, String) -> Unit) = Panel {
     PanelTitle("Colours")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(plan != null, { one(false) }, { Text(if (models != null) "A colour each" else "${m.filaments.size} colours") }, enabled = enabled)
         FilterChip(plan == null, { one(true) }, { Text("One colour") }, enabled = enabled)
     }
     if (plan == null) { Quiet("Printed with the nozzle and filament chosen under \"Print with\"."); return@Panel }
+    note?.let { Quiet(it) }
     fun slot(n: Int) = spools?.slots?.getOrNull(n)
     fun name(n: Int) = "Nozzle ${n + 1}" + (slot(n)?.let { ", " + if (!it.present) "empty" else it.words.ifEmpty { "not set" } } ?: "")
     m.filaments.forEachIndexed { i, f ->
         val n = plan.nozzles.getValue(f)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (models == null) { Dot(m.colour(f)); Text("→", Modifier.semantics { contentDescription = "is printed in" }) }; Dot(slot(n)?.takeIf { it.present }?.color)
+            if (models == null) { Dot(m.colour(f)); if (spools != null) Text("→", Modifier.semantics { contentDescription = "is printed in" }) }; if (spools != null) Dot(slot(n)?.takeIf { it.present }?.color)
             Box(Modifier.weight(1f)) { Choose(models?.getOrNull(i) ?: "Colour ${i + 1}", name(n), List(nozzles, ::name), enabled) { s -> to(f, (0 until nozzles).first { name(it) == s }) } }
         }
     }
@@ -581,13 +582,16 @@ private fun SupportsPanel(s: Supports, profile: JSONObject, enabled: Boolean, op
     }
 }
 
+/** Whether what is shown as loaded is what the printer says now. */
+private fun PrinterState.fresh() = link == Link.Online && snap?.spools != null
+
 /** The spools as the printer records them. Tapping one picks the filament preset for it. */
 @Composable
 private fun Nozzles(p: PrinterState, spools: Spools?, chosen: Set<Int>, several: Boolean, enabled: Boolean, syncing: Boolean, fresh: Boolean, pick: (Int, Slot) -> Unit, sync: () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Loaded in the ${p.printer.name}")
-            Quiet(when { spools == null -> "Not read yet"; fresh -> "Just read from the printer"; p.link != Link.Online -> "As last seen. It isn't connected now."; several -> "Used as chosen under Colours"; else -> "Tap the one to print with" })
+            Quiet(when { spools == null -> "Not read yet"; fresh -> "Just read from the printer"; !p.fresh() -> "As last seen. It isn't connected now."; several -> "Used as chosen under Colours"; else -> "Tap the one to print with" })
         }
         Secondary(if (syncing) "Reading" else "Sync", enabled = enabled && !syncing, onClick = sync)
     }

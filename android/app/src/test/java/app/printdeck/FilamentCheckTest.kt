@@ -12,6 +12,15 @@ class FilamentCheckTest {
     private fun u1(types: String, exist: String = "[true,true,true,true]", map: String = "[0,1,2,3,0,0]", sub: String = """["Basic","NONE","NONE","NONE"]""") =
         Spools.from(JSONObject("""{"filament_type":$types,"filament_sub_type":$sub,"filament_color_rgba":["FF8800FF","FFFFFFFF","00FF00FF","FFFFFFFF"],"filament_exist":$exist,"extruder_map_table":$map}"""))!!
 
+    /** The slicer goes by what was loaded last while the printer is off; the check before a print doesn't. */
+    @Test fun `what was loaded is kept for slicing`() {
+        val s = Spools(listOf(Slot("PLA", 0xFF8800, kind = "Matte", vendor = "Generic"), Slot("PETG-CF", 0, tagged = true, spool = 7), Slot("", null, present = false), Slot("", null)), listOf(0, 1, 2, 3))
+        assertEquals(s, Spools.from(JSONObject(s.toJson().toString())))
+        val off = PrinterState(Printer("u", "U1", "h", 1), Link.Offline, kept = s); assertEquals(s, off.seen); assertNull(off.spools())
+        val now = s.copy(slots = s.slots.reversed()); assertEquals(now, off.copy(snap = Snapshot(spools = now), isU1 = true).seen)
+        assertNull(PrinterState(Printer("u", "U1", "h", 1)).seen)
+    }
+
     @Test fun `a PLA file is stopped when PCTG is loaded`() {
         val r = FilamentCheck.check(file("PLA"), u1("""["PCTG","PETG","PLA","NONE"]"""))
         assertEquals(Wrong("This file needs PLA in nozzle 1, but PCTG is loaded there. There is PLA in nozzle 3."), r)

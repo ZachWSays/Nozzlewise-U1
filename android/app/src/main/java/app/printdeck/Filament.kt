@@ -1,5 +1,6 @@
 package app.printdeck
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** What a printer says is loaded at one nozzle. [type] is empty when nobody told it; [kind] is a variety such as "Matte". */
@@ -14,6 +15,10 @@ data class Slot(val type: String, val color: Int?, val present: Boolean = true, 
 data class Spools(val slots: List<Slot>, val map: List<Int>) {
     /** With every filament of a file going to the nozzle of its own number, as [Moonraker.useNozzles] sets it. */
     fun straight() = if (slots.size > 1) copy(map = List(32) { it }) else this
+    /** To be read back with [from]. */
+    fun toJson(): JSONObject = JSONObject().put("filament_type", JSONArray(slots.map { it.type })).put("filament_sub_type", JSONArray(slots.map { it.kind })).put("filament_vendor", JSONArray(slots.map { it.vendor }))
+        .put("filament_color_rgba", JSONArray(slots.map { s -> s.color?.let { "%06X".format(java.util.Locale.ROOT, it and 0xFFFFFF) }.orEmpty() })).put("filament_exist", JSONArray(slots.map { it.present })).put("filament_official", JSONArray(slots.map { it.tagged }))
+        .put("filament_spool_id", JSONArray(slots.map { it.spool })).put("extruder_map_table", JSONArray(map))
     companion object {
         /** Every filament of a file goes through the one nozzle. */
         fun single(type: String, colour: Int? = null) = Spools(listOf(Slot(type, colour)), List(32) { 0 })
