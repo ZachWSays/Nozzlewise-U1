@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.ViewInAr
@@ -48,6 +49,7 @@ private val TIPS = listOf(
         Tip(Icons.Outlined.DashboardCustomize, "Tap the grid button on a printer's page", "To move its boxes by their dots, and to make them half or full width by the bar on their edge."),
     ),
     "Models and slicing" to listOf(
+        Tip(Icons.Outlined.Shield, "Tap the shield in the 3Drop tab", "To show ads again, if a page doesn't work without them. They are blocked from the start."),
         Tip(Icons.Outlined.Download, "Download a whole kit", "Get every part in the 3Drop tab, one by one or as a ZIP. Then tap Choose and tick the ones for this plate."),
         Tip(Icons.Outlined.ViewInAr, "Drag with one finger", "With Look on, it turns the view. With Move on, it moves the model on the bed."),
         Tip(Icons.Outlined.ZoomOutMap, "Use two fingers", "To zoom and slide the view at any time."),

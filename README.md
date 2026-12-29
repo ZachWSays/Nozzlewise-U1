@@ -41,7 +41,7 @@ Nozzlewise tells you when there is a new version.
 
 ## From search to print, on your phone
 
-1. **Search.** The **3Drop** tab opens [three-drop.com](https://three-drop.com), which searches several model sites at once. Download as many files as you like, also as a ZIP. They gather in a list, and you tick which ones go on the plate in the **Slice** tab. Some sites ask you to sign in first. You can also open an STL, 3MF or ZIP from your phone, or share one to Nozzlewise from another app.
+1. **Search.** The **3Drop** tab opens [three-drop.com](https://three-drop.com), which searches several model sites at once. Download as many files as you like, also as a ZIP. They gather in a list, and you tick which ones go on the plate in the **Slice** tab. Ads and trackers are blocked with [EasyList and EasyPrivacy](https://easylist.to), whose newest lists the app fetches every few days; the shield at the top turns that off and on. Some sites ask you to sign in first. You can also open an STL, 3MF or ZIP from your phone, or share one to Nozzlewise from another app.
 2. **Slice.** Place the model, turn it, change its size or make copies. Choose supports, walls, infill and which nozzle prints each colour, then slice. This happens on the phone itself, with OrcaSlicer's presets for the U1 and all four nozzle sizes. You can also import your own printer from Orca.
 3. **Print.** Look through the layers, send the file to the U1 and start it. Nozzlewise first checks that the right filament is loaded.
 
@@ -57,6 +57,7 @@ The same list is in the app under **Settings**, then **Tips**.
 | Calibrate the printer | The **⋮** menu on its page, or **hold** it in the list, then **Calibration** |
 | Load or unload filament | **Tap** the toolhead, then **Load** or **Unload** (not during a print) |
 | Print a kit with many parts | Download them all in the **3Drop** tab, tap **Choose** and tick the ones for this plate |
+| Show ads again, if a page doesn't work without them | The **shield** at the top of the **3Drop** tab |
 | Turn the 3D view | Drag with **one finger**, with **Look** on |
 | Zoom or slide the 3D view | Use **two fingers** |
 | Move a model on the bed | Tap **Move**, then drag it |
