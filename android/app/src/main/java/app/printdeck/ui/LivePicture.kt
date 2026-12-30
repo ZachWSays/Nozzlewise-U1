@@ -261,8 +261,9 @@ private fun Eye.close(o: Eye) = abs((o.yaw - yaw + 540) % 360 - 180) + abs(o.pit
 private fun scene(s: PrinterState, r: Got.Ready, eye: Eye, now: Now?, past: Int?, dock: Double): LiveScene {
     val p = r.drawn.path; val n = s.snap!!; val spools = s.spools(); val many = n.heaters.count { it.tool != null }.coerceAtLeast(1)
     val slots = List(many) { i -> spools?.slots?.getOrNull(i) }; val plain = 0x9A80E0
+    val ways = if (n.busy) spools?.map else s.ways?.takeIf { it.first == n.filename }?.second ?: spools?.map
     /** The toolhead that a filament of the file is printed with. */
-    fun head(t: Int) = if (many > 1) spools?.map?.getOrNull(t)?.takeIf { it in 0 until many } ?: t.coerceIn(0, many - 1) else 0
+    fun head(t: Int) = if (many > 1) ways?.getOrNull(t)?.takeIf { it in 0 until many } ?: t.coerceIn(0, many - 1) else 0
     val gone = IntArray(8); if (n.skipped.isNotEmpty()) p.objects.forEachIndexed { i, o -> if (n.skipped.any { it.equals(o, true) }) gone[(i + 1) shr 5] = gone[(i + 1) shr 5] or (1 shl ((i + 1) and 31)) }
     val at = if (past != null) null else now
     return LiveScene(eye, r.bed, p, r.drawn.shell, if (past != null) p.starts[past + 1] else now?.line ?: if (n.busy) 0 else p.total, at?.part ?: 0f, at, at?.let { it.head ?: head(it.tool) } ?: -1,

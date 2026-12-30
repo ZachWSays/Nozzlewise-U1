@@ -206,6 +206,9 @@ func (s *sim) set(v string) {
 		s.base = p
 	default:
 		s.target = 0
+		if was { // as the U1 does after every print
+			s.tools, s.used = nil, [4]bool{true, true, true, true}
+		}
 	}
 	if v == "standby" {
 		s.file = ""
@@ -329,7 +332,7 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"virtual_sdcard": m{"progress": pr, "file_position": 1000 + pr*8000000},
 			"toolhead":       m{"homed_axes": map[bool]string{true: "xyz", false: ""}[s.file != ""], "extruder": "extruder", "position": []float64{20, 30, z, 0}, "axis_minimum": s.reach(0), "axis_maximum": s.reach(1)},
 			"gcode_move":     m{"speed_factor": s.speed, "extrude_factor": 1, "gcode_position": []float64{20 + float64(s.n%50), 30, z, 0}, "homing_origin": []float64{0, 0, 0, 0}},
-			"heater_bed":     m{"temperature": near(bed), "target": bed}, "extruder": m{"temperature": near(s.target), "target": s.target}, "fan": m{"speed": 0.6},
+			"heater_bed":     m{"temperature": near(bed), "target": bed}, "extruder": m{"temperature": near(s.target), "target": s.target, "nozzle_diameter": 0.4}, "fan": m{"speed": 0.6},
 			"exclude_object":                s.parts(),
 			"filament_switch_sensor runout": m{"enabled": true, "filament_detected": true}}
 		if s.play != nil {
@@ -367,17 +370,17 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.u1 {
 			for i, t := range []float64{0, 0, 0} {
-				st[fmt.Sprintf("extruder%d", i+1)] = m{"temperature": near(t) + float64(i)*3, "target": t}
+				st[fmt.Sprintf("extruder%d", i+1)] = m{"temperature": near(t) + float64(i)*3, "target": t, "nozzle_diameter": 0.4}
 			}
 			s.calibrating(st)
 		}
 		ok(m{"status": st, "eventtime": time.Since(began).Seconds()})
 	case p == "/server/files/metadata" && s.play != nil:
-		ok(m{"estimated_time": s.play.long, "size": len(s.play.text), "modified": 1798156800, "gcode_start_byte": 1000, "gcode_end_byte": len(s.play.text) - 1000, "layer_height": 0.2, "first_layer_height": 0.2, "layer_count": strings.Count(string(s.play.text), "\n;LAYER_CHANGE"), "object_height": 40, "filament_weight_total": 27.4, "filament_type": "PLA;PLA", "filament_weight": []float64{20.4, 7}, "thumbnails": []m{{"width": 300, "relative_path": ".thumbs/t.png"}}})
+		ok(m{"estimated_time": s.play.long, "size": len(s.play.text), "modified": 1798156800, "gcode_start_byte": 1000, "gcode_end_byte": len(s.play.text) - 1000, "layer_height": 0.2, "first_layer_height": 0.2, "layer_count": strings.Count(string(s.play.text), "\n;LAYER_CHANGE"), "object_height": 40, "filament_weight_total": 27.4, "filament_type": "PLA;PLA", "filament_colour": "#7A4FD6;#F0B030", "nozzle_diameter_list": []float64{0.4, 0.4, 0.4, 0.4}, "filament_weight": []float64{20.4, 7}, "thumbnails": []m{{"width": 300, "relative_path": ".thumbs/t.png"}}})
 	case strings.HasPrefix(p, "/server/files/gcodes/") && strings.HasSuffix(p, ".gcode") && s.play != nil:
 		http.ServeContent(w, r, "a.gcode", time.Time{}, strings.NewReader(string(s.play.text)))
 	case p == "/server/files/metadata":
-		ok(m{"estimated_time": 5400, "gcode_start_byte": 1000, "gcode_end_byte": 8001000, "layer_height": 0.2, "first_layer_height": 0.2, "layer_count": 180, "object_height": 36, "filament_weight_total": 27.4, "filament_type": "PLA;PETG", "filament_weight": []float64{27.4, 0}, "thumbnails": []m{{"width": 300, "relative_path": ".thumbs/t.png"}}})
+		ok(m{"estimated_time": 5400, "gcode_start_byte": 1000, "gcode_end_byte": 8001000, "layer_height": 0.2, "first_layer_height": 0.2, "layer_count": 180, "object_height": 36, "filament_weight_total": 27.4, "filament_type": "PLA;PETG", "filament_colour": "#E8E8E8;#2244CC", "nozzle_diameter_list": []float64{0.4, 0.4, 0.4, 0.4}, "filament_weight": []float64{27.4, 0}, "thumbnails": []m{{"width": 300, "relative_path": ".thumbs/t.png"}}})
 	case p == "/server/files/list":
 		ok(files)
 	case strings.HasSuffix(p, ".png"):

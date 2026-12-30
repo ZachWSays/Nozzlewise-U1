@@ -196,12 +196,21 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
      * was set for an earlier file may still stand. It also only feeds and prepares nozzles it was told about, as its own screen does.
      * Answers why it can't be done, or null. Other printers need nothing.
      */
-    suspend fun useNozzles(all: Set<Int>): String? {
+    suspend fun useNozzles(all: Set<Int>): String? = useNozzles(all.associateWith { it })
+
+    /** The same for a file whose filaments go to other nozzles: [to] has the nozzle for each filament of the file. The file itself stays as it is; the printer forgets this after the print. */
+    suspend fun useNozzles(to: Map<Int, Int>): String? {
         if (!isU1) return null
-        if (poll().busy) return "Another print is running."
-        gcode(all.sorted().let { l -> l.joinToString("") { "SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=$it MAP_EXTRUDER=$it\n" } + "SET_PRINT_USED_EXTRUDERS EXTRUDERS=${l.joinToString(",")}" })
-        val map = poll().spools?.map; return all.sorted().find { map?.getOrNull(it) != it }?.let { "The printer didn't accept nozzle ${it + 1}." }
+        val now = poll(); if (now.busy) return "Another print is running."
+        // What an earlier file left behind goes too, so that a filament nobody asked about can't end up at a nozzle that prints.
+        val rest = (0..3).filter { it !in to && now.spools?.map?.getOrNull(it).let { m -> m != null && m != it } }.associateWith { it }
+        gcode((to + rest).toSortedMap().map { (n, at) -> "SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=$n MAP_EXTRUDER=$at\n" }.joinToString("") + "SET_PRINT_USED_EXTRUDERS EXTRUDERS=${to.values.toSortedSet().joinToString(",")}")
+        val new = poll(); new.prelude?.used?.let { u -> to.values.find { it !in u }?.let { return "The printer didn't accept nozzle ${it + 1}." } }
+        return to.entries.sortedBy { it.key }.find { (n, at) -> new.spools?.map?.getOrNull(n) != at }?.let { "The printer didn't accept nozzle ${it.value + 1}." }
     }
+
+    /** Puts every filament back at the nozzle of its own number, after a print that didn't start. */
+    suspend fun straighten(to: Map<Int, Int>) { if (isU1 && !poll().busy) gcode(to.keys.sorted().joinToString("\n") { "SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=$it MAP_EXTRUDER=${if (it < 4) it else 0}" }) }
 
     /** Sets what the U1 does before the next print, and reads it back. [used] are the nozzles to tune the flow of. Returns what went wrong. */
     suspend fun prepare(p: Prelude, used: Set<Int>?): String? {

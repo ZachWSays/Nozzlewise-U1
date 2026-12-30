@@ -59,6 +59,7 @@ The same list is in the app under **Settings**, then **Tips**.
 | Paint supports, or keep them away | **Supports** in the **Slice** tab, then **Paint supports** |
 | Print screw holes with a step inside | **Supports** in the **Slice** tab, then **Counterbore holes** |
 | Lay a model on another side | Tap **Lay on a face**, then tap that side |
+| Print a sliced file with other nozzles | In the window before a print starts, tap the nozzle beside a color |
 | Watch the print in 3D | Tap **3D print** on the video. Drag sideways to turn it, zoom with two fingers, tap twice for the whole print |
 | See the camera full screen | **Tap** the video, then the full screen button. Zoom with two fingers, or tap twice |
 | Leave out one part that failed | Tap **Skip objects** during the print |
@@ -147,6 +148,10 @@ The same list is in the app under **Settings**, then **Tips**.
 <td width="50%"><img src="docs/screenshots/advanced-settings.jpg" alt="Basic and Advanced settings folded away, and speed and temperature with a change in purple"></td>
 <td width="50%"><img src="docs/screenshots/surface-settings.jpg" alt="Ironing, fuzzy skin, vase mode and wider holes"></td>
 </tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/choose-nozzles.jpg" alt="The start window with a nozzle to choose for each filament of the file"></td>
+<td width="50%"><img src="docs/screenshots/nozzle-checks.jpg" alt="A warning that a nozzle holds another material, and what else is checked"></td>
+</tr>
 </table>
 
 - STL, 3MF and ZIP files. From a 3MF only the shapes and colors are used, never its printer settings.
@@ -165,6 +170,7 @@ The same list is in the app under **Settings**, then **Tips**.
 - **Advanced settings**, folded away until you want them: speed, nozzle and bed temperature, ironing, fuzzy skin, vase mode, wider holes and a narrower first layer. Your presets stay as they are.
 - Look through the finished layers in 3D, then send the file or save the G-code.
 - Before a print starts, it checks that the loaded filament matches the file.
+- Choose which nozzle prints each color as you start, without slicing again. It works for any file that says which filaments it uses, for that print only. Empty nozzles and ones of another size can't be picked, and another material gets a warning first.
 - Tick bed leveling, flow calibration or the printer's own timelapse as you start a print. Your choice is remembered.
 
 ### The app itself

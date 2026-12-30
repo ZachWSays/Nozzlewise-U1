@@ -82,6 +82,8 @@ data class Meta(
     val thumb: String? = null, val filamentMm: Double = 0.0, val filamentG: Double = 0.0, val modified: Double = 0.0, val size: Long = 0,
     /** Materials the file was sliced for, and how much of each it uses, in the same order. */
     val materials: List<String> = emptyList(), val used: List<Double> = emptyList(),
+    /** The color of each filament and the size of its nozzle in millimetres, in that order too. */
+    val colours: List<Int?> = emptyList(), val sizes: List<Double> = emptyList(),
 ) {
     companion object {
         fun from(o: JSONObject, name: String): Meta {
@@ -95,6 +97,8 @@ data class Meta(
                 o.num("filament_total"), o.num("filament_weight_total"), o.num("modified"), o.num("size").toLong(),
                 o.str("filament_type").split(';').map { it.trim().trim('"') }.let { if (it.all(String::isEmpty)) emptyList() else it },
                 listOf("filament_weight", "filament_weights", "filament_used_mm").firstNotNullOfOrNull { k -> o.optJSONArray(k).doubles().takeIf { l -> l.any { it > 0 } } }.orEmpty(),
+                o.str("filament_colour").split(';').map { c -> c.trim().trim('"').let { if (it.length >= 7) Tint.parse(it.take(7)) else null } }.let { l -> if (l.all { it == null }) emptyList() else l },
+                o.optJSONArray("nozzle_diameter_list").doubles().ifEmpty { listOf(o.num("nozzle_diameter")).filter { it > 0 } },
             )
         }
     }

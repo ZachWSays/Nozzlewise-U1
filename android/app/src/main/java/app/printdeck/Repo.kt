@@ -62,6 +62,8 @@ data class PrinterState(
     val away: Boolean = false,
     /** What the printer last said is loaded, also from before the app was started. Only to slice with: a print is checked against what the printer says at that moment. */
     val kept: Spools? = null,
+    /** The file last seen printing, and the nozzle each of its filaments went to. The printer forgets that as soon as the print is over. */
+    val ways: Pair<String, List<Int>>? = null,
 ) {
     /** Spoolman is set up on this printer, which takes the paxx12 firmware. */
     val spoolman get() = isU1 && Roll.MACRO in macros
@@ -487,22 +489,34 @@ class Repo(private val ctx: Context) {
     /**
      * Starts a file after one last look at the spools, which may have changed since the dialog opened. [anyway] skips that.
      * [prelude] is for a U1, with the nozzles to [tune] the flow of.
+     * [route] is for a U1 too: where each filament goes. It has checks of its own, and [anyway] then only allows another material.
      * [known] and [nozzles] are for a file sliced here: what it needs, and the only nozzles it may use on a printer with several.
      */
-    fun startPrint(id: String, file: String, anyway: Boolean, known: Meta? = null, nozzles: Set<Int>? = null, prelude: Prelude? = null, tune: Set<Int>? = null) = scope.launch {
+    fun startPrint(id: String, file: String, anyway: Boolean, known: Meta? = null, nozzles: Set<Int>? = null, prelude: Prelude? = null, tune: Set<Int>? = null, route: Route? = null) = scope.launch {
         val c = client(id) ?: return@launch
         if (id in calibrating.value) { messages.tryEmit("Not started. The printer is still calibrating."); return@launch }
+        // Undone only when the print surely didn't start: without an answer it may have.
+        var asked = false
+        suspend fun undo() { route?.to?.takeIf { l -> l.any { (n, at) -> n != at } }?.let { runCatching { c.straighten(it) } } }
+        suspend fun no(why: String) { messages.tryEmit("Not started. $why"); wake() }
         try {
-            if (!anyway) {
+            if (route != null) {
+                val meta = known ?: c.metadata(file); val now = c.poll(); val needs = Route.needs(meta); val slots = now.spools?.slots ?: return@launch no("The printer didn't say what's loaded.")
+                if (needs.map { it.n }.toSet() != route.to.keys) return@launch no("The file on the printer has changed. Open it again.")
+                if (route.nozzles.any { slots.getOrNull(it) != route.seen[it] }) return@launch no("What's loaded has changed. Look again before you start.")
+                Route.check(needs, route.to, slots, now.nozzles).firstOrNull { it.how == Route.How.Block || it.how == Route.How.Ask && !anyway }?.let { return@launch no("${it.title}.") }
+                if (anyway) accepted[id] = file else accepted.remove(id)
+                c.useNozzles(route.to)?.let { undo(); return@launch no(it) }
+            } else if (!anyway) {
                 val meta = known ?: runCatching { c.metadata(file) }.getOrNull()
                 (FilamentCheck.check(meta, c.poll().let { state(id)?.spools(it) }?.let { if (nozzles != null) it.straight() else it }) as? FilamentCheck.Wrong)?.let { messages.tryEmit("Not started. ${it.text}"); wake(); return@launch }
                 accepted.remove(id)
             } else accepted[id] = file
-            if (nozzles != null) c.useNozzles(nozzles)?.let { messages.tryEmit("Not started. $it"); wake(); return@launch }
-            if (prelude != null) c.prepare(prelude, tune)?.let { messages.tryEmit("Not started. $it"); wake(); return@launch }
-            c.start(file)
+            if (nozzles != null && route == null) c.useNozzles(nozzles)?.let { messages.tryEmit("Not started. $it"); wake(); return@launch }
+            if (prelude != null) c.prepare(prelude, tune)?.let { undo(); return@launch no(it) }
+            asked = true; c.start(file)
             messages.tryEmit("Print started")
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { messages.tryEmit(if (Moonraker.isTimeout(e)) "Still waiting on the printer" else explain(e)) }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { messages.tryEmit(if (Moonraker.isTimeout(e)) "Still waiting on the printer" else explain(e)); if (!asked || e is ApiError) undo() }
         wake()
     }
 
@@ -518,7 +532,7 @@ class Repo(private val ctx: Context) {
         return try {
             val now = withTimeoutOrNull(12_000) { c.poll() } ?: return "The printer didn't answer. Try again."
             if (now.spools == null) return "The printer didn't say what's loaded. It may still be starting up."
-            set(id) { it.copy(snap = it.snap?.copy(spools = now.spools) ?: now, isU1 = c.isU1) }; keepSpools(id, now.spools); null
+            set(id) { it.copy(snap = it.snap?.copy(spools = now.spools, nozzles = now.nozzles) ?: now, isU1 = c.isU1) }; keepSpools(id, now.spools); null
         } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
     }
 
@@ -665,7 +679,7 @@ class Repo(private val ctx: Context) {
                             if (cams.isNotEmpty() || first) set(id) { it.copy(webcams = cams) }
                         }
                         if (snap.phase != Phase.Printing) set(id) { it.copy(risk = null, cameraSilent = false) }
-                        set(id) { it.copy(link = Link.Online, offlineSince = 0, booting = false, power = if (it.printer.plug != null && it.powerStep == null) Power.On else it.power, away = false, snap = snap, meta = c.currentMeta(), error = "", macros = c.macros, isU1 = c.isU1, whiteOnly = c.whiteOnly, withWhite = c.withWhite) }
+                        set(id) { it.copy(link = Link.Online, offlineSince = 0, booting = false, power = if (it.printer.plug != null && it.powerStep == null) Power.On else it.power, away = false, snap = snap, ways = if (snap.busy) snap.spools?.let { x -> snap.filename to x.map } ?: it.ways else it.ways, meta = c.currentMeta(), error = "", macros = c.macros, isU1 = c.isU1, whiteOnly = c.whiteOnly, withWhite = c.withWhite) }
                         snap.spools?.let { keepSpools(id, it) }
                         keepLit(id)
                         if (visible.value) state(id)?.let { p ->

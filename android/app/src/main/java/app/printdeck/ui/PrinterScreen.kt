@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
+import app.printdeck.ApiError
 import app.printdeck.presets
 import app.printdeck.BuildConfig
 import app.printdeck.FilamentCheck
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.ReportGmailerrorred
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -107,6 +109,7 @@ import app.printdeck.tool
 import app.printdeck.PrinterState
 import app.printdeck.Repo
 import app.printdeck.Roll
+import app.printdeck.Route
 import app.printdeck.Snapshot
 import app.printdeck.Spools
 import app.printdeck.fileTitle
@@ -506,28 +509,46 @@ fun StartDialog(s: PrinterState, n: Snapshot, path: String, known: Meta?, close:
     val repo = LocalContext.current.repo
     val c = repo.client(s.printer.id)
     var ready by remember(path) { mutableStateOf(known != null) }
-    val meta by produceState(known, path) { if (known == null) { value = try { c?.metadata(path) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }; ready = true } }
+    // Not being able to ask is something else than a file that doesn't say.
+    var tries by remember(path) { mutableIntStateOf(0) }; var lost by remember(path) { mutableStateOf(false) }
+    val meta by produceState(known, path, tries) { if (known == null && value == null) { ready = false; lost = false; value = try { c?.metadata(path) } catch (e: CancellationException) { throw e } catch (e: Exception) { lost = e !is ApiError || e.code >= 500; null }; ready = true } }
     var sure by remember(path) { mutableStateOf(false) }
     var changing by remember(path) { mutableStateOf(false) }
     if (changing) { PickLoaded(s) { changing = false }; return }
     val check = if (ready) FilamentCheck.check(meta, s.spools(n)?.let { if (nozzles != null) it.straight() else it }) else null
     val wrong = check is FilamentCheck.Wrong
     LaunchedEffect(s.printer.id) { repo.weigh(s.printer.id) }
-    val short = if (n.busy) null else Roll.short(meta, s.spools(n)?.let { if (nozzles != null) it.straight() else it }, s.rolls)
+    // A U1 can send each filament of a file to any nozzle. What it says is asked for again now, so nothing old passes for what is loaded.
+    val needs = remember(meta) { Route.needs(meta) }; val routed = s.isU1 && (n.spools?.slots?.size ?: 0) > 1 && !n.spools?.map.isNullOrEmpty() && !n.busy; val slots = n.spools?.slots.orEmpty()
+    var chosen by remember(path) { mutableStateOf(emptyMap<Int, Int>()) }; val sliced = Route.sliced(needs, slots.size); val to = sliced + chosen
+    var answer by remember(path) { mutableStateOf<String?>(null) }
+    if (routed) LaunchedEffect(path, tries) { answer = null; answer = repo.readSpools(s.printer.id).orEmpty(); if (answer == "" && s.link != Link.Online) repo.wake() }
+    val silent = if (!routed || answer == null) null else if (s.link != Link.Online || lost) "" else answer!!.ifEmpty { null }; val fresh = !routed || answer != null && silent == null
+    val lists = routed && needs.isNotEmpty(); val notes = if (lists && fresh) Route.check(needs, to, slots, n.nozzles) else emptyList()
+    val blocked = notes.any { it.how == Route.How.Block }; val unlike = notes.any { it.how == Route.How.Ask }
+    val short = if (n.busy) null else Roll.short(meta, s.spools(n)?.let { if (lists) it.copy(map = List(32) { i -> to[i] ?: i }) else if (nozzles != null) it.straight() else it }, s.rolls)
     var before by remember(path) { mutableStateOf(repo.prelude) }
     val asks = s.isU1 && n.prelude != null
-    val used = nozzles ?: Prelude.nozzles(meta, s.spools(n))
+    val used = if (lists) to.values.filterNotNull().toSet() else nozzles ?: Prelude.nozzles(meta, s.spools(n))
     val noFlow = if (asks && ready) Prelude.noFlow(used, s.spools(n)) else null
     fun tick(p: Prelude) { before = p; repo.prelude = p }
-    fun go(anyway: Boolean) { close(); repo.startPrint(s.printer.id, path, anyway, known.takeIf { nozzles != null }, nozzles, before.copy(flow = before.flow && noFlow == null).takeIf { asks }, used); started() }
-    if (sure && wrong && !n.busy) {
+    fun go(anyway: Boolean) { close(); repo.startPrint(s.printer.id, path, anyway, known.takeIf { nozzles != null }, nozzles, before.copy(flow = before.flow && noFlow == null).takeIf { asks }, used, if (lists) to.mapNotNull { (f, at) -> at?.let { f to it } }.toMap().let { m -> Route(m, m.values.toSet().associateWith { slots[it] }) } else null); started() }
+    if (sure && lists && unlike && !blocked && fresh) {
+        Confirm("Start with another material?", notes.filter { it.how == Route.How.Ask }.joinToString("\n\n") { "${it.title}.\n${it.text}" }, "Print anyway", true, { sure = false }) { go(true) }
+        return
+    }
+    if (sure && wrong && !lists && !n.busy) {
         Confirm("Start with the wrong filament?", "${check!!.text}\n\nPrinting at the wrong temperature can clog the nozzle or ruin the print.", "Print anyway", true, { sure = false }) { go(true) }
         return
     }
-    AlertDialog(close, title = { Text(fileTitle(path)) }, text = {
+    AlertDialog(close, title = { if (lists) Titled(fileTitle(path), rememberThumb(c, meta), meta) else Text(fileTitle(path)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (!wrong) rememberThumb(c, meta)?.let { GrowingPrint(it, 1f, Modifier.fillMaxWidth()) }
-            if (check != null && !n.busy) Row(
+            if (lists && fresh) RoutePanel(needs, to, sliced, slots, n.nozzles, notes, s.printer.name, { f, at -> chosen = chosen + (f to at) }) { chosen = emptyMap() }
+            else if (routed && silent != null) RouteNote(Route.Note(Route.How.Say, if (silent.isEmpty()) "${s.printer.name} doesn't answer" else "Can't check what's loaded",
+                silent.ifEmpty { "Can't check what is loaded." + if (s.offlineSince > 0 && System.currentTimeMillis() - s.offlineSince >= 60_000) " Last seen ${PrintWatcher.duration((System.currentTimeMillis() - s.offlineSince) / 1000.0)} ago, so it isn't shown here." else "" }, emptySet()))
+            else if (routed && !fresh) Text("Checking what's loaded…")
+            if (!wrong && !lists) rememberThumb(c, meta)?.let { GrowingPrint(it, 1f, Modifier.fillMaxWidth()) }
+            if (check != null && !n.busy && !lists && fresh) Row(
                 Modifier.fillMaxWidth().clip(corner(0.6f)).background(if (wrong) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHighest).padding(14.dp, 12.dp),
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
             ) {
@@ -536,10 +557,11 @@ fun StartDialog(s: PrinterState, n: Snapshot, path: String, known: Meta?, close:
                 Text(check.text, color = ink)
             }
             short?.let { Text("$it\nYou can start anyway, or load a fuller spool.", color = MaterialTheme.colorScheme.onSurface) }
-            nozzles?.takeIf { (n.spools?.slots?.size ?: 0) > 1 }?.let { Text("Prints with ${nozzleWords(it)}") }
-            meta?.let { if (it.estimated > 0) Text("Takes about ${PrintWatcher.duration(it.estimated)}" + if (it.filamentG > 0) " and ${Math.round(it.filamentG)} g of filament" else "") }
-            Text(if (n.busy) "Another print is running, so this can't start yet." else if (wrong && s.tellsLoaded) "Load the right filament, then update what's loaded." else if (wrong) "Load the right filament, or change what the printer says is loaded, and this updates by itself." else "Make sure the bed is clear. You won't be there to check.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (asks && !n.busy) Column {
+            nozzles?.takeIf { !lists && (n.spools?.slots?.size ?: 0) > 1 }?.let { Text("Prints with ${nozzleWords(it)}") }
+            if (routed && fresh && ready && !lists) Text("Its nozzles can't be chosen here, as the file doesn't say which filaments it uses.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!lists) meta?.let { if (it.estimated > 0) Text("Takes about ${PrintWatcher.duration(it.estimated)}" + if (it.filamentG > 0) " and ${Math.round(it.filamentG)} g of filament" else "") }
+            Text(if (n.busy) "Another print is running, so this can't start yet." else if (silent != null) "Nothing can be started until it answers." else if (lists || routed && !fresh) "Make sure the bed is clear. You won't be there to check." else if (wrong && s.tellsLoaded) "Load the right filament, then update what's loaded." else if (wrong) "Load the right filament, or change what the printer says is loaded, and this updates by itself." else "Make sure the bed is clear. You won't be there to check.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (asks && !n.busy && fresh) Column {
                 Text("Before printing", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                 Tick("Bed leveling", "Measures the bed first", before.level) { tick(before.copy(level = !before.level)) }
                 Tick("Flow calibration", noFlow ?: "Tunes ${used?.let(::nozzleWords) ?: "the nozzles"} for the filament", before.flow && noFlow == null, noFlow == null && ready) { tick(before.copy(flow = !before.flow)) }
@@ -548,8 +570,10 @@ fun StartDialog(s: PrinterState, n: Snapshot, path: String, known: Meta?, close:
             if (s.tellsLoaded && !n.busy) Secondary(if (s.printer.loaded.isEmpty()) "Set loaded filament" else "Change loaded filament", Modifier.fillMaxWidth()) { changing = true }
         }
     }, confirmButton = {
-        if (wrong && !n.busy) TextButton({ sure = true }) { Text("Print anyway", color = MaterialTheme.colorScheme.error) }
-        else Button({ go(false) }, enabled = !n.busy && ready, shape = buttonCorner()) { Text("Start print") }
+        if (silent != null) Button({ tries++ }, shape = buttonCorner()) { Text("Try again") }
+        else if (lists && unlike && !blocked) Button({ sure = true }, enabled = fresh, shape = buttonCorner(), colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)) { Text("Print anyway") }
+        else if (wrong && !lists && !n.busy) TextButton({ sure = true }) { Text("Print anyway", color = MaterialTheme.colorScheme.error) }
+        else Button({ go(false) }, enabled = !n.busy && ready && fresh && !blocked, shape = buttonCorner()) { Text("Start print") }
     }, dismissButton = { Row(verticalAlignment = Alignment.CenterVertically) { delete?.let { IconButton(it) { Icon(Icons.Outlined.DeleteOutline, "Delete file") } }; TextButton(close) { Text("Back") } } })
 }
 

@@ -99,6 +99,10 @@ class SliceProfile(json: String) {
     /** Some presets hold line breaks as "\\n". The engine turns those into real ones as it reads, and compares after that. */
     private fun unescape(s: String) = Regex("\\\\(.)", RegexOption.DOT_MATCHES_ALL).replace(s) { when (val c = it.groupValues[1]) { "n" -> "\n"; "r" -> "\r"; else -> c } }
 
+    /** The colors by nozzle, to say in the file which is which. The engine only gets white, as a color has no part in slicing. */
+    var colours: List<Int?> = emptyList()
+    private fun named(l: String) = l.substring(COLOURS.length).split(';').mapIndexed { i, c -> colours.getOrNull(i)?.let(Tint::hex) ?: c }.joinToString(";", COLOURS)
+
     /**
      * Moves the finished G-code from the engine's coordinates to the printer's, and names the [copies] in it.
      * [picture] is what [Preview.block] made, for the top of the file.
@@ -135,6 +139,7 @@ class SliceProfile(json: String) {
                         moved && l.startsWith("; printable_area = ") -> "; printable_area = $area"
                         moved && l.startsWith("; bed_shape = ") -> "; bed_shape = $area"
                         l.startsWith("; machine_start_gcode = ") || l.startsWith("; machine_end_gcode = ") -> l.replace("$OWN\\n", "").replace("\\n$NOT_OWN", "")
+                        l.startsWith(COLOURS) -> named(l)
                         l == "; exclude_object = 0" && copies.isNotEmpty() -> "; exclude_object = 1"
                         else -> l
                     })
@@ -153,6 +158,7 @@ class SliceProfile(json: String) {
     }
 
     companion object {
+        private const val COLOURS = "; filament_colour = "
         private const val GRAMS = "; filament used [g] ="
         private val TOOL = Regex("^T(\\d+)\\s*(;.*)?$")
         private val PRINTS = Regex(" [XY][^;]* E\\d*\\.?\\d")
@@ -182,14 +188,14 @@ object Stl {
  * What a slice was made for: whose presets, how many nozzles that printer has and which ones print, counted from 0, with what material,
  * and the room everything takes up, as x and y from and to and the height.
  */
-class Cut(val title: String, val preset: String, val nozzles: Int, val with: Map<Int, String>, val room: List<Double>)
+class Cut(val title: String, val preset: String, val nozzles: Int, val with: Map<Int, String>, val room: List<Double>, /** By nozzle: the color that was loaded, and the size. */ val colours: List<Int?> = emptyList(), val sizes: List<Double> = emptyList())
 
 /** [each] is the grams for every nozzle, where the engine said. */
 data class Sliced(val seconds: Double, val grams: Double, val metres: Double, val layers: Int, val took: Double, val cut: Cut? = null, val each: List<Double> = emptyList(), val block: Double = 0.0) {
     /** The grams that go into the tower. */
     val tower get() = if (metres > 0) grams * (block / metres).coerceIn(0.0, 1.0) else 0.0
     /** What the printer would say about this file. */
-    fun meta(path: String) = cut?.let { c -> Meta(path, estimated = seconds, layers = layers, filamentMm = metres * 1000, filamentG = grams, materials = List(c.nozzles) { c.with[it] ?: c.with.values.first() }, used = List(c.nozzles) { if (it in c.with) (each.getOrNull(it)?.takeIf { c.with.size > 1 } ?: grams).coerceAtLeast(0.01) else 0.0 }) }
+    fun meta(path: String) = cut?.let { c -> Meta(path, estimated = seconds, layers = layers, filamentMm = metres * 1000, filamentG = grams, materials = List(c.nozzles) { c.with[it] ?: c.with.values.first() }, used = List(c.nozzles) { if (it in c.with) (each.getOrNull(it)?.takeIf { c.with.size > 1 } ?: grams).coerceAtLeast(0.01) else 0.0 }, colours = c.colours, sizes = c.sizes) }
 }
 
 sealed interface SliceState {
@@ -593,7 +599,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
             val d = m.data; going = true
             when (m.what) {
                 SliceService.PROGRESS -> state.value = SliceState.Working(d.getInt("percent"), d.getString("stage").orEmpty())
-                SliceService.DONE -> { stop(); state.value = SliceState.Done(Sliced(d.getDouble("seconds"), d.getDouble("grams"), d.getDouble("metres"), d.getInt("layers"), d.getDouble("took"), cut?.let { c -> Cut(c.title, c.preset, c.nozzles, c.with.filterKeys { it in d.getIntArray("tools")!! }, c.room) }, d.getDoubleArray("each")!!.toList(), d.getDouble("block"))); show() }
+                SliceService.DONE -> { stop(); state.value = SliceState.Done(Sliced(d.getDouble("seconds"), d.getDouble("grams"), d.getDouble("metres"), d.getInt("layers"), d.getDouble("took"), cut?.let { c -> Cut(c.title, c.preset, c.nozzles, c.with.filterKeys { it in d.getIntArray("tools")!! }, c.room, c.colours, c.sizes) }, d.getDoubleArray("each")!!.toList(), d.getDouble("block"))); show() }
                 SliceService.FAILED -> { stop(); state.value = SliceState.Failed(d.getString("why").orEmpty()) }
             }
             true
@@ -648,9 +654,12 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
             File(dir, "profile.json").writeText(profile.toString())
             File(dir, "place.json").writeText(JSONObject().put("model", file).put("nozzles", JSONArray(tools.sorted())).put("size", JSONArray(at.size.toList())).put("spots", JSONArray(at.spots.map { JSONArray(listOf(it.x, it.y)) }))
                 .put("copies", JSONArray(copies.map { it.toJson() })).apply { tower?.let { put("tower", JSONArray(it.room.toList())) }; plate?.apart?.let { put("apart", JSONArray(listOf(it.radius, it.rod))) } }.toString())
+            // What was loaded, or else the model's own color where a nozzle prints only one.
+            val shades = List(count) { n -> tints.getOrNull(n) ?: plan.filterValues { it == n }.keys.singleOrNull()?.let { make?.colour(it) } }
+            File(dir, "place.json").let { f -> f.writeText(JSONObject(f.readText()).put("colours", JSONArray(shades.map { it?.let(Tint::hex) ?: "" })).toString()) }
             val room = listOf(at.spots.minOf { it.x }, at.spots.maxOf { it.x } + at.size[0], at.spots.minOf { it.y }, at.spots.maxOf { it.y } + at.size[1], at.size[2]); val r = tower?.room
             return Cut(m.name.substringBeforeLast('.'), preset, f.nozzleCount, tools.sorted().associateWith { n -> profile.optJSONArray("filament_type")?.strings()?.getOrNull(n) ?: profile.optString("filament_type") },
-                if (r == null) room else listOf(minOf(room[0], r[0]), maxOf(room[1], r[2]), minOf(room[2], r[1]), maxOf(room[3], r[3]), room[4]))
+                if (r == null) room else listOf(minOf(room[0], r[0]), maxOf(room[1], r[2]), minOf(room[2], r[1]), maxOf(room[3], r[3]), room[4]), shades, profile.optJSONArray("nozzle_diameter").doubles().let { l -> List(count) { l.getOrNull(it) ?: l.firstOrNull() ?: 0.0 } })
         }
     }
 
@@ -712,6 +721,7 @@ class SliceService : Service() {
             if (r == null || !r.success) return fail(r?.errorMessage?.ifBlank { null }?.let { if ("printable volume" in it) OVER else if ("collisions" in it) CLOSE else if ("empty initial layer" in it) FLOATS else it } ?: "The slicer gave no reason.")
             val made = File(dir, "output.gcode"); val finished = File(dir, FINISHED)
             val sweep = place.optJSONArray("apart")?.doubles()?.let { (r, rod) -> Sweep(place.getJSONArray("copies").objects().map(Copy::from), r, rod) }
+            p.colours = place.optJSONArray("colours").strings().map { Tint.parse(it).takeIf { _ -> it.isNotEmpty() } }
             val inside = p.putBack(made, finished, if (p.labelled) place.getJSONArray("copies").objects().map(Copy::from) else emptyList(), File(dir, PICTURE).takeIf { it.exists() }?.readText(), place.optJSONArray("tower")?.doubles()?.toDoubleArray(), sweep); made.delete()
             if (!inside) { finished.delete(); return fail(OVER) }
             // Another nozzle would be hot for another filament, so this is never taken on trust.
