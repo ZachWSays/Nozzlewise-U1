@@ -14,28 +14,59 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * What is painted on one triangle: a mark for all of it, or two halves. A triangle is halved from its corner [from] to the middle of the side across.
- * The first half has the corner after [from], the second the one before. That is the kind of split [Paint] calls 1.
+ * What is painted on one triangle: a mark for all of it, or smaller triangles, see [parts]. The app only halves, from corner [from] to the middle of the
+ * side across. Files from other slicers also have three sides halved, which makes four; two halved sides are read as two halvings.
  */
-class Twig private constructor(val mark: Int, val from: Int, val a: Twig?, val b: Twig?) {
-    val whole get() = a == null
-    /** The same paint as the engines read it. */
-    fun text(): String { val s = StringBuilder(); fun go(t: Twig) { if (t.a == null) s.append(DIGITS[t.mark shl 2]) else { s.append(DIGITS[1 or (t.from shl 2)]); go(t.b!!); go(t.a) } }; go(this); return s.reverse().toString() }
-    /** The same places, for the triangle with its corners listed the other way around: corner i was corner [was] i. */
-    fun turnedOver(was: (Int) -> Int = { (3 - it) % 3 }): Twig = if (a == null) this else half((0..2).first { was(it) == from }, b!!.turnedOver { 2 - it }, a.turnedOver { 2 - it })
-    fun has(m: Int): Boolean = if (a == null) mark == m else a.has(m) || b!!.has(m)
+class Twig private constructor(val mark: Int, val from: Int, val kids: List<Twig>) {
+    val whole get() = kids.isEmpty()
+    /** The same paint as the engines read it, see [Paint]. */
+    fun text(): String { val s = StringBuilder(); fun go(t: Twig) { if (t.whole) s.append(DIGITS[t.mark shl 2]) else { s.append(DIGITS[t.kids.size - 1 or (t.from shl 2)]); for (i in t.kids.indices.reversed()) go(t.kids[i]) } }; go(this); return s.reverse().toString() }
+    /** The same places, for the triangle with its corners listed in another order: corner i was corner [was] i. */
+    fun relisted(was: List<Int>): Twig {
+        if (whole || was == PLAIN) return this
+        // The corners as 0 to 2 and the middles of the sides across from them as 3 to 5: every new piece is one of the old ones.
+        val old = names(kids.size, from, PLAIN); val start = if (kids.size == 2) was.indexOf(from) else 0
+        return Twig(0, start, names(kids.size, start, was).map { n -> val o = old.indexOfFirst { it.containsAll(n) }; kids[o].relisted(n.map(old[o]::indexOf)) })
+    }
+    fun turnedOver() = relisted(OVER)
+    fun has(m: Int): Boolean = if (whole) mark == m else kids.any { it.has(m) }
+    /** With other smaller triangles in the same places. */
+    fun with(kids: List<Twig>) = if (kids.all { it.whole && it.mark == kids[0].mark }) kids[0] else Twig(0, from, kids)
 
     companion object {
         private const val DIGITS = "0123456789ABCDEF"
-        private val leaves = List(3) { Twig(it, 0, null, null) }
+        private val PLAIN = listOf(0, 1, 2); private val OVER = listOf(0, 2, 1)
+        private val leaves = List(3) { Twig(it, 0, emptyList()) }
         fun leaf(mark: Int) = leaves[mark]
-        fun half(from: Int, a: Twig, b: Twig) = if (a.whole && b.whole && a.mark == b.mark) a else Twig(0, from, a, b)
-        /** Null for anything that [text] didn't write. */
+        fun half(from: Int, a: Twig, b: Twig) = if (a.whole && b.whole && a.mark == b.mark) a else Twig(0, from, listOf(a, b))
+        private fun four(k: List<Twig>) = if (k.all { it.whole && it.mark == k[0].mark }) k[0] else Twig(0, 0, k)
+
+        /** The [n] pieces that a triangle with corners [c] is cut into, by the same rule as [Paint.split]. */
+        private fun <T> cut(n: Int, from: Int, c: List<T>, middle: (T, T) -> T): List<List<T>> {
+            val a = c[from]; val b = c[(from + 1) % 3]; val e = c[(from + 2) % 3]
+            if (n == 2) return middle(b, e).let { listOf(listOf(a, b, it), listOf(it, e, a)) }
+            val m = middle(a, b); val k = middle(b, e); val o = middle(e, a); return listOf(listOf(a, m, o), listOf(m, b, k), listOf(k, e, o), listOf(m, k, o))
+        }
+        private fun names(n: Int, from: Int, c: List<Int>) = cut(n, from, c) { x, y -> 6 - x - y }
+
+        /** Null for paint that isn't for supports, or is damaged. */
         fun of(s: String): Twig? {
             var i = s.length
-            fun go(deep: Int): Twig? { if (i == 0 || deep > 60) return null; val c = Character.digit(s[--i], 16); return when (c) { 0, 4, 8 -> leaf(c shr 2); 1, 5, 9 -> { val b = go(deep + 1) ?: return null; val a = go(deep + 1) ?: return null; half(c shr 2, a, b) }; else -> null } }
+            fun go(deep: Int): Twig? {
+                if (i == 0 || deep > 60) return null; val c = Character.digit(s[--i], 16); if (c < 0) return null; val sides = c and 3; val from = c shr 2
+                if (sides == 0) return if (from < 3) leaf(from) else null; if (sides < 3 && from > 2) return null
+                val k = arrayOfNulls<Twig>(sides + 1); for (n in sides downTo 0) k[n] = go(deep + 1) ?: return null
+                return when (sides) {
+                    1 -> half(from, k[0]!!, k[1]!!)
+                    2 -> half((from + 1) % 3, k[2]!!, half(0, k[0]!!.relisted(listOf(2, 0, 1)), k[1]!!))
+                    else -> four(k.map { it!! })
+                }
+            }
             return go(0)?.takeIf { i == 0 }
         }
+
+        /** The smaller triangles of [t], nine numbers each, in the order of [kids]. */
+        fun parts(t: DoubleArray, w: Twig): List<DoubleArray> = cut(w.kids.size, w.from, listOf(t.copyOfRange(0, 3), t.copyOfRange(3, 6), t.copyOfRange(6, 9))) { p, q -> DoubleArray(3) { (p[it] + q[it]) / 2 } }.map { (p, q, r) -> p + q + r }
     }
 }
 
@@ -62,12 +93,12 @@ class Marks(val whole: ByteArray, val parts: Map<Int, Twig>) {
 
     /** What is painted, to draw over the model: the places to support in tone 0 and those to keep free in tone 1. */
     fun drawn(m: Mesh): Drawn? {
-        var n = 0; fun count(t: Twig): Int = if (t.a == null) (if (t.mark == 0) 0 else 1) else count(t.a) + count(t.b!!)
+        var n = 0; fun count(t: Twig): Int = if (t.whole) (if (t.mark == 0) 0 else 1) else t.kids.sumOf(::count)
         for (w in whole) if (w.toInt() == WANTED || w.toInt() == BLOCKED) n++; for (t in parts.values) n += count(t); if (n == 0) return null
         val xyz = Mesh.room(n * 9); val tone = ByteArray(n); var at = 0; val v = m.xyz
         fun put(q: DoubleArray, mark: Int) { for (c in q) xyz.put(c.toFloat()); tone[at++] = (mark - 1).toByte() }
         for (i in whole.indices) { val w = whole[i].toInt(); if (w == WANTED || w == BLOCKED) { for (k in 0..8) xyz.put(v.get(9 * i + k)); tone[at++] = (w - 1).toByte() } }
-        fun go(t: Twig, p: DoubleArray) { if (t.a == null) { if (t.mark != 0) put(p, t.mark) } else { val (a, b) = halves(p, t.from); go(t.a, a); go(t.b!!, b) } }
+        fun go(t: Twig, p: DoubleArray) { if (t.whole) { if (t.mark != 0) put(p, t.mark) } else Twig.parts(p, t).forEachIndexed { i, q -> go(t.kids[i], q) } }
         for ((i, t) in parts) go(t, DoubleArray(9) { v.get(9 * i + it).toDouble() })
         return Drawn(xyz.apply { rewind() }, tone)
     }
@@ -75,6 +106,13 @@ class Marks(val whole: ByteArray, val parts: Map<Int, Twig>) {
     companion object {
         const val WANTED = 1; const val BLOCKED = 2; const val PARTS = 3
         fun blank(triangles: Int) = Marks(ByteArray(triangles), emptyMap())
+
+        /** What a file says of each triangle, in the order and with the corners of the mesh. */
+        fun of(said: List<Twig?>): Marks? {
+            val whole = ByteArray(said.size); val parts = HashMap<Int, Twig>()
+            said.forEachIndexed { i, t -> if (t != null) if (t.whole) whole[i] = t.mark.toByte() else { whole[i] = PARTS.toByte(); parts[i] = t } }
+            return Marks(whole, parts).takeIf { !it.none }
+        }
 
         /** What [kept] wrote, or null when it isn't for a model with this many triangles. */
         fun of(kept: String, triangles: Int): Marks? = try {
@@ -205,9 +243,9 @@ class Surface(val mesh: Mesh) {
             // The side across from each corner. The longest is halved, which keeps the pieces from getting thin.
             val s = doubleArrayOf(square(t, 1, 2), square(t, 2, 0), square(t, 0, 1)); val c = if (s[0] >= s[1] && s[0] >= s[2]) 0 else if (s[1] >= s[2]) 1 else 2
             if (w.whole && s[c] <= fine2) { var d = 0.0; for (a in 0..2) { val m = (t[a] + t[3 + a] + t[6 + a]) / 3 - at[a]; d += m * m }; return if (d <= r2) Twig.leaf(mark) else w }
-            val k = if (w.whole) c else w.from; val (one, two) = Marks.halves(t, k); val a = w.a ?: w; val b = w.b ?: w
-            val x = stamp(a, one, at, r2, fine2, mark); val y = stamp(b, two, at, r2, fine2, mark)
-            return if (x === a && y === b) w else Twig.half(k, x, y)
+            if (!w.whole) { var other = false; val kids = Twig.parts(t, w).mapIndexed { i, q -> stamp(w.kids[i], q, at, r2, fine2, mark).also { if (it !== w.kids[i]) other = true } }; return if (other) w.with(kids) else w }
+            val (one, two) = Marks.halves(t, c); val x = stamp(w, one, at, r2, fine2, mark); val y = stamp(w, two, at, r2, fine2, mark)
+            return if (x === w && y === w) w else Twig.half(c, x, y)
         }
 
         /** The square of how far a point is from a triangle. After Ericson, Real-Time Collision Detection, 5.1.5. */

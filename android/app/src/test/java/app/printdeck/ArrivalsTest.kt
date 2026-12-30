@@ -63,6 +63,14 @@ class ArrivalsTest {
         val painted = look(zip("3D/3dmodel.model" to model("<object id=\"1\">${shape("paint_color=\"8\"")}</object>", "<item objectid=\"1\"/>"), "Metadata/project_settings.config" to "{\"filament_colour\":[\"#FF0000\",\"#00FF00FF\"]}")).single().read().make!!
         assertEquals(listOf(1, 2), painted.filaments); assertEquals(listOf(0xFF0000, 0x00FF00, null), (1..3).map(painted::colour)); assertEquals(1, painted.drawn.tone[0].toInt())
     }
+    @Test fun `painted supports come along, on the triangles they are on`() {
+        fun read(attribute: String, items: String) = look(zip("3D/3dmodel.model" to model("<object id=\"1\">${shape()}</object><object id=\"2\">${shape(attribute)}</object>", items)))[0].read()
+        for (a in listOf("paint_supports=\"4\"", "xmlns:slic3rpe=\"http://schemas.slic3r.org/3mf/2017/06\" slic3rpe:custom_supports=\"4\"")) {
+            val m = read(a, "<item objectid=\"1\"/><item objectid=\"2\" transform=\"1 0 0 0 1 0 0 0 1 30 0 0\"/><item objectid=\"1\" transform=\"1 0 0 0 1 0 0 0 1 60 0 0\"/>"); val w = m.painted!!.whole
+            assertEquals(12, w.size); assertTrue(w.any { it.toInt() == Marks.WANTED }); assertTrue(w.indices.all { it / 4 == 1 || w[it].toInt() == 0 }); assertTrue(m.painted!!.wanted && !m.painted!!.blocked)
+        }
+        for (a in listOf("", "paint_supports=\"\"", "paint_supports=\"0\"", "paint_supports=\"zz\"", "paint_color=\"8\"", "paint_seam=\"4\"")) assertNull(a, read(a, "<item objectid=\"2\"/>").painted)
+    }
     @Test fun `a colour change at some height is told`() = assertTrue("changes colour" in look(zip("3D/3dmodel.model" to model("<object id=\"1\">${shape()}</object>", "<item objectid=\"1\"/>"),
         "Metadata/custom_gcode_per_layer.xml" to "<custom_gcodes_per_layer><plate><plate_info id=\"1\"/><layer top_z=\"2\" type=\"2\" extruder=\"2\"/></plate></custom_gcodes_per_layer>")).single().note!!)
     @Test fun `a zip offers its models and nothing else`() {

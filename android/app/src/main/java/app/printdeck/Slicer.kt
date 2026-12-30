@@ -290,7 +290,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     /** Writes down how the model on the bench is set up, for the next time it is opened. */
     private fun remember() {
         val k = here ?: return; val s = Setup(if (rest.value.isEmpty()) pose.value else pose.value.copy(x = 0.0, y = 0.0), supports.value.on, inside.value, if (rest.value.isEmpty()) colouring.value.one else k.setup?.optBoolean("one") == true,
-            supports.value.base, supports.value.face, tower.value.copy(kind = null).let { if (rest.value.isEmpty()) it else it.copy(x = null, y = null) }, supports.value.only, supports.value.bore, marks.value?.kept); val o = if (s.plain) null else s.toJson(); if (o?.toString() == k.setup?.toString()) return
+            supports.value.base, supports.value.face, tower.value.copy(kind = null).let { if (rest.value.isEmpty()) it else it.copy(x = null, y = null) }, supports.value.only, supports.value.bore, marks.value.let { now -> val file = model.value?.mesh?.painted; if (now === file) null else now?.kept ?: Setup.CLEARED }); val o = if (s.plain) null else s.toJson(); if (o?.toString() == k.setup?.toString()) return
         here = k.copy(setup = o); scope.launch { recent.value = withContext(Dispatchers.IO) { shelf.set(k.id, o); shelf.all() } }
     }
     /** [with] puts it beside what is there. */
@@ -301,7 +301,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
         (all.getOrNull(k.index) ?: throw NoModel("This model can't be found in its file any more.")).let(::bench)
     }
     fun forget(k: Kept) { if (here?.id == k.id) here = null; scope.launch { recent.value = withContext(Dispatchers.IO) { shelf.remove(k.id); shelf.all() } } }
-    fun startFresh() { change { Pose() }; mark(null); again.value = false; if (rest.value.isNotEmpty()) return; support(supports.value.copy(on = null, base = null, face = null, only = false, bore = null)); block(TowerWish(kind = tower.value.kind)); fill(Inside()); colour(Colouring()) }
+    fun startFresh() { change { Pose() }; mark(model.value?.mesh?.painted); again.value = false; if (rest.value.isNotEmpty()) return; support(supports.value.copy(on = null, base = null, face = null, only = false, bore = null)); block(TowerWish(kind = tower.value.kind)); fill(Inside()); colour(Colouring()) }
     /** Reads this model and puts it on the shelf. Not being able to keep it is no reason not to print it. */
     private fun bench(o: Offer): Pair<Model, Kept?> {
         val m = Model(o.name, o.read()); val (f, name, all) = arrived ?: return m to null
@@ -428,10 +428,10 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
         opening.value = true; trouble.value = null; beside = with
         scope.launch {
             trouble.value = saying {
-                withContext(Dispatchers.IO) { f()?.let { (m, k) -> Triple(m, k, k?.setup?.let(Setup::from)?.marks?.let { Marks.of(it, m.mesh.triangles) }) } }?.let { (m, k, painted) ->
+                withContext(Dispatchers.IO) { f()?.let { (m, k) -> Triple(m, k, k?.setup?.let(Setup::from)?.marks.let { if (it == null) m.mesh.painted else if (it == Setup.CLEARED) null else Marks.of(it, m.mesh.triangles) }) } }?.let { (m, k, painted) ->
                     val before = if (with) items() else emptyList(); if (before == null && model.value != null) throw NoModel("The model before this one was still being measured. Try again.")
                     remember(); val was = k?.setup?.let(Setup::from) ?: Setup(); val more = !before.isNullOrEmpty(); val there = pose.value
-                    cancel(); rest.value = before.orEmpty(); seat.value = rest.value.size; here = k; turned.value = null; model.value = m; marks.value = painted; pose.value = if (more) was.pose.copy(x = there.x, y = there.y) else was.pose; again.value = if (more) was.pose != Pose(turn = was.pose.turn) || !was.pose.turn.none || painted != null else !was.plain
+                    cancel(); rest.value = before.orEmpty(); seat.value = rest.value.size; here = k; turned.value = null; model.value = m; marks.value = painted; pose.value = if (more) was.pose.copy(x = there.x, y = there.y) else was.pose; again.value = if (more) was.pose != Pose(turn = was.pose.turn) || !was.pose.turn.none || was.marks != null else !was.plain
                     // On a plate, supports and print settings are for all of it and stay.
                     if (more && rest.value.size == 1) colouring.value = Colouring(one = !byPart.value)
                     if (!more) { byPart.value = false; colouring.value = Colouring(one = was.one); set(was); inside.value = was.inside }

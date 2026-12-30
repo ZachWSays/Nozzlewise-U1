@@ -382,7 +382,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                     if (m != null && !full && nozzles == 1 && wants.size > 1) Panel { PanelTitle("Colours"); Quiet("This model has ${wants.size} colours. This printer has one nozzle, so it's printed in one.") }
                     if (m != null && several && c != null) ColoursPanel(make!!, plan, spools, if (spools == null) "The app doesn't know yet what's loaded in the ${real?.printer?.name ?: "printer"}. " + (if (real == null && possible.size > 1) "Choose the printer at \"Send to\" below." else "Turn it on, then press Sync below. You can also choose the filaments yourself.") else if (real?.fresh() == false) "As last seen in the ${real.printer.name}. It isn't connected now." else null, nozzles, brands, materials, !working, plate?.items?.map { it.model.name.substringBeforeLast('.') }, byPart, { slicer.colour(chosen.copy(one = it)) },
                         pots, { suggestion(make.colour(it).takeIf { !full }) }, { f, x -> if (x == null) mixingFor = f else mix(f, x) }, { f, n -> slicer.colour(chosen.copy(nozzles = plan!!.nozzles + (f to n), mixes = chosen.mixes - f)) }) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
-                    ready?.flat?.takeIf { m != null }?.let { Box(Modifier.bringIntoViewRequester(toSupports)) { SupportsPanel(supports, it.json, !working, holding, { holding = it }, slicer::support, marks, rest.any { it.marks != null }, if (full) m?.name?.substringBeforeLast('.') else null, { painting = true }) {
+                    ready?.flat?.takeIf { m != null }?.let { Box(Modifier.bringIntoViewRequester(toSupports)) { SupportsPanel(supports, it.json, !working, holding, { holding = it }, slicer::support, marks, rest.any { it.marks != null }, marks != null && marks === m?.mesh?.painted, if (full) m?.name?.substringBeforeLast('.') else null, { painting = true }) {
                         if (nozzles > 1 && byPart && full) Quiet("Supports of another material need the models printed layer by layer.")
                         else if (nozzles > 1 && c != null) SupportMaterials(supports, it.json, (plan?.model ?: whole?.nozzles ?: setOf(nozzle ?: 0)), now?.flat?.json, spools, nozzles, team, brands, materials, !working, slicer::support) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
                     } } }
@@ -676,9 +676,9 @@ private fun InsidePanel(s: Inside, profile: JSONObject, enabled: Boolean, set: (
 }
 
 @Composable
-private fun SupportsPanel(s: Supports, profile: JSONObject, enabled: Boolean, open: Boolean, fold: (Boolean) -> Unit, set: (Supports) -> Unit, marks: Marks? = null, others: Boolean = false, name: String? = null, paint: () -> Unit = {}, more: @Composable () -> Unit = {}) {
+private fun SupportsPanel(s: Supports, profile: JSONObject, enabled: Boolean, open: Boolean, fold: (Boolean) -> Unit, set: (Supports) -> Unit, marks: Marks? = null, others: Boolean = false, came: Boolean = false, name: String? = null, paint: () -> Unit = {}, more: @Composable () -> Unit = {}) {
     val now = s.with(profile); val on = now.on == true; val painted = marks != null || others; val bore = now.bore!!; val bores = Supports.bores.let { l -> if (l.any { it.first == bore }) l else l + (bore to bore) }
-    FoldPanel("Supports", (if (!on) "None" else (if (now.tree == true) "Tree" else "Normal") + (if (now.bedOnly == true) ", only from the bed" else "") + if (painted) ", painted" else "") + if (bore == "none") "" else ". Counterbore holes: ${bores.first { it.first == bore }.second.lowercase()}", open, fold) {
+    FoldPanel("Supports", (if (!on) (if (came && marks?.wanted == true) "None, but the file has painted ones" else "None") else (if (now.tree == true) "Tree" else "Normal") + (if (now.bedOnly == true) ", only from the bed" else "") + if (painted) ", painted" else "") + if (bore == "none") "" else ". Counterbore holes: ${bores.first { it.first == bore }.second.lowercase()}", open, fold) {
     val holes = @Composable {
         HorizontalDivider()
         Text("Counterbore holes")
@@ -694,6 +694,7 @@ private fun SupportsPanel(s: Supports, profile: JSONObject, enabled: Boolean, op
         FilterChip(on && now.tree == false, { set(s.copy(on = true, tree = false)) }, { Text("Normal") }, enabled = enabled)
         FilterChip(on && now.tree == true, { set(s.copy(on = true, tree = true)) }, { Text("Tree") }, enabled = enabled)
     }
+    if (!on && came && marks?.wanted == true) Quiet("This file came with painted supports. Choose Normal or Tree to use them.")
     if (!on) { Quiet("For parts that hang over nothing. Tree uses less filament and comes off more easily; Normal holds up wide, flat parts better."); holes(); return@FoldPanel }
     val places = listOf("Bed and model", "Only the bed")
     Choose("Standing on", places[if (now.bedOnly == true) 1 else 0], places, enabled) { set(s.copy(bedOnly = it == places[1])) }
@@ -702,6 +703,7 @@ private fun SupportsPanel(s: Supports, profile: JSONObject, enabled: Boolean, op
     Choose("Overhangs", name(now.angle), angles.map(::name), enabled) { n -> set(s.copy(angle = angles.first { name(it) == n })) }
     Quiet("0° is flat and 90° is upright. A higher number supports more of the model.")
     if (painted) { val which = listOf("Automatic and painted", "Only where painted"); Choose("Where", which[if (s.only) 1 else 0], which, enabled) { set(s.copy(only = it == which[1])) } }
+    if (came && marks?.wanted == true && !s.only) Quiet("This file came with painted supports. To print only those, choose \"Only where painted\".")
     if (s.only && painted && marks?.wanted != true && !others) Quiet("Nothing is painted to be supported yet, so the automatic ones are still used.")
     Secondary((if (marks == null) "Paint supports" else "Change the painting") + (name?.let { " on $it" } ?: ""), Modifier.fillMaxWidth(), enabled, onClick = paint)
     if (marks == null) Quiet("Paint on the model where supports should go, or where they mustn't.")

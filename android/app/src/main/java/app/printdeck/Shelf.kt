@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-/** How a model was set up when it was last on the bench. Colours follow the spools, so of those only "all in one" is kept. [marks] is [Marks.kept]. */
+/** How a model was set up when it was last on the bench. Colours follow the spools, so of those only "all in one" is kept. [marks] is [Marks.kept], [CLEARED], or null for what the file itself says. */
 data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val inside: Inside = Inside(), val one: Boolean = false, val base: Int? = null, val face: Int? = null, val tower: TowerWish = TowerWish(), val only: Boolean = false, val bore: String? = null, val marks: String? = null) {
     fun toJson(): JSONObject = JSONObject().put("turn", JSONArray(pose.turn.m.toList())).put("percent", pose.percent).put("copies", pose.copies).put("x", pose.x).put("y", pose.y).put("one", one).apply {
         supports?.let { put("supports", it) }; inside.walls?.let { put("walls", it) }; inside.infill?.let { put("infill", it) }; inside.pattern?.let { put("pattern", it) }
@@ -16,6 +16,8 @@ data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val ins
     val plain get() = pose.turn.none && pose.percent == 100.0 && pose.copies == 1 && pose.x == 0.0 && pose.y == 0.0 && supports == null && inside == Inside() && !one && base == null && face == null && tower.copy(kind = null) == TowerWish() && !only && bore == null && marks == null
 
     companion object {
+        /** For [marks] when the owner took out all that the file came with. */
+        const val CLEARED = "none"
         fun from(o: JSONObject): Setup? {
             val m = o.optJSONArray("turn").doubles(); val percent = o.optDouble("percent", 100.0)
             if (m.size != 9 || m.any { !it.isFinite() } || !(percent in 0.1..100_000.0)) return null

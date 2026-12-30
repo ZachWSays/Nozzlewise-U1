@@ -144,7 +144,7 @@ The same list is in the app under **Settings**, then **Tips**.
 - Mix a colour you have no spool of: two or three loaded spools of the same kind take turns layer by layer, and from a distance the eye blends them. It takes about twice as long and more filament, so try a small print first.
 - A prime tower you can drag where you want it. Choose a rectangle, cone or ribbed one and which nozzle prints its outside, or switch it off.
 - Normal and tree supports. Another nozzle can print all of them, or only the layer that touches the model. PLA under PETG, for example, doesn't stick, so the app then leaves no gap and the underside comes out smoother.
-- Paint supports on the model with a brush or a bucket: blue where they should go, red where they mustn't. Use them with the automatic ones, or only where you painted.
+- Paint supports on the model with a brush or a bucket: blue where they should go, red where they mustn't. Use them with the automatic ones, or only where you painted. Supports already painted into a downloaded 3MF come along.
 - Screw holes with a step inside (counterbore holes) can get a sacrificial layer that you push or drill out, or be bridged bit by bit, so they need no supports.
 - Layer height, walls, top and bottom layers, infill and its pattern, and brim. It tells you when a part seems to need supports.
 - Look through the finished layers in 3D, then send the file or save the G-code.

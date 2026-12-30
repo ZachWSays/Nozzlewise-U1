@@ -72,7 +72,7 @@ object Arrivals {
  */
 class ThreeMf private constructor(private val title: String, private val main: String, private val shapes: Map<String, Map<Int, Shape>>, private val build: List<Item>, private val settings: Settings) {
     private class Part(val path: String?, val id: Int, val at: DoubleArray)
-    private class Shape(val name: String) { var xyz = FloatArray(0); var corners = IntArray(0); val parts = ArrayList<Part>(); var paint: Array<String?>? = null }
+    private class Shape(val name: String) { var xyz = FloatArray(0); var corners = IntArray(0); val parts = ArrayList<Part>(); var paint: Array<String?>? = null; var supports: Array<Twig?>? = null }
     private class Item(val id: Int, val path: String?, val at: DoubleArray, val printed: Boolean)
     private class Plate(var name: String = "", val models: ArrayList<Pair<Int, Int>> = ArrayList())
     private class Settings { val names = HashMap<Int, String>(); val kinds = HashMap<Pair<Int, Int>, String>(); val plates = ArrayList<Plate>()
@@ -111,19 +111,21 @@ class ThreeMf private constructor(private val title: String, private val main: S
 
     private fun mesh(items: List<Item>, n: Long): Mesh {
         if (n > Mesh.MOST) throw Mesh.TooDetailed()
-        val out = Mesh.room(n.toInt() * 9); val pieces = ArrayList<Piece>(); val cuts = ArrayList<Pair<Item, DoubleArray>>(); val solids = ArrayList<Pair<Item, DoubleArray>>()
+        val out = Mesh.room(n.toInt() * 9); val pieces = ArrayList<Piece>(); val cuts = ArrayList<Pair<Item, DoubleArray>>(); val solids = ArrayList<Pair<Item, DoubleArray>>(); val said = ArrayList<Twig?>(); var some = false
         for (i in items) walk(i) { s, m, kind, filament ->
             val role = Role.entries.find { it.word == kind }?.takeIf { it != Role.Zone || filament != null } ?: return@walk
             val p = Piece(role, filament ?: settings.filament[i.id] ?: 1, s.xyz, s.corners, s.paint.takeIf { role == Role.Solid }, m); pieces += p
             if (items.size > 1 && role != Role.Zone) (if (role == Role.Cut) cuts else solids) += i to box(p)
             if (role != Role.Solid) return@walk
-            val flipped = p.mirrored
+            val flipped = p.mirrored; if (s.supports != null) some = true
+            if (some) { while (said.size < out.position() / 9) said += null; s.supports?.forEach { said += if (flipped) it?.turnedOver() else it } }
             for (t in 0 until s.corners.size / 3) for (k in 0..2) p.point(s.corners[3 * t + if (flipped && k > 0) 3 - k else k]).let { (x, y, z) -> out.put(x.toFloat()); out.put(y.toFloat()); out.put(z.toFloat()) }
         }
         // For the engine the models of a plate are one, so a shape that cuts would cut its neighbours as well.
         if (cuts.any { (i, c) -> solids.any { (j, s) -> i !== j && (0..2).all { c[it] < s[3 + it] && s[it] < c[3 + it] } } }) throw NoModel("A shape that cuts a hole in one of these models also reaches into another. Open the models one at a time.")
         val make = Make(pieces, settings.colours).takeIf { it.cuts || it.filaments.size > 1 }
-        return Mesh(out.apply { rewind() }, make).checked() ?: throw NoModel("This 3MF file is damaged.")
+        if (some) while (said.size < n) said += null
+        return Mesh(out.apply { rewind() }, make, if (some) Marks.of(said) else null).checked() ?: throw NoModel("This 3MF file is damaged.")
     }
     private fun box(p: Piece): DoubleArray {
         val b = DoubleArray(6) { if (it < 3) Double.MAX_VALUE else -Double.MAX_VALUE }
@@ -185,9 +187,10 @@ class ThreeMf private constructor(private val title: String, private val main: S
 
         private class Reader(var room: Long) : DefaultHandler() {
             val shapes = HashMap<Int, Shape>(); val build = ArrayList<Item>()
-            private var now: Shape? = null; private var paint: Array<String?>? = null; private var v = FloatArray(0); private var nv = 0; private var c = IntArray(0); private var nc = 0; private var unit = 1.0
+            private var now: Shape? = null; private var paint: Array<String?>? = null; private var supports: Array<Twig?>? = null; private var v = FloatArray(0); private var nv = 0; private var c = IntArray(0); private var nc = 0; private var unit = 1.0
             /** The same few patterns come back all the time. */
-            private val words = HashMap<String, String>()
+            private val words = HashMap<String, String>(); private val twigs = HashMap<String, Twig?>()
+            private fun Attributes.said(bambu: String, prusa: String) = (0 until length).find { val n = getLocalName(it).ifEmpty { getQName(it) }; n == bambu || n.endsWith(prusa) }?.let(::getValue)?.trim()?.ifEmpty { null }
             private fun bad(): Nothing = throw SAXException(NoModel("This 3MF file is damaged."))
             private fun Attributes.int(n: String) = getValue(n)?.trim()?.toIntOrNull() ?: bad()
             private fun Attributes.float(n: String) = getValue(n)?.trim()?.toFloatOrNull()?.takeIf { it.isFinite() } ?: bad()
@@ -201,17 +204,18 @@ class ThreeMf private constructor(private val title: String, private val main: S
                         if (uri != PLAIN && uri != "") return
                         if (nc + 3 > c.size) c = c.copyOf(maxOf(3072, c.size * 2)); c[nc++] = a.int("v1"); c[nc++] = a.int("v2"); c[nc++] = a.int("v3")
                         if (--room < 0 || nc > Mesh.MOST * 3) throw SAXException(NoModel("This model is too detailed for a phone. Try a simpler version of it."))
-                        val s = (0 until a.length).find { val n = a.getLocalName(it).ifEmpty { a.getQName(it) }; n == "paint_color" || n.endsWith("mmu_segmentation") }?.let(a::getValue)?.trim()
-                        if (!s.isNullOrEmpty()) { val f = nc / 3 - 1; val p = paint; paint = (if (p == null) arrayOfNulls(c.size / 3) else if (p.size <= f) p.copyOf(c.size / 3) else p).also { it[f] = words.getOrPut(s) { s } } }
+                        val s = a.said("paint_color", "mmu_segmentation")
+                        a.said("paint_supports", "custom_supports")?.let { t -> twigs.getOrPut(t) { Twig.of(t)?.takeIf { it !== Twig.leaf(0) } } }?.let { t -> val f = nc / 3 - 1; val p = supports; supports = (if (p == null) arrayOfNulls(c.size / 3) else if (p.size <= f) p.copyOf(c.size / 3) else p).also { it[f] = t } }
+                        if (s != null) { val f = nc / 3 - 1; val p = paint; paint = (if (p == null) arrayOfNulls(c.size / 3) else if (p.size <= f) p.copyOf(c.size / 3) else p).also { it[f] = words.getOrPut(s) { s } } }
                     }
                     "model" -> unit = UNITS[a.getValue("unit") ?: "millimeter"] ?: 1.0
-                    "object" -> { now = Shape(a.getValue("name").orEmpty()).also { shapes[a.int("id")] = it }; nv = 0; nc = 0; paint = null }
+                    "object" -> { now = Shape(a.getValue("name").orEmpty()).also { shapes[a.int("id")] = it }; nv = 0; nc = 0; paint = null; supports = null }
                     "component" -> now?.parts?.add(Part(a.path(), a.int("objectid"), a.place()))
                     "item" -> build += Item(a.int("objectid"), a.path(), a.place(), a.getValue("printable") != "0") // the plates count those that aren't printed too
                 }
             }
             override fun endElement(uri: String, tag: String, q: String) {
-                if (tag == "object") { now?.let { s -> s.xyz = v.copyOf(nv); s.corners = c.copyOf(nc); s.paint = paint?.copyOf(nc / 3); if (s.corners.any { it < 0 || it >= nv / 3 }) bad() }; now = null; nv = 0; nc = 0; paint = null }
+                if (tag == "object") { now?.let { s -> s.xyz = v.copyOf(nv); s.corners = c.copyOf(nc); s.paint = paint?.copyOf(nc / 3); s.supports = supports?.copyOf(nc / 3); if (s.corners.any { it < 0 || it >= nv / 3 }) bad() }; now = null; nv = 0; nc = 0; paint = null; supports = null }
                 if (tag == "model" && unit != 1.0) {
                     fun DoubleArray.scaled() { for (i in 9..11) this[i] *= unit }
                     shapes.values.forEach { s -> for (i in s.xyz.indices) s.xyz[i] = (s.xyz[i] * unit).toFloat(); s.parts.forEach { if (it.at !== SAME) it.at.scaled() } }; build.forEach { if (it.at !== SAME) it.at.scaled() }

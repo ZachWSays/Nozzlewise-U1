@@ -15,9 +15,9 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /** Painted supports: a T with two arms, and what has to come out of the engine. Used by the slices that are run by hand too. */
-class Painted(val paint: (Surface.Hand, Surface) -> Unit, val supports: Supports, val left: Boolean, val right: Boolean, val percent: Double = 100.0, val turn: Turn = Turn(), val others: Int = 0, val colours: Map<Int, Int>? = null, val pieces: List<Piece> = TEE) {
+class Painted(val paint: (Surface.Hand, Surface) -> Unit, val supports: Supports, val left: Boolean, val right: Boolean, val percent: Double = 100.0, val turn: Turn = Turn(), val others: Int = 0, val colours: Map<Int, Int>? = null, val start: ((Mesh) -> Marks?)? = null, val pieces: List<Piece> = TEE) {
     fun prepare(dir: File, base: JSONObject): Cut {
-        dir.mkdirs(); val make = Make(pieces, emptyList()); val m = Model("Tee", Mesh(make.drawn.xyz, make.takeIf { colours != null })); val s = Surface(m.mesh); val marks = s.Hand(null).also { paint(it, s) }.marks(); val t = Turned.of(m.mesh, turn); val pose = Pose(turn, percent)
+        dir.mkdirs(); val make = Make(pieces, emptyList()); val m = Model("Tee", Mesh(make.drawn.xyz, make.takeIf { colours != null })); val s = Surface(m.mesh); val marks = s.Hand(start?.invoke(m.mesh)).also { paint(it, s) }.marks(); val t = Turned.of(m.mesh, turn); val pose = Pose(turn, percent)
         val profile = supports.on(listOf(marks)).into(base); if (others == 0) return Slicer.prepare(dir, m, t, pose, profile, "U1", emptyList(), colours, 0, marks = listOf(marks))
         val plate = Plate.of(List(others + 1) { Item(m, null, t, pose) }, SliceProfile(profile.toString()).bed)
         return Slicer.prepare(dir, plate.model, plate.turned, Pose(), profile, "U1", emptyList(), null, 0, plate, marks = listOf(marks) + List(others) { null })
@@ -42,12 +42,16 @@ class Painted(val paint: (Surface.Hand, Surface) -> Unit, val supports: Supports
         /** Wipes a brush along the underside of one arm. */
         private fun wipe(side: Int, mark: Int): (Surface.Hand, Surface) -> Unit = { h, s -> for (i in 7..30) for (y in 0..4) { val (n, t) = s.hit(doubleArrayOf(side * i.toDouble(), y * 4.0, 5.0), up)!!; h.dab(n, doubleArrayOf(side * i.toDouble(), y * 4.0, 5 + t), up, 3.0, 0.3, mark) } }
         private fun all(mark: Int): (Surface.Hand, Surface) -> Unit = { h, s -> h.fill(s.hit(doubleArrayOf(20.0, 8.0, 5.0), up)!!.first, 30.0, mark) }
+        /** Blocks what is right of the stem, in triangles with all three sides halved, or two of them, as Orca and PrusaSlicer make them. In the order they are read. */
+        private fun cut(t: DoubleArray, deep: Int): String { val x = listOf(t[0], t[3], t[6]); if (x.max() <= 6) return "0"; if (x.min() >= 6) return "8"; if (deep == 6) return "8"
+            val sides = if (deep % 2 == 0) 3 else 2; val digit = "0123456789ABCDEF"[sides or (if (sides == 3) 0 else deep % 3 shl 2)]; val parts = ArrayList<DoubleArray>(); Paint.split("0".repeat(sides + 1) + digit, t) { q, _ -> parts += q }; return digit + parts.joinToString("") { cut(it, deep + 1) } }
         private val auto = Supports(on = true, tree = false); private val only = auto.copy(only = true); private val W = Marks.WANTED; private val B = Marks.BLOCKED
         val cases = mapOf(
             "auto" to Painted({ _, _ -> }, auto, true, true), "block one" to Painted(wipe(1, B), auto, true, false), "block all" to Painted(all(B), auto, false, false), "only one" to Painted(wipe(-1, W), only, true, false),
             "only nothing" to Painted({ _, _ -> }, only, true, true), "only blocked" to Painted(wipe(-1, B), only, false, true), "tree one" to Painted(wipe(1, W), only.copy(tree = true), false, true), "tree block" to Painted(wipe(1, B), auto.copy(tree = true), true, false),
             "half size" to Painted(wipe(1, B), auto, true, false, percent = 60.0), "turned" to Painted(wipe(1, B), auto, true, false, turn = Turn.about(2, 180)), "plate" to Painted(wipe(1, B), auto, true, false, others = 1),
             "two colours" to Painted(wipe(1, B), auto, true, false, colours = mapOf(1 to 0, 2 to 1), pieces = listOf(TEE[0], MarksTest.block(2, listOf(-30f, 0f, 15f), listOf(30f, 16f, 20f)))), "mirrored" to Painted(wipe(1, B), auto, true, false, colours = mapOf(1 to 0, 2 to 1), pieces = mirror),
+            "from another slicer" to Painted({ _, _ -> }, auto, true, false, start = { m -> Marks.of(List(m.triangles) { i -> val t = DoubleArray(9) { m.xyz.get(9 * i + it).toDouble() }; if (listOf(2, 5, 8).all { t[it] == 15.0 }) Twig.of(cut(t, 0).reversed()) else null }) }),
             "off" to Painted(all(W), Supports(on = false), false, false),
         )
     }
@@ -97,6 +101,47 @@ class MarksTest {
         val here = places(w.text(0, false)!!, t); assertTrue(here.size > 20); val over = doubleArrayOf(t[0], t[1], t[2], t[6], t[7], t[8], t[3], t[4], t[5]); assertEquals(here, places(w.text(0, true)!!, over))
         val d = w.drawn(m)!!; assertEquals(here, (0 until d.tone.size).map { i -> "${d.tone[i] + 1} " + (0..2).map { "%.4f %.4f".format(d.xyz.get(9 * i + 3 * it), d.xyz.get(9 * i + 3 * it + 1)) }.sorted() }.sorted().let { l -> assertEquals(here.size, l.size); here })
     }
+    /** Paint as other slicers write it, with one, two or three sides halved. */
+    private fun foreign(r: java.util.Random, deep: Int): String { val s = StringBuilder(); fun go(d: Int) { val sides = if (d == 0) 0 else r.nextInt(4); if (sides == 0) s.append("048"[r.nextInt(3)]) else { s.append("0123456789ABCDEF"[sides or (if (sides == 3) 0 else r.nextInt(3) shl 2)]); repeat(sides + 1) { go(d - 1) } } }; go(deep); return s.reverse().toString() }
+    /** The mark at a place, given as its shares of the second and third corner. */
+    private fun at(text: String?, over: Boolean, b: Double, c: Double): Int {
+        val flat = doubleArrayOf(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0).let { if (over) doubleArrayOf(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0) else it }; var found = 0
+        Paint.split(text ?: return 0, flat) { q, f ->
+            fun side(i: Int, j: Int): Double = (q[3 * j] - q[3 * i]) * (c - q[3 * i + 1]) - (q[3 * j + 1] - q[3 * i + 1]) * (b - q[3 * i])
+            val s = listOf(side(0, 1), side(1, 2), side(2, 0)); if (s.all { it > 0 } || s.all { it < 0 }) found = f }
+        return found
+    }
+    @Test fun `paint from other slicers keeps its places`() {
+        val r = java.util.Random(7); var many = 0
+        repeat(400) {
+            val s = foreign(r, 4); val t = Twig.of(s)!!; val w = Marks.of(listOf(t)); val back = Twig.of(t.text())!!; assertEquals(t.text(), back.text()); assertEquals(t.text(), t.turnedOver().turnedOver().text())
+            repeat(40) { var b = r.nextDouble(); var c = r.nextDouble(); if (b + c > 1) { b = 1 - b; c = 1 - c }
+                val want = at(s, false, b, c); assertEquals(s, want, at(t.text(), false, b, c)); assertEquals(s, want, at(w?.text(0, true), true, b, c)); if (want > 0) many++ }
+        }
+        assertTrue("$many", many > 5000); for (bad in listOf("", "3", "44", "C", "0C", "x", "44E", "4F")) assertNull(bad, Twig.of(bad))
+    }
+    @Test fun `painting goes on over paint from another slicer`() {
+        val m = Mesh(Mesh.room(9).apply { put(floatArrayOf(0f, 0f, 0f, 40f, 0f, 0f, 0f, 40f, 0f)); rewind() }); val r = java.util.Random(3)
+        repeat(60) {
+            val s = foreign(r, 3); val h = Surface(m).Hand(Marks.of(listOf(Twig.of(s)))); h.dab(0, doubleArrayOf(12.0, 9.0, 0.0), down, 6.0, 0.4, Marks.WANTED); val now = h.marks().text(0, false)
+            repeat(60) { var b = r.nextDouble(); var c = r.nextDouble(); if (b + c > 1) { b = 1 - b; c = 1 - c }
+                val far = sqrt((b * 40 - 12) * (b * 40 - 12) + (c * 40 - 9) * (c * 40 - 9)); if (abs(far - 6) > 0.5) assertEquals(s, if (far < 6) 1 else at(s, false, b, c), at(now, false, b, c)) }
+            h.dab(0, doubleArrayOf(12.0, 9.0, 0.0), down, 90.0, 0.4, 0); assertTrue(h.marks().none)
+        }
+    }
+    private fun seen(d: Drawn, back: (DoubleArray) -> DoubleArray = { it }) = d.tone.indices.map { i -> "${d.tone[i]} " + (0..2).map { c -> back(DoubleArray(3) { d.xyz.get(9 * i + 3 * c + it).toDouble() }).joinToString(" ") { "%.2f".format(it + 1e-4) } }.sorted() }.sorted()
+    @Test fun `what is written for the engine opens with the same painting`() {
+        val base = JSONObject("""{"printable_area":["0x0","270x0","270x270","0x270"],"printable_height":"270","nozzle_diameter":["0.4"],"gcode_flavor":"klipper","layer_height":"0.2","filament_type":["PLA"]}""")
+        for (name in listOf("block one", "block all", "mirrored", "two colours")) {
+            val p = Painted.cases.getValue(name); val dir = java.nio.file.Files.createTempDirectory("marks").toFile(); val cut = p.prepare(dir, base); assertNotNull(cut); val make = Make(p.pieces, emptyList()); val mesh = Mesh(make.drawn.xyz); val s = Surface(mesh); val marks = s.Hand(null).also { p.paint(it, s) }.marks()
+            val o = Arrivals.look(File(dir, "model.3mf"), "model.3mf", dir).first().read(); assertNotNull(name, o.painted); val low = DoubleArray(3) { a -> (a until o.xyz.capacity() step 3).minOf { o.xyz.get(it) }.toDouble() }; val was = DoubleArray(3) { a -> (a until mesh.xyz.capacity() step 3).minOf { mesh.xyz.get(it) }.toDouble() }
+            assertEquals(name, seen(marks.drawn(mesh)!!) { q -> DoubleArray(3) { q[it] - was[it] } }, seen(o.painted!!.drawn(o)!!) { q -> DoubleArray(3) { q[it] - low[it] } }); dir.deleteRecursively()
+        }
+    }
+    /** Runs only here: FOREIGN is a folder with 3MF files, and what comes out is compared with another reader's sums. */
+    @Test fun `painted files of others`() { for (f in File(System.getenv("FOREIGN") ?: return).listFiles()!!.sorted()) { val dir = java.nio.file.Files.createTempDirectory("foreign").toFile()
+        Arrivals.look(f, f.name, dir).forEach { o -> val t = System.nanoTime(); val m = try { o.read() } catch (e: Exception) { println("PAINTED ${f.name} | ${o.name}: $e"); return@forEach }; val ms = (System.nanoTime() - t) / 1000000; val d = m.painted?.drawn(m); println("PAINTED ${f.name} | ${o.name} | ${o.about}: ${m.triangles} triangles in $ms ms, wanted %.3f blocked %.3f kept %d".format(d?.let { area(it, 0) } ?: 0.0, d?.let { area(it, 1) } ?: 0.0, m.painted?.kept?.length ?: 0)); m.painted?.let { k -> assertEquals(k.kept, Marks.of(k.kept, m.triangles)!!.kept) } }; dir.deleteRecursively() } }
+
     @Test fun `the file for the engine has it, and only while there are supports`() {
         val base = JSONObject("""{"printable_area":["0x0","270x0","270x270","0x270"],"printable_height":"270","nozzle_diameter":["0.4"],"gcode_flavor":"klipper","layer_height":"0.2","filament_type":["PLA"],"support_type":"tree(auto)"}"""); 
         for ((name, supports) in listOf("on" to Supports(on = true), "off" to Supports(on = false))) {
