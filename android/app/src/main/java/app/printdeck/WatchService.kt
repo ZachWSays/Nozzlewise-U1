@@ -85,7 +85,7 @@ class WatchService : Service() {
 
         /**
          * While nothing prints there is no service, only a quick look at the printers so a new print is noticed:
-         * every minute while the phone is in use, every three while it sleeps.
+         * every minute while the phone is in use, every three while it sleeps, and every quarter of an hour while all printers are off.
          */
         fun tick(ctx: Context, r: Repo) {
             val am = ctx.getSystemService(AlarmManager::class.java)
@@ -93,6 +93,7 @@ class WatchService : Service() {
             if (!wanted(r)) { am.cancel(pi(1)); am.cancel(pi(2)); return }
             val now = SystemClock.elapsedRealtime()
             if (free(ctx) && !r.printing()) try {
+                if (r.resting()) { am.cancel(pi(2)); am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, now + Repo.REST, pi(1)); return }
                 am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, now + 3 * 60_000, pi(1))
                 am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME, now + 60_000, pi(2))
                 return

@@ -261,6 +261,7 @@ fun WebScreen(p: Printer, snack: SnackbarHostState, back: () -> Unit) {
     val repo = ctx.repo
     var ready by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var web by remember { mutableStateOf<WebView?>(null) }; WebRest(web)
     val home = remember { repo.lan != null && repo.way(p) == app.printdeck.Repo.Way.Home }; val at = if (home || p.away.isEmpty()) p.web else "http://${p.away}"
     val supported = remember { WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) }
     DisposableEffect(p.id) {
@@ -283,8 +284,8 @@ fun WebScreen(p: Printer, snack: SnackbarHostState, back: () -> Unit) {
                     override fun onReceivedHttpError(v: WebView, q: android.webkit.WebResourceRequest, e: android.webkit.WebResourceResponse) { if (q.isForMainFrame && e.statusCode == 502) failed = true }
                     override fun onReceivedHttpAuthRequest(v: WebView, h: HttpAuthHandler, host: String, realm: String?) { if (realm == "printdeck" && host.startsWith("127.0.0.1")) h.proceed("printdeck", repo.proxyKey) else h.cancel() }
                 }
-                loadUrl(at)
+                loadUrl(at); web = this
             }
-        }, Modifier.fillMaxSize().padding(pad), onRelease = { it.destroy() })
+        }, Modifier.fillMaxSize().padding(pad), onRelease = { it.destroy(); web = null })
     }
 }

@@ -387,7 +387,7 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     }
 
     /** Whether anything at all still answers at this address. */
-    suspend fun answers(): Boolean = try { withContext(Dispatchers.IO) { http().newBuilder().callTimeout(4, TimeUnit.SECONDS).build().newCall(Request.Builder().url(p.base + "/server/info").build()).execute().use { it.header("X-PrintDeck-Unreachable") == null } } } catch (e: IOException) { false }
+    suspend fun answers(seconds: Long = 4): Boolean = try { withContext(Dispatchers.IO) { http().newBuilder().callTimeout(seconds, TimeUnit.SECONDS).build().newCall(Request.Builder().url(p.base + "/server/info").build()).execute().use { it.header("X-PrintDeck-Unreachable") == null } } } catch (e: IOException) { false }
 
     suspend fun filter(f: AirFilter, on: Boolean) {
         val pin = f.pin.substringAfter(' ')

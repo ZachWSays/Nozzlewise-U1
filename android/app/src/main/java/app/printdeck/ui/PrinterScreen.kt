@@ -118,6 +118,9 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 private enum class Ask { Stop, Cancel, Restart }
 
@@ -570,7 +573,8 @@ private fun ConsoleTab(s: PrinterState, m: Modifier) {
     val repo = LocalContext.current.repo
     var text by rememberSaveable { mutableStateOf("") }
     var lines by remember { mutableStateOf<List<ConsoleLine>>(emptyList()) }
-    LaunchedEffect(s.printer.id) { while (true) { try { repo.client(s.printer.id)?.console()?.let { lines = it.asReversed() } } catch (e: CancellationException) { throw e } catch (_: Exception) {}; delay(1500) } }
+    val owner = LocalLifecycleOwner.current // not with the app in the background, where nobody reads along
+    LaunchedEffect(s.printer.id, owner) { owner.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) { try { repo.client(s.printer.id)?.console()?.let { lines = it.asReversed() } } catch (e: CancellationException) { throw e } catch (_: Exception) {}; delay(1500) } } }
     fun send() { val g = text.trim(); if (g.isNotEmpty()) { text = ""; repo.command(s.printer.id) { gcode(g) } } }
     Column(m.imePadding()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

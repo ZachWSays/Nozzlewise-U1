@@ -195,11 +195,23 @@ class Repo(private val ctx: Context) {
             if (!on) { delay(1_500); withTimeoutOrNull(15_000) { telling.first { it == 0 } } } // let the last alert and its photo go out first
             WatchService.sync(ctx, this@Repo)
         } }
+        // A printer that comes back is looked at more often again from now on, not only after the long wait.
+        scope.launch { printers.map { resting() }.distinctUntilChanged().drop(1).collect { if (!it && !printing()) WatchService.sync(ctx, this@Repo) } }
     }
 
     /** A print is running or paused. One we lose sight of still counts for ten minutes, long enough to warn about it. */
     fun printing() = printers.value.any(::printing)
     private fun printing(s: PrinterState) = (s.snap?.busy ?: watcher(s.printer.id).busy) && (s.offlineSince == 0L || System.currentTimeMillis() - s.offlineSince < 10 * 60_000)
+
+    /**
+     * Since when a printer has given no sign of life, 0 if it has. Kept, as Android may end the app between two looks. A printer that is switched off
+     * never says no: every try lasts until it is given up on, with the phone awake.
+     */
+    private fun gone(id: String) = prefs.getLong("gone_$id", 0)
+    private fun noteGone(id: String, now: Long) { if (now == 0L) { if (gone(id) != 0L) prefs.edit().remove("gone_$id").apply() } else if (gone(id) == 0L) prefs.edit().putLong("gone_$id", now).apply() }
+    /** Taken to be switched off, so there is no hurry to ask again. */
+    private fun resting(s: PrinterState) = s.link != Link.Online && s.link != Link.NeedsKey && rested(gone(s.printer.id), System.currentTimeMillis())
+    fun resting() = printers.value.isNotEmpty() && printers.value.all(::resting)
 
     /** Takes a pop-up away, and the notification that said the same. */
     fun got(a: Alert) {
@@ -214,7 +226,8 @@ class Repo(private val ctx: Context) {
     /** One look at every printer, for when the app was asleep. Waits for answers, asking again if the connection was still waking up. */
     suspend fun lookIn() {
         val began = SystemClock.elapsedRealtime()
-        withTimeoutOrNull(22_000) {
+        // Without a network, or signed out, no printer can answer: then only a moment, in case that is just changing.
+        withTimeoutOrNull(if (online.value && (lan != null || !tail.value.needsLogin)) 22_000 else 6_000) {
             var tries = 0
             while (true) {
                 wake()
@@ -413,7 +426,7 @@ class Repo(private val ctx: Context) {
     fun remove(id: String) {
         loops.remove(id)?.cancel(); finish.remove(id); pictures.update { it - id }; clients.remove(id); watchers.remove(id)
         printers.update { l -> l.filterNot { it.printer.id == id } }
-        prefs.edit().remove("watch_$id").remove("prompt_$id").remove("spools_$id").apply(); alerts.drop { it.printer == id }
+        prefs.edit().remove("watch_$id").remove("prompt_$id").remove("spools_$id").remove("gone_$id").apply(); alerts.drop { it.printer == id }
         notifier.clear(id); save(); WatchService.sync(ctx, this)
     }
 
@@ -637,8 +650,10 @@ class Repo(private val ctx: Context) {
                     val now = System.currentTimeMillis()
                     val asked = SystemClock.elapsedRealtime()
                     try {
+                        // With the app closed, one that was silent is first asked something short, and not for long.
+                        state(id)?.let { s -> if (!visible.value && (s.link == Link.Offline || s.link == Link.Connecting) && !c.answers(if (s.link == Link.Offline || resting(s)) 5 else 8)) throw java.net.SocketTimeoutException("No answer") }
                         val snap = c.poll()
-                        failures = 0; turned = false
+                        failures = 0; turned = false; noteGone(id, 0)
                         lan?.here?.value?.place?.let { at -> state(id)?.printer?.let { p -> if (way == Way.Home && at !in p.places) edit(p.copy(places = (listOf(at) + p.places).take(4))) } }
                         if (snap.nozzles.values.any { it.high != null }) { val high = snap.nozzles.filterValues { it.high == true }.keys; state(id)?.printer?.let { p -> if (p.highFlow != high) edit(p.copy(highFlow = high)) } } // to slice with while it is off
                         val clock = SystemClock.elapsedRealtime()
@@ -689,13 +704,14 @@ class Repo(private val ctx: Context) {
                             }
                         }
                     } catch (e: CancellationException) { throw e } catch (e: Unauthorized) {
-                        set(id) { it.copy(link = Link.NeedsKey, error = "") }; checked.update { it + (id to asked) }
+                        noteGone(id, 0); set(id) { it.copy(link = Link.NeedsKey, error = "") }; checked.update { it + (id to asked) }
                     } catch (e: Exception) {
                         val p = state(id)?.printer ?: return@launch
                         if (lan != null && !turned && turn(p)) { turned = true; continue }
                         turned = false; failures++; if (failures == 4 || failures % 40 == 0) seek(id)
                         if (failures == 1 && state(id)?.link == Link.Online) launch { askPlug(id) }
-                        if (state(id)?.link == Link.Offline) checked.update { it + (id to asked) } // off before and still off
+                        if (state(id)?.let { it.link == Link.Offline || resting(it) } == true) checked.update { it + (id to asked) } // off before and still off
+                        if (failures >= 2 && online.value && !stranger(p)) noteGone(id, now)
                         if (failures >= 2) set(id) { it.copy(link = Link.Offline, away = stranger(p), offlineSince = if (it.offlineSince == 0L) now else it.offlineSince, error = explain(e)) }
                         set(id) { it.copy(booting = now < (bootUntil[id] ?: 0)) }
                         if (!online.value || stranger(p)) watcher(id).phoneOffline() else {
@@ -714,8 +730,8 @@ class Repo(private val ctx: Context) {
                     id in calibrating.value -> 1_000L
                     feeding.value.any { it.first == id } -> 2_000L
                     visible.value -> if (s.link == Link.Offline || way == null) 4_000L else 1_500L
-                    busy -> if (s.snap?.let(FinishShot::closing) == true) 2_500L else 10_000L
-                    s.link == Link.Offline -> 60_000L
+                    busy -> if (s.snap?.let(FinishShot::closing) == true) 2_500L else if (failures > 0) 5_000L else CAMERA_EVERY // together with the picture, so the phone's radio can rest in between
+                    s.link == Link.Offline -> if (resting(s)) REST else 60_000L
                     else -> 30_000L
                 }
                 withTimeoutOrNull(pause) { kick.first { it != seen } }
@@ -776,7 +792,7 @@ class Repo(private val ctx: Context) {
         val plug = state(id)?.printer?.plug ?: return@launch
         try {
             govee()?.set(plug, Power.On) ?: return@launch
-            powerAt[id] = SystemClock.elapsedRealtime(); bootUntil[id] = System.currentTimeMillis() + 4 * 60_000
+            powerAt[id] = SystemClock.elapsedRealtime(); bootUntil[id] = System.currentTimeMillis() + 4 * 60_000; noteGone(id, 0)
             set(id) { it.copy(power = Power.On, booting = true, powerNote = null) }
             wake()
         } catch (e: CancellationException) { throw e } catch (e: Exception) { messages.tryEmit(Govee.explain(e)) }
@@ -915,6 +931,9 @@ class Repo(private val ctx: Context) {
             store.take(p.id, u1, all); load(all)
             if (!Shared.same(all, theirs)) c.keep(Shared.KEY, all)
         }
+        /** How long to leave between looks while every printer is switched off, and how long one has to be silent to count as that. */
+        const val REST = 15 * 60_000L; private const val SILENT = 10 * 60_000L
+        fun rested(gone: Long, now: Long) = gone > 0 && now - gone >= SILENT
         private const val CAMERA_EVERY = 20_000L; private const val SEEK = 120_000L
         /** Friendlier names for the network names these printers use. Anything can be renamed in the app. */
         private val NAMES = mapOf("lava" to "Snapmaker U1") + KNOWN

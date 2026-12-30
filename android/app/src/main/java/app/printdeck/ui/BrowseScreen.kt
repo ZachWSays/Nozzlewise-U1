@@ -111,6 +111,7 @@ fun BrowseScreen(snack: SnackbarHostState, offline: Boolean, tabs: @Composable (
         onDispose { workers?.setServiceWorkerClient(null) }
     }
     BackHandler(canGoBack) { failed = false; web?.goBack() }
+    WebRest(web) { fetcher.going.value != null || fetcher.waiting.value > 0 }
 
     Scaffold(
         containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snack) }, bottomBar = tabs,
