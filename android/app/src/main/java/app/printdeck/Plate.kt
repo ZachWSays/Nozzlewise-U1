@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.math.hypot
 
-/** One of several models on the bed. Where each goes is worked out, so [pose] says nothing about that here. */
+/** One of several models on the bed. Where each goes is worked out, unless its [pose] says where the owner put it. */
 data class Item(val model: Model, val kept: Kept?, val turned: Turned, val pose: Pose, val marks: Marks? = null) {
     val size get() = DoubleArray(3) { (turned.high[it] - turned.low[it]) * pose.percent / 100 }
 }
@@ -13,8 +13,10 @@ data class Item(val model: Model, val kept: Kept?, val turned: Turned, val pose:
  * Different models printed together. [mesh] is all of them as one, the way they will stand, with the lower corner of the group at zero.
  * To the rest of the app it is one model that is already turned and sized; only the file for the engine and the names of the objects tell them apart.
  */
-class Plate private constructor(val items: List<Item>, val spots: List<List<Spot>>, val mesh: Mesh, private val ends: IntArray, val apart: Apart?) {
+class Plate private constructor(val items: List<Item>, val spots: List<List<Spot>>, val mesh: Mesh, private val ends: IntArray, val apart: Apart?, private val at: Placed?, val layout: Layout?, val near: Double) {
     val turned = Turned.of(mesh, Turn())
+    /** The whole group on the bed: where the owner put everything, or else [p] from the middle. */
+    fun placed(p: Pose, bed: Bed) = at ?: Placed.of(turned, Pose(x = p.x, y = p.y), bed)
     val title get() = items[0].model.name.substringBeforeLast('.') + " and ${items.size - 1} more"
     val model by lazy { Model("$title.stl", mesh) }
     /** Which item triangle [n] belongs to. */
@@ -33,25 +35,27 @@ class Plate private constructor(val items: List<Item>, val spots: List<List<Spot
     fun copies(at: Spot): List<Copy> = items.flatMapIndexed { i, x -> Copy.all(x.model.name, x.turned, x.pose.percent, spots[i].map { Spot(it.x + at.x, it.y + at.y) }, i, thing(i)) }
 
     companion object {
-        class Full(why: String = "These don't all fit on the bed together. Make some smaller, print fewer copies, or take one off.") : Exception(why)
+        class Full(why: String = "These don't all fit on the bed together. Tap Arrange to try turning them, make some smaller, print fewer copies, or take one off.") : Exception(why)
         /** The most models on one plate. The picture has this many colours. */
         const val MOST = 32
         private fun thing(i: Int) = "thing$i"
 
         /** Whether [of] would find room for these. */
         fun fits(items: List<Item>, bed: Bed, apart: Apart? = null): Boolean {
+            if (items.any { it.pose.by != null }) return !Layout.of(items.map(Foot::of), items.map { it.pose.by }, items.map { it.pose.copies }, bed, apart).full
             val sizes = items.map { Triple(it.size[0], it.size[1], it.pose.copies) }; if (apart == null) return arrange(sizes, bed) != null
             val before = items.flatMap { x -> List(x.pose.copies) { x.size[2] } }.sorted().dropLast(1).maxOrNull() ?: 0.0
             return before <= apart.lid - 3 && arrange(sizes, bed, apart.gap, before > apart.rod - 3) != null
         }
 
-        /** With [apart] there is room to print them one after another. */
-        fun of(items: List<Item>, bed: Bed, apart: Apart? = null): Plate {
+        /** With [apart] there is room to print them one after another. [near] is how close they may come when the owner has moved them. */
+        fun of(items: List<Item>, bed: Bed, apart: Apart? = null, near: Double = Layout.NEAR): Plate {
             val sizes = items.map { Triple(it.size[0], it.size[1], it.pose.copies) }
             // The tallest comes last. What is finished before it must stay below the rail, unless everything is behind one another.
             val before = items.flatMap { x -> List(x.pose.copies) { x.size[2] } }.sorted().dropLast(1).maxOrNull() ?: 0.0
             if (apart != null && before > apart.lid - 3) throw Full("One after another, only the last one can be taller than %.0f mm. Print these layer by layer.".format(apart.lid - 3))
-            val spots = if (apart == null) arrange(sizes, bed) ?: throw Full() else arrange(sizes, bed, apart.gap, before > apart.rod - 3)
+            val hand = if (items.none { it.pose.by != null }) null else Layout.of(items.map(Foot::of), items.map { it.pose.by }, items.map { it.pose.copies }, bed, apart, near)
+            val spots = if (hand != null) { val x = hand.spots.minOf { l -> l.minOf { it.x } }; val y = hand.spots.minOf { l -> l.minOf { it.y } }; hand.spots.map { l -> l.map { Spot(it.x - x, it.y - y) } } } else if (apart == null) arrange(sizes, bed) ?: throw Full() else arrange(sizes, bed, apart.gap, before > apart.rod - 3)
                 ?: throw Full("One after another, the print head needs %.0f mm between models".format(apart.gap) + (if (before > apart.rod - 3) ", and ones over %.0f mm tall can't stand side by side".format(apart.rod - 3) else "") + ". These don't fit that way. Print them layer by layer, or take one off.")
             val floats = items.sumOf { it.model.mesh.triangles.toLong() * 9 * it.pose.copies }; if (floats > Mesh.MOST * 9L) throw Mesh.TooDetailed()
             val all = Mesh.room(floats.toInt()); var n = 0
@@ -65,7 +69,9 @@ class Plate private constructor(val items: List<Item>, val spots: List<List<Spot
             }
             all.rewind(); val tone = ByteArray(n); for (i in items.indices) tone.fill(i.toByte(), if (i == 0) 0 else ends[i - 1], ends[i])
             // To the screen, each item is a colour of its own.
-            return Plate(items, spots, Mesh(all, Make(emptyList(), emptyList(), Drawn(all, tone))), ends, apart)
+            val at = hand?.let { h -> val x = h.spots.minOf { l -> l.minOf { it.x } }; val y = h.spots.minOf { l -> l.minOf { it.y } }; val w = items.indices.maxOf { i -> h.spots[i].maxOf { it.x } + items[i].size[0] } - x; val d = items.indices.maxOf { i -> h.spots[i].maxOf { it.y } + items[i].size[1] } - y
+                Placed(doubleArrayOf(w, d, items.maxOf { it.size[2] }), listOf(Spot(x, y)), x + w / 2 - (bed.left + bed.right) / 2, y + d / 2 - (bed.front + bed.back) / 2, h.trouble) }
+            return Plate(items, spots, Mesh(all, Make(emptyList(), emptyList(), Drawn(all, tone))), ends, apart, at, hand, near)
         }
 
         /** Lays rectangles (width, depth, how many) out in rows, the deepest first, as compactly as the bed's shape allows. Null when they don't fit. [behind] puts each in a row of its own. The lower corner of the group is at zero. */

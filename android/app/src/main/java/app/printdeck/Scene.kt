@@ -94,12 +94,16 @@ fun Mesh.faceAt(t: Turned, percent: Double, spots: List<Spot>, o: DoubleArray, d
 /** Something painted on a model, drawn over it at each of its [copies]. */
 class Coat(val look: Drawn, val copies: List<FloatArray>)
 
+/** A piece of the model drawn by itself: [count] points of it from [from] on, or all with none, at [place]. A [wrong] one is red. */
+class Chunk(val place: FloatArray, val from: Int = 0, val count: Int? = null, val wrong: Boolean = false)
+
 /**
  * Everything in one picture. Colours are 0xRRGGBB. [tints] are those of the model's filaments, or none to draw it all in [body]. With [spools], by nozzle,
  * the layers are in the colours they print in. [tower] is the room kept for the tower, drawn in [ground] with an edge in [edge].
- * [coats] are what is painted on the model for its supports, in the colours [dyes].
+ * [coats] are what is painted on the model for its supports, in the colours [dyes]. [parts], if there are any, are drawn instead of the [copies], the wrong ones in
+ * [alarm]. [ring] goes around what is being moved, as a strip of points.
  */
-class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList())
+class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList(), val parts: List<Chunk> = emptyList(), val alarm: Int = body, val ring: FloatArray? = null)
 
 object Shaders {
     const val MODEL = """#version 300 es
@@ -262,6 +266,8 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
             points(b); if (s.eye.pitch > 0) { color(flat, s.ground); GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4) }; color(flat, s.edge); GLES30.glDrawArrays(GLES30.GL_LINE_STRIP, 4, 5); drop(b)
         }
 
+        s.ring?.let { r -> val b = buffer(floats(r)); points(b); color(flat, s.edge); GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, r.size / 3); drop(b) }
+
         s.mesh?.let { m ->
             val look = if (s.tints.isEmpty()) null else m.make?.drawn; val xyz = look?.xyz ?: m.xyz
             if (bodyOf !== xyz) {
@@ -272,7 +278,9 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
             GLES30.glUseProgram(model); set(model, "uEye", eye); GLES30.glUniform3fv(at(model, "uBack"), 1, back, 0); (s.tints.takeIf { look != null }?.map(Shaders::lit) ?: listOf(s.body)).take(32).flatMap { Shaders.rgb(it).toList() }.toFloatArray().let { GLES30.glUniform3fv(at(model, "uTints"), it.size / 3, it, 0) }
             points(body)
             if (tones != 0) { GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, tones); GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 1, GLES30.GL_UNSIGNED_BYTE, false, 0, 0) } else GLES30.glVertexAttrib1f(1, 0f)
-            for (p in s.copies) { set(model, "uPlace", p); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, xyz.capacity() / 3) }
+            fun draw(p: Chunk) { set(model, "uPlace", p.place); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, p.from, p.count ?: (xyz.capacity() / 3)) }
+            if (s.parts.isEmpty()) s.copies.forEach { draw(Chunk(it)) } else { val (bad, good) = s.parts.partition { it.wrong }; good.forEach(::draw)
+                if (bad.isNotEmpty()) { FloatArray(96) { Shaders.rgb(s.alarm)[it % 3] }.let { GLES30.glUniform3fv(at(model, "uTints"), 32, it, 0) }; bad.forEach(::draw) } }
             GLES30.glDisableVertexAttribArray(1)
         }
         coats.keys.filter { k -> s.coats.none { it.look === k } }.forEach { k -> coats.remove(k)?.let { (a, b) -> drop(a); drop(b) } }

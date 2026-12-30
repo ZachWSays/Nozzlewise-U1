@@ -49,12 +49,15 @@ class PlateTest {
     /** Runs only here, twice, with the engine in between: PLATE is a folder, PRESETS has the exports. */
     @Test fun `the engine prints each model where it belongs`() {
         val dir = File(System.getenv("PLATE") ?: return); val resolver = PresetResolver(EngineSettings(asset("settings.txt"))) { JSONObject(asset("$it.json")) }
-        for (case in listOf("U1-3", "U1-0-support", "Creator-0")) {
+        for (case in listOf("U1-3", "U1-0-support", "Creator-0", "U1-1-moved", "Creator-0-moved")) {
             val (which, tool) = case.split('-'); val b = File(System.getenv("PRESETS")!!, "$which.orca_printer").inputStream().use(PresetBundle::read); val count = if (which == "U1") 4 else 1
             val profile = Supports(on = "support" in case, tree = false).into(resolver.flatten(b, b.processNames.first(), List(count) { b.filamentNames[0] }).json); val d = File(dir, case).apply { mkdirs() }; val made = File(d, "output.gcode"); val again = File(d, "again").apply { mkdirs() }
-            val sp0 = SliceProfile(profile.toString()); val p = Plate.of(items(), sp0.bed); val to = if (made.exists()) again else d
+            val sp0 = SliceProfile(profile.toString()); val hand = listOf(listOf(Spot(-50.0, 40.0)), listOf(Spot(60.0, 60.0), Spot(60.0, -60.0)), listOf(Spot(-60.0, -60.0), Spot(0.0, -60.0), Spot(0.0, 0.0))).map { l -> l.map { if (which == "U1") it else Spot(it.x, it.y * 0.6) } }
+            val p = Plate.of(if ("moved" in case) items().mapIndexed { i, x -> x.copy(pose = x.pose.copy(by = hand[i])) } else items(), sp0.bed)
+            val to = if (made.exists()) again else d
             val cut = Slicer.prepare(to, p.model, p.turned, Pose(x = 8.0, y = -6.0), profile, which, listOf(1, 2, 3, 4), null, tool.toInt(), p); val sp = SliceProfile(profile.toString()); assertEquals("Big L and 2 more", cut.title)
             val place = JSONObject(File(to, "place.json").readText())
+            if ("moved" in case) place.getJSONArray("copies").objects().map(Copy::from).zip(hand.flatten()).forEach { (c, h) -> assertEquals(case, h.x, (c.left + c.right) / 2 - (sp0.bed.left + sp0.bed.right) / 2, 0.01); assertEquals(case, h.y, (c.front + c.back) / 2 - (sp0.bed.front + sp0.bed.back) / 2, 0.01) }
             if (!made.exists()) {
                 File(d, "model.3mf").renameTo(File(d, "m.3mf")); File(d, "engine.json").writeText(sp.forEngine()); File(d, "start").writeText(sp.config().machineStartGcode); File(d, "end").writeText(sp.config().machineEndGcode)
                 File(d, "facts").writeText(sp.config().run { "$bedSizeX $bedSizeY $maxPrintHeight $nozzleDiameter $extruderCount ${sp.left} ${sp.front}" })
@@ -117,10 +120,11 @@ class PlateTest {
     @Test fun `the engine prints them one after another`() {
         val dir = File(System.getenv("PLATE") ?: return); val resolver = PresetResolver(EngineSettings(asset("settings.txt"))) { JSONObject(asset("$it.json")) }
         val b = File(System.getenv("PRESETS")!!, "U1.orca_printer").inputStream().use(PresetBundle::read)
-        val cases = mapOf("apart-3" to listOf(Triple(20.0, 45.0, 2), Triple(30.0, 6.0, 0), Triple(16.0, 9.0, 2)), "apart-tall" to listOf(Triple(20.0, 40.0, 1), Triple(24.0, 35.0, 3)), "apart-layers" to listOf(Triple(20.0, 6.0, 1), Triple(24.0, 6.0, 3)), "apart-support" to listOf(Triple(0.0, 0.0, 0), Triple(20.0, 8.0, 3)))
+        val cases = mapOf("apart-3" to listOf(Triple(20.0, 45.0, 2), Triple(30.0, 6.0, 0), Triple(16.0, 9.0, 2)), "apart-tall" to listOf(Triple(20.0, 40.0, 1), Triple(24.0, 35.0, 3)), "apart-layers" to listOf(Triple(20.0, 6.0, 1), Triple(24.0, 6.0, 3)), "apart-support" to listOf(Triple(0.0, 0.0, 0), Triple(20.0, 8.0, 3)), "apart-moved" to listOf(Triple(20.0, 45.0, 2), Triple(30.0, 6.0, 0), Triple(16.0, 9.0, 2)))
+        val hand = listOf(Spot(-80.0, 60.0), Spot(70.0, -50.0), Spot(80.0, 80.0))
         for ((case, l) in cases) {
             val layers = case == "apart-layers"; val profile = Supports(on = "support" in case, tree = false).into(resolver.flatten(b, b.processNames.first(), List(4) { b.filamentNames[0] }).json); val d = File(dir, case).apply { mkdirs() }; val made = File(d, "output.gcode")
-            val a = Apart.of(profile)!!; val p = Plate.of(l.mapIndexed { i, (w, h, _) -> item("Part $i.stl", if (w == 0.0) ell else box(w, h)) }, SliceProfile(profile.toString()).bed, if (layers) null else a); val to = if (made.exists()) File(d, "again").apply { mkdirs() } else d
+            val a = Apart.of(profile)!!; val p = Plate.of(l.mapIndexed { i, (w, h, _) -> item("Part $i.stl", if (w == 0.0) ell else box(w, h), if (case == "apart-moved") Pose(by = listOf(hand[i])) else Pose()) }, SliceProfile(profile.toString()).bed, if (layers) null else a); val to = if (made.exists()) File(d, "again").apply { mkdirs() } else d
             val cut = Slicer.prepare(to, p.model, p.turned, Pose(x = if (layers) -30.0 else 0.0), profile, "U1", listOf(1, 2, 3, 4), l.withIndex().associate { (i, v) -> i + 1 to v.third }, 0, p); val sp = SliceProfile(profile.toString()); assertEquals(l.map { it.third }.toSet(), cut.with.keys)
             val place = JSONObject(File(to, "place.json").readText()); assertEquals(layers, place.has("tower")); assertEquals(!layers, place.has("apart"))
             if (!made.exists()) {

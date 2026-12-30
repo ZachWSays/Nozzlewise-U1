@@ -11,9 +11,9 @@ data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val ins
         supports?.let { put("supports", it) }; inside.walls?.let { put("walls", it) }; inside.infill?.let { put("infill", it) }; inside.pattern?.let { put("pattern", it) }
         inside.layer?.let { put("layer", it) }; inside.brim?.let { put("brim", it) }; inside.brimWidth?.let { put("brimWidth", it) }; inside.top?.let { put("top", it) }; inside.bottom?.let { put("bottom", it) }
         base?.let { put("base", it) }; face?.let { put("face", it) }; if (!tower.on) put("noTower", true); tower.wall?.let { put("towerWall", it) }; if (tower.moved) put("towerX", tower.x).put("towerY", tower.y)
-        if (only) put("onlyPainted", true); bore?.let { put("bore", it) }; marks?.let { put("marks", it) }
+        pose.by?.let { l -> put("by", JSONArray(l.map { JSONArray(listOf(it.x, it.y)) })) }; if (only) put("onlyPainted", true); bore?.let { put("bore", it) }; marks?.let { put("marks", it) }
     }
-    val plain get() = pose.turn.none && pose.percent == 100.0 && pose.copies == 1 && pose.x == 0.0 && pose.y == 0.0 && supports == null && inside == Inside() && !one && base == null && face == null && tower.copy(kind = null) == TowerWish() && !only && bore == null && marks == null
+    val plain get() = pose.turn.none && pose.percent == 100.0 && pose.copies == 1 && pose.x == 0.0 && pose.y == 0.0 && pose.by == null && supports == null && inside == Inside() && !one && base == null && face == null && tower.copy(kind = null) == TowerWish() && !only && bore == null && marks == null
 
     companion object {
         /** For [marks] when the owner took out all that the file came with. */
@@ -22,7 +22,8 @@ data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val ins
             val m = o.optJSONArray("turn").doubles(); val percent = o.optDouble("percent", 100.0)
             if (m.size != 9 || m.any { !it.isFinite() } || !(percent in 0.1..100_000.0)) return null
             fun num(k: String) = if (o.has(k)) o.optDouble(k).takeIf { it.isFinite() } else null
-            return Setup(Pose(Turn(m.toDoubleArray()), percent, o.optInt("copies", 1).coerceIn(1, 99), num("x") ?: 0.0, num("y") ?: 0.0), if (o.has("supports")) o.optBoolean("supports") else null,
+            return Setup(Pose(Turn(m.toDoubleArray()), percent, o.optInt("copies", 1).coerceIn(1, 99), num("x") ?: 0.0, num("y") ?: 0.0,
+                o.optJSONArray("by")?.let { a -> List(a.length()) { i -> a.optJSONArray(i).doubles().takeIf { it.size == 2 && it.all { v -> v.isFinite() } }?.let { (x, y) -> Spot(x, y) } } }?.takeIf { it.isNotEmpty() && null !in it }?.filterNotNull()), if (o.has("supports")) o.optBoolean("supports") else null,
                 Inside(num("walls")?.toInt(), num("infill")?.toInt(), o.optString("pattern").ifEmpty { null }, num("layer"), o.optString("brim").ifEmpty { null }, num("brimWidth"), num("top")?.toInt(), num("bottom")?.toInt()), o.optBoolean("one"),
                 num("base")?.toInt()?.takeIf { it >= 0 }, num("face")?.toInt()?.takeIf { it >= 0 }, TowerWish(!o.optBoolean("noTower"), null, num("towerWall")?.toInt()?.takeIf { it >= 0 }, num("towerX"), num("towerY")).let { if (it.moved) it else it.copy(x = null, y = null) },
                 o.optBoolean("onlyPainted"), o.optString("bore").ifEmpty { null }, o.optString("marks").ifEmpty { null })

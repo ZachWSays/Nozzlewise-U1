@@ -123,20 +123,25 @@ class Turned(val turn: Turn, val low: DoubleArray, val high: DoubleArray, val ou
     }
 }
 
-/** How the owner wants the model printed. [x] and [y] are how far the whole group is from the middle of the bed. */
-data class Pose(val turn: Turn = Turn(), val percent: Double = 100.0, val copies: Int = 1, val x: Double = 0.0, val y: Double = 0.0)
+/**
+ * How the owner wants the model printed. [x] and [y] are how far the whole group is from the middle of the bed. Once copies have been moved one by one,
+ * [by] has the middle of each instead, from the middle of the bed. It may have fewer than there are copies, or more: see [Layout].
+ */
+data class Pose(val turn: Turn = Turn(), val percent: Double = 100.0, val copies: Int = 1, val x: Double = 0.0, val y: Double = 0.0, val by: List<Spot>? = null)
 
 /** One place on the bed for a copy: its lower left corner, in the printer's own millimetres. */
 data class Spot(val x: Double, val y: Double)
 
-/** A pose worked out for one printer. */
-class Placed(val size: DoubleArray, val spots: List<Spot>, val x: Double, val y: Double, val trouble: String?) {
+/** A pose worked out for one printer. [wrong] are the copies that can't stay where they were put. */
+class Placed(val size: DoubleArray, val spots: List<Spot>, val x: Double, val y: Double, val trouble: String?, val wrong: Set<Int> = emptySet()) {
     val words get() = "%.1f x %.1f x %.1f mm".format(size[0], size[1], size[2])
 
     companion object {
         /** Between copies, enough for a brim each. */
         const val GAP = 10.0
-        fun of(t: Turned, p: Pose, bed: Bed): Placed {
+        /** [near] is how close copies may come that were moved by hand. */
+        fun of(t: Turned, p: Pose, bed: Bed, near: Double = Layout.NEAR): Placed {
+            if (p.by != null) return byHand(t, p, bed, near)
             val k = p.percent / 100.0
             val size = DoubleArray(3) { (t.high[it] - t.low[it]) * k }
             fun across(n: Int, d: Int) = n * size[d] + (n - 1) * GAP
@@ -156,6 +161,11 @@ class Placed(val size: DoubleArray, val spots: List<Spot>, val x: Double, val y:
                 else -> null
             }
             return Placed(size, spots, x, y, trouble)
+        }
+        private fun byHand(t: Turned, p: Pose, bed: Bed, near: Double): Placed {
+            val f = Foot.of("It", t, p.percent); val l = Layout.of(listOf(f), listOf(p.by), listOf(p.copies), bed, null, near); val s = l.spots[0]
+            val plain = of(t, p.copy(copies = 1, by = null), bed).trouble
+            return Placed(doubleArrayOf(f.wide, f.deep, f.tall), s, (s.minOf { it.x } + s.maxOf { it.x } + f.wide - bed.left - bed.right) / 2, (s.minOf { it.y } + s.maxOf { it.y } + f.deep - bed.front - bed.back) / 2, plain ?: l.trouble?.replace("Two copies of It", "Two copies")?.replace("for It.", "for all of them."), l.wrong.map { it.second }.toSet())
         }
     }
 }

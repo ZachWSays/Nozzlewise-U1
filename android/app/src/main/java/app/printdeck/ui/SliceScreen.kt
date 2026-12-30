@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -42,6 +46,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -121,6 +127,11 @@ import app.printdeck.Marks
 import app.printdeck.Spot
 import app.printdeck.matrix
 import app.printdeck.Apart
+import app.printdeck.Arranged
+import app.printdeck.Foot
+import app.printdeck.Layout
+import app.printdeck.Chunk
+import app.printdeck.Turned
 import app.printdeck.Item
 import app.printdeck.Kept
 import app.printdeck.Mesh
@@ -140,6 +151,15 @@ import kotlin.math.roundToInt
 
 /** The complete profile for one choice of presets, or why there isn't one. */
 private class Ready(val choice: PresetStore.Choice, val flat: Flat?, val profile: SliceProfile?, val trouble: String?, val heads: Heads? = null)
+
+/** What is being dragged by hand: copy [copy] of model [item], [x] and [y] mm from where it stood in [on], which is what was on the bed then. */
+private class Held(val on: Any, val item: Int, val copy: Int, val x: Double = 0.0, val y: Double = 0.0, val down: Boolean = true) { fun to(x: Double, y: Double, down: Boolean) = Held(on, item, copy, x, y, down) }
+
+/** A band around an outline that stands at [s], just above the bed. */
+private fun band(f: Foot, s: Spot): FloatArray {
+    val cx = f.wide / 2; val cy = f.deep / 2; val o = f.outline + f.outline.first()
+    return o.flatMap { (x, y) -> val l = kotlin.math.hypot(x - cx, y - cy).coerceAtLeast(1e-6); listOf(3.0, 4.5).flatMap { by -> listOf((s.x + x + (x - cx) / l * by).toFloat(), (s.y + y + (y - cy) / l * by).toFloat(), 0.06f) } }.toFloatArray()
+}
 
 /** Put a model on a printer's bed, slice it and look over the layers. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -176,34 +196,50 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val byPart by slicer.byPart.collectAsStateWithLifecycle()
     val able = remember(ready) { ready?.flat?.json?.let(Apart::of) != null }
     val apart = remember(ready, supports, inside, byPart, able) { if (byPart && able) ready?.flat?.json?.let { Apart.of(inside.into(supports.into(it))) } else null }
+    val near = remember(ready, supports, inside) { ready?.flat?.json?.let { Layout.near(inside.into(supports.into(it))) } ?: Layout.NEAR }
     LaunchedEffect(able, ready) { if (ready?.flat != null && !able) slicer.oneByOne(false) }
-    val laid by produceState<Pair<Plate?, String?>>(null to null, rest, seat, model, turned, pose.copy(x = 0.0, y = 0.0), bed, apart) {
+    val laid by produceState<Pair<Plate?, String?>>(null to null, rest, seat, model, turned, pose.copy(x = 0.0, y = 0.0), bed, apart, near) {
         val all = slicer.items(); val b = bed
         if (rest.isEmpty()) value = null to null
-        else if (all != null && b != null && value.first?.let { it.apart == apart && Slicer.same(it.items, all) } != true) value = try { withContext(Dispatchers.Default) { Plate.of(all, b, apart) } to null
+        else if (all != null && b != null && value.first?.let { it.apart == apart && (it.layout == null || it.near == near) && Slicer.same(it.items, all) } != true) value = try { withContext(Dispatchers.Default) { Plate.of(all, b, apart, near) } to null
             } catch (e: Plate.Companion.Full) { null to e.message
             } catch (e: Mesh.TooDetailed) { null to "Together these are too detailed for a phone. Take one off, or print fewer copies."
             } catch (e: OutOfMemoryError) { null to "The phone doesn't have enough free memory for all of these." }
     }
     val plate = laid.first.takeIf { full }
-    val own = remember(turned, pose, bed) { turned?.let { t -> bed?.let { Placed.of(t, if (full) pose.copy(copies = 1, x = 0.0, y = 0.0) else pose, it) } } }
-    val placed = if (!full) own else remember(plate, pose.x, pose.y, bed) { plate?.let { p -> bed?.let { Placed.of(p.turned, Pose(x = pose.x, y = pose.y), it) } } }
+    val own = remember(turned, pose, bed, near) { turned?.let { t -> bed?.let { Placed.of(t, if (full) pose.copy(copies = 1, x = 0.0, y = 0.0, by = null) else pose, it, near) } } }
+    val placed = if (!full) own else remember(plate, pose.x, pose.y, bed) { plate?.let { p -> bed?.let { p.placed(pose, it) } } }
 
     // What is painted for supports. It is shown while there are supports, and painting goes on one model at a time.
     val marks by slicer.marks.collectAsStateWithLifecycle(); var painting by rememberSaveable { mutableStateOf(false) }
     val held = remember(supports, ready) { ready?.flat?.json?.let { supports.with(it).on == true } == true }
     LaunchedEffect(model, held, working) { if (model == null || working || ready != null && !held) painting = false }
-    val easel = if (painting && own != null) turned?.takeIf { it.turn === pose.turn }?.let { t -> remember(t, bed, pose.percent) { Placed.of(t, pose.copy(copies = 1, x = 0.0, y = 0.0), bed!!) } } else null
+    val easel = if (painting && own != null) turned?.takeIf { it.turn === pose.turn }?.let { t -> remember(t, bed, pose.percent) { Placed.of(t, pose.copy(copies = 1, x = 0.0, y = 0.0, by = null), bed!!) } } else null
     val painter = easel?.let { at -> val m = model!!; remember(m, at) { Painter(m.mesh, turned!!, pose.percent, at.spots[0], slicer.marks.value) { if (slicer.model.value === m) slicer.mark(it) } } }
     if (painter != null) DisposableEffect(painter) { onDispose { painter.close() } }
     BackHandler(painter != null) { painting = false }
-    val coats by produceState(emptyList<Coat>(), marks, rest, placed, plate, held, painting) {
+    val coats by produceState(emptyList<Pair<Int, Coat>>(), marks, rest, placed, plate, held, painting) {
         val p = placed; val t = turned; val all = slicer.items()
         value = if (!held || painting || p == null || t == null || all == null || all.all { it.marks == null }) emptyList() else withContext(Dispatchers.Default) { try {
-            all.flatMapIndexed { i, x -> val spots = if (!full) p.spots else plate?.spots?.getOrNull(i)?.map { Spot(it.x + p.spots[0].x, it.y + p.spots[0].y) }.orEmpty(); x.marks?.drawn(x.model.mesh)?.let { d -> listOf(Coat(d, spots.map { x.turned.matrix(x.pose.percent, it) })) }.orEmpty() }
+            all.flatMapIndexed { i, x -> val spots = if (!full) p.spots else plate?.spots?.getOrNull(i)?.map { Spot(it.x + p.spots[0].x, it.y + p.spots[0].y) }.orEmpty(); x.marks?.drawn(x.model.mesh)?.let { d -> listOf(i to Coat(d, spots.map { x.turned.matrix(x.pose.percent, it) })) }.orEmpty() }
         } catch (e: OutOfMemoryError) { emptyList() } }
     }
 
+    // What is moved by hand is drawn where the finger has it. The plate itself is only worked out again once it is let go.
+    var grip by remember { mutableStateOf<Held?>(null) }; val on: Any? = if (full) plate else model
+    val feet = remember(plate, turned, pose.percent, full, model) { if (full) plate?.items?.map(Foot::of).orEmpty() else turned?.let { t -> model?.let { listOf(Foot.of(it.name, t, pose.percent)) } }.orEmpty() }
+    val stand = remember(plate, placed, full) { val p = placed; if (p == null) emptyList() else if (full) plate!!.spots.map { l -> l.map { Spot(it.x + p.spots[0].x, it.y + p.spots[0].y) } } else listOf(p.spots) }
+    val held2 = grip?.takeIf { it.on === on && stand.getOrNull(it.item)?.getOrNull(it.copy) != null && feet.size == stand.size }
+    val moved = held2?.let { h -> stand.mapIndexed { i, l -> l.mapIndexed { c, s -> if (i == h.item && c == h.copy) Spot(s.x + h.x, s.y + h.y) else s } } }
+    val wrong = remember(moved?.get(held2!!.item)?.get(held2.copy), stand, feet, bed, apart, near) { if (moved != null) Layout.check(feet, moved, bed!!, apart.takeIf { full }, near).wrong else if (full) plate?.layout?.wrong.orEmpty() else placed?.wrong.orEmpty().map { 0 to it }.toSet() }
+    val pieces = remember(moved, wrong, stand, feet) {
+        val at = moved ?: stand; val p = placed; if (p == null || moved == null && wrong.isEmpty()) emptyList()
+        else if (!full) turned?.let { t -> at[0].mapIndexed { c, s -> Chunk(t.matrix(pose.percent, s), wrong = 0 to c in wrong) } }.orEmpty()
+        else { var n = 0; plate!!.items.flatMapIndexed { i, x -> val long = x.model.mesh.triangles * 3; at[i].mapIndexed { c, s -> val from = stand[i][c]; Chunk(plate.turned.matrix(100.0, Spot(p.spots[0].x + s.x - from.x, p.spots[0].y + s.y - from.y)), n, long, i to c in wrong).also { n += long } } } }
+    }
+    val painted = if (held2 == null) coats.map { it.second } else coats.map { (i, k) -> if (i != held2.item) k else Coat(k.look, k.copies.mapIndexed { c, m -> if (c != held2.copy) m else m.copyOf().also { it[12] += held2.x.toFloat(); it[13] += held2.y.toFloat() } }) }
+
+    var tidied by remember { mutableIntStateOf(0) }; var arranging by remember { mutableStateOf(false) }; val undoable by slicer.undoable.collectAsStateWithLifecycle(false)
     var holding by rememberSaveable { mutableStateOf(false) }
     var finger by rememberSaveable { mutableStateOf(Finger.Look) }
     var layers by rememberSaveable { mutableStateOf(true) }
@@ -308,6 +344,44 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     fun suggestion(want: Int?) = want?.let { w -> pots.filter { it.words != null && it.colour != null }.associate { it.nozzle to it.colour!! }.let { c -> Mix.closest(w, c) { n -> pots[n].kind } } }
     fun mix(f: Int, x: Mix?) = slicer.colour(chosen.copy(mixes = if (x == null) chosen.mixes - f else chosen.mixes + (f to x)))
     mixingFor?.takeIf { pots.isNotEmpty() && !working }?.let { f -> MixSheet(pots, team?.mixes?.get(f) ?: suggestion(make?.colour(f).takeIf { f != Mix.WHOLE }), { mixingFor = null }) { mixingFor = null; mix(f, it) } }
+    /** Drags one copy at a time, or the tower. A model on its own can be dragged from anywhere, as there's nothing else it could mean. */
+    val hands = object : Hands {
+        private var tall: Pair<Double, Double>? = null; private var single: Pair<Double, Double>? = null
+        override fun take(o: DoubleArray, d: DoubleArray, on: Pair<Double, Double>?): Boolean {
+            val p = placed; val b = bed; if (working || arranging || p == null || b == null || feet.size != stand.size || grip?.let { it.on === (if (full) plate else model) && full } == true) return false
+            val one = stand.sumOf { it.size } == 1; val under = if (one) null else Layout.under(feet, stand, o, d); tall = null; single = null
+            val block = tower?.room?.takeIf { r -> under == null && on != null && on.first in r[0]..r[2] && on.second in r[1]..r[3] }
+            if (block != null) { tall = (block[0] + block[2]) / 2 to (block[1] + block[3]) / 2; slicer.moving(); return true }
+            if (one) { single = p.x to p.y; slicer.moving(); return true }
+            val (i, c) = under ?: return false
+            slicer.moving(); if (full) slicer.turnTo(i); grip = Held((if (full) plate else model)!!, i, c); return true
+        }
+        override fun drag(x: Double, y: Double) {
+            if (slicer.state.value is SliceState.Working) return; val b = bed ?: return
+            tall?.let { (a, c) -> slicer.block(slicer.tower.value.copy(x = a + x, y = c + y)); return }
+            single?.let { (a, c) -> val f = feet.firstOrNull() ?: return; val sx = ((b.wide - f.wide) / 2).coerceAtLeast(0.0); val sy = ((b.deep - f.deep) / 2).coerceAtLeast(0.0); slicer.change { it.copy(x = (a + x).coerceIn(-sx, sx), y = (c + y).coerceIn(-sy, sy), by = null) }; return }
+            val h = grip ?: return; val f = feet.getOrNull(h.item) ?: return; val s = stand.getOrNull(h.item)?.getOrNull(h.copy) ?: return
+            // Dragging stops at the edge of the bed.
+            grip = h.to((s.x + x).coerceIn(b.left, maxOf(b.left, b.right - f.wide)) - s.x, (s.y + y).coerceIn(b.front, maxOf(b.front, b.back - f.deep)) - s.y, true)
+        }
+        override fun drop() {
+            tall = null; single = null; val h = grip ?: return; val b = bed
+            if (b == null || h.on !== (if (full) plate else model) || slicer.state.value is SliceState.Working || h.item !in stand.indices) { grip = null; return }
+            val mx = (b.left + b.right) / 2; val my = (b.front + b.back) / 2
+            slicer.put(stand.mapIndexed { i, l -> l.mapIndexed { c, s -> val k = i == h.item && c == h.copy; Spot(s.x + (if (k) h.x else 0.0) + feet[i].wide / 2 - mx, s.y + (if (k) h.y else 0.0) + feet[i].deep / 2 - my) } })
+            grip = if (full) h.to(h.x, h.y, false) else null
+        }
+    }
+    fun arrange() {
+        val all = slicer.items() ?: return; val b = bed ?: return; val f = finally; val room = f != null && count > 1 && wish.on && !(byPart && full); arranging = true
+        scope.launch {
+            val a = try { withContext(Dispatchers.Default) { Arranged.of(all, b, apart.takeIf { full }) { at, copies -> !room || Tower.of(f!!, at, b, count, f.optString("enable_support") == "1", wish.copy(x = null, y = null), copies).let { it != null && it.trouble == null } }
+                // Planned from the outlines, and measured properly once it is chosen.
+                ?.let { p -> Arranged(p.turned.mapIndexed { i, t -> if (t === all[i].turned) t else Turned.of(all[i].model.mesh, t.turn) }, p.by, p.x, p.y) } } } finally { arranging = false }
+            if (slicer.items()?.let { Slicer.same(it, all) } != true || slicer.state.value is SliceState.Working) return@launch
+            if (a != null) { grip = null; slicer.arrange(a); tidied++ } else snack.showSnackbar(if (all.size == 1 && all[0].pose.copies == 1) "This model is too big for the bed." else if (apart != null && full) "These don't fit one after another. Print them layer by layer, make some smaller, or take one off." else "These don't all fit on the bed, even turned. Make some smaller, print fewer copies, or take one off.")
+        }
+    }
     var byNozzle by rememberSaveable { mutableStateOf(true) }
     val mixing = (path?.tools?.size ?: 0) > 1
     DisposableEffect(working, going) { view.keepScreenOn = working || going; onDispose { view.keepScreenOn = false } } // Android may pause the slicer once the app is out of sight
@@ -334,9 +408,9 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
         },
     ) { pad ->
         val m = model; val c = choice
-        val picture: @Composable (Modifier) -> Unit = { mod ->
-            if (m != null && bed != null && painter != null) View3d(bed, m.mesh, turned, easel, pose.percent, null, 0, Finger.Look, mod, plain = 0xBDB5CC, painter = painter, move = { _, _ -> }, tap = { _, _ -> })
-            else if (m != null && bed != null) View3d(bed, if (full) plate?.mesh else m.mesh, if (full) plate?.turned else turned, placed, if (full) 100.0 else pose.percent, shown, layer, if (shown != null || working) Finger.Look else finger, mod, tints, if (plan != null) null else whole?.colour(spoolTints::get) ?: loaded?.color, if (mixing && byNozzle) spoolTints else emptyList(), tower?.room?.takeIf { shown == null }, tower?.trouble != null, { x, y -> if (!working) slicer.block(wish.copy(x = x, y = y)) }, coats, null, { x, y -> if (!working) slicer.change { it.copy(x = x, y = y) } }) { o, d ->
+        val picture: @Composable (Modifier) -> Unit = { outer -> Box(outer) { val mod = Modifier.fillMaxSize()
+            if (m != null && bed != null && painter != null) View3d(bed, m.mesh, turned, easel, pose.percent, null, 0, Finger.Look, mod, plain = 0xBDB5CC, painter = painter, tap = { _, _ -> })
+            else if (m != null && bed != null) View3d(bed, if (full) plate?.mesh else m.mesh, if (full) plate?.turned else turned, placed, if (full) 100.0 else pose.percent, shown, layer, if (shown != null || working) Finger.Look else finger, mod, tints, if (plan != null) null else whole?.colour(spoolTints::get) ?: loaded?.color, if (mixing && byNozzle) spoolTints else emptyList(), tower?.room?.takeIf { shown == null }, tower?.trouble != null, painted, null, pieces, held2?.takeIf { it.down }?.let { h -> band(feet[h.item], moved!![h.item][h.copy]) }, hands, if (full) plate?.items?.map { listOf(it.model, it.pose.percent, it.pose.copies) } to tidied else m.mesh to tidied) { o, d ->
                 val t = turned; val p = placed
                 if (full) { if (plate != null && p != null && !working) scope.launch {
                     val (hit, n) = withContext(Dispatchers.Default) { plate.mesh.faceAt(plate.turned, 100.0, p.spots, o, d) } ?: return@launch
@@ -348,7 +422,11 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                     finger = Finger.Look
                 }
             }
-        }
+            if (painter == null && m != null && bed != null && shown == null && !working) Row(Modifier.align(Alignment.BottomStart).padding(16.dp, 10.dp), Arrangement.spacedBy(8.dp)) {
+                OnView(Icons.Outlined.Dashboard, "Arrange", !arranging && !opening && turned != null, ::arrange)
+                if (undoable) OnView(Icons.AutoMirrored.Outlined.Undo, "Undo", !arranging) { grip = null; slicer.undo() }
+            }
+        } }
         val controls: @Composable (Modifier) -> Unit = { mod ->
             Column(mod) {
                 Column(Modifier.weight(1f).verticalScroll(list).padding(16.dp, 8.dp, 16.dp, 16.dp), Arrangement.spacedBy(14.dp)) {
@@ -366,7 +444,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                             Finger.entries.forEach { f -> FilterChip(shown == null && finger == f, { layers = false; finger = f }, { Text(f.label) }, enabled = !working) }
                         }
                         if (shown != null) LayersPanel(shown, layer, spoolTints, byNozzle && mixing, { byNozzle = it }) { layer = it } else {
-                            if (finger != Finger.Look && !working) Quiet(if (finger == Finger.Move) "Drag to move ${if (full) "everything" else "the model"}${if (tower != null) ", or the tower" else ""}. Two fingers zoom and slide the view." else "Tap the side of the model that should lie on the bed.")
+                            if (finger != Finger.Look && !working) Quiet(if (finger == Finger.Move) "Drag ${if (stand.sumOf { it.size } > 1) "a model" else "to move the model"}${if (tower != null) (if (stand.sumOf { it.size } > 1) " or the tower" else ", or the tower") else ""}${if (stand.sumOf { it.size } > 1) " to move it, or beside them to turn the view" else ""}. Two fingers zoom and slide the view." else "Tap the side of the model that should lie on the bed.")
                             pathTrouble?.let { Quiet(it) }
                             if (m != null) PlatePanel(slicer.items().orEmpty().ifEmpty { plate?.items.orEmpty() }, seat, if (rest.none { (it.model.mesh.make?.filaments?.size ?: 1) > 1 } && (m.mesh.make?.filaments?.size ?: 1) < 2) null else if (nozzles > 1) "A model with several colours of its own prints in one here." else "Everything prints in one colour.", !working && !opening, slicer::turnTo, slicer::takeOff) { adding = true }
                             if (own != null) PlacePanel(pose, own, !working, slicer::change)
@@ -753,6 +831,11 @@ private fun NozzleNotes(p: PrinterState, profile: JSONObject, used: List<Int>, p
     } }
 }
 
+/** A button that lies on the 3D picture. */
+@Composable
+private fun OnView(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, enabled: Boolean, tap: () -> Unit) =
+    FilledTonalButton(tap, Modifier.heightIn(min = 44.dp), enabled, contentPadding = PaddingValues(14.dp, 8.dp, 18.dp, 8.dp), elevation = ButtonDefaults.filledTonalButtonElevation(2.dp)) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(name) }
+
 @Composable
 private fun PlacePanel(pose: Pose, placed: Placed, enabled: Boolean, change: ((Pose) -> Pose) -> Unit) = Panel {
     var sizing by remember { mutableStateOf(false) }
@@ -771,10 +854,7 @@ private fun PlacePanel(pose: Pose, placed: Placed, enabled: Boolean, change: ((P
     if (open) listOf(listOf(Triple("Left 15°", 2, 15), Triple("Right 15°", 2, -15)), listOf(Triple("Tip forward", 0, 90), Triple("Tip sideways", 1, 90))).forEach { row ->
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) { row.forEach { (name, axis, by) -> Secondary(name, Modifier.weight(1f), enabled) { turn(axis, by) } } }
     }
-    if (!pose.turn.none || pose != Pose(turn = pose.turn)) Row {
-        if (pose.x != 0.0 || pose.y != 0.0) TextButton({ change { it.copy(x = 0.0, y = 0.0) } }, enabled = enabled) { Text("Centre it") }
-        TextButton({ change { Pose() } }, enabled = enabled) { Text("Start over") }
-    }
+    if (!pose.turn.none || pose.copy(x = 0.0, y = 0.0, by = null) != Pose(turn = pose.turn)) TextButton({ change { Pose(x = it.x, y = it.y, by = it.by) } }, enabled = enabled) { Text("Start over") }
     if (sizing) SizeDialog(pose.percent, placed.size, { sizing = false }) { k -> change { it.copy(percent = k) } }
 }
 
