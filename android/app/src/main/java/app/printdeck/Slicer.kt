@@ -56,6 +56,8 @@ class SliceProfile(json: String) {
     /** The nozzles the last file from [putBack] switches to, counted from 0, and the grams it says each one uses. */
     var tools: Set<Int> = emptySet(); private set
     var grams: List<Double> = emptyList(); private set
+    /** The metres of filament that went into its tower. */
+    var block = 0.0; private set
     /** Whether something in that file was printed where the tower stands, or the tower where it shouldn't. */
     var clash = false; private set
     private val start = own("machine_start_gcode"); private val end = own("machine_end_gcode")
@@ -100,9 +102,9 @@ class SliceProfile(json: String) {
      * False means that something, usually a brim, skirt or support, is printed over the edge of the bed.
      */
     fun putBack(from: File, to: File, copies: List<Copy> = emptyList(), picture: String? = null, tower: DoubleArray? = null, sweep: Sweep? = null): Boolean {
-        var x = bed.left; var y = bed.front; var inside = true; var kind = ""; clash = false; grams = emptyList()
+        var x = bed.left; var y = bed.front; var inside = true; var kind = ""; clash = false; grams = emptyList(); block = 0.0; var fed = 0.0
         // Which half millimetres of the bed something is printed on, and from where to where the tower really came out.
-        val row = (bed.wide * 2).toInt() + 2; val printed = java.util.BitSet(); val block = doubleArrayOf(1e9, 1e9, -1e9, -1e9)
+        val row = (bed.wide * 2).toInt() + 2; val printed = java.util.BitSet(); val stood = doubleArrayOf(1e9, 1e9, -1e9, -1e9)
         fun check(l: String) {
             if (l.length < 4 || l[0] != 'G' || l[1] !in '0'..'3' || l[2] != ' ') return
             XY.findAll(l.substringBefore(';')).forEach { m -> m.groupValues[2].toDoubleOrNull()?.let { if (m.groupValues[1] == "X") x = it else y = it } }
@@ -110,7 +112,7 @@ class SliceProfile(json: String) {
             if (!over && tower == null || !PRINTS.containsMatchIn(l)) return
             if (over) { inside = false; return }; if (tower == null || kind == "Skirt" || kind == "Custom" || kind == "") return
             if (kind != "Prime tower") printed.set(((y - bed.front + 0.05) * 2).toInt() * row + ((x - bed.left + 0.05) * 2).toInt())
-            else { block[0] = min(block[0], x); block[1] = min(block[1], y); block[2] = max(block[2], x); block[3] = max(block[3], y) }
+            else { stood[0] = min(stood[0], x); stood[1] = min(stood[1], y); stood[2] = max(stood[2], x); stood[3] = max(stood[3], y); fed += FED.find(l)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0 }
         }
         val area = corners.joinToString(",") { "${num(it.first)}x${num(it.second)}" }
         var own = false; val seen = HashSet<Int>()
@@ -137,9 +139,10 @@ class SliceProfile(json: String) {
                 }
             }
         }
-        if (block[2] >= block[0]) {
+        block = fed / 1000
+        if (stood[2] >= stood[0]) {
             fun cell(v: Double, from: Double) = ((v - from + 0.05) * 2).toInt()
-            for (r in cell(block[1] - 0.5, bed.front).coerceAtLeast(0)..cell(block[3] + 0.5, bed.front)) { val a = r * row + cell(block[0] - 0.5, bed.left).coerceAtLeast(0); val b = r * row + cell(block[2] + 0.5, bed.left).coerceAtMost(row - 1); if (printed.nextSetBit(a) in a..b) clash = true }
+            for (r in cell(stood[1] - 0.5, bed.front).coerceAtLeast(0)..cell(stood[3] + 0.5, bed.front)) { val a = r * row + cell(stood[0] - 0.5, bed.left).coerceAtLeast(0); val b = r * row + cell(stood[2] + 0.5, bed.left).coerceAtMost(row - 1); if (printed.nextSetBit(a) in a..b) clash = true }
         }
         if (sweep != null && (sweep.hit || !sweep.whole)) clash = true
         tools = seen
@@ -150,6 +153,7 @@ class SliceProfile(json: String) {
         private const val GRAMS = "; filament used [g] ="
         private val TOOL = Regex("^T(\\d+)\\s*(;.*)?$")
         private val PRINTS = Regex(" [XY][^;]* E\\d*\\.?\\d")
+        private val FED = Regex(" E(\\d*\\.?\\d+)")
         private const val OWN = "; PRINTER'S OWN CODE"; private const val NOT_OWN = "; END OF PRINTER'S OWN CODE"
         val GCODE = listOf("machine_start_gcode", "machine_end_gcode", "before_layer_change_gcode", "layer_change_gcode", "change_filament_gcode", "machine_pause_gcode", "template_custom_gcode",
             "time_lapse_gcode", "printing_by_object_gcode", "change_extrusion_role_gcode", "filament_start_gcode", "filament_end_gcode")
@@ -178,7 +182,9 @@ object Stl {
 class Cut(val title: String, val preset: String, val nozzles: Int, val with: Map<Int, String>, val room: List<Double>)
 
 /** [each] is the grams for every nozzle, where the engine said. */
-data class Sliced(val seconds: Double, val grams: Double, val metres: Double, val layers: Int, val took: Double, val cut: Cut? = null, val each: List<Double> = emptyList()) {
+data class Sliced(val seconds: Double, val grams: Double, val metres: Double, val layers: Int, val took: Double, val cut: Cut? = null, val each: List<Double> = emptyList(), val block: Double = 0.0) {
+    /** The grams that go into the tower. */
+    val tower get() = if (metres > 0) grams * (block / metres).coerceIn(0.0, 1.0) else 0.0
     /** What the printer would say about this file. */
     fun meta(path: String) = cut?.let { c -> Meta(path, estimated = seconds, layers = layers, filamentMm = metres * 1000, filamentG = grams, materials = List(c.nozzles) { c.with[it] ?: c.with.values.first() }, used = List(c.nozzles) { if (it in c.with) (each.getOrNull(it)?.takeIf { c.with.size > 1 } ?: grams).coerceAtLeast(0.01) else 0.0 }) }
 }
@@ -190,8 +196,12 @@ sealed interface SliceState {
     data class Failed(val why: String) : SliceState
 }
 
-/** How a model in several colours is printed. [nozzles] has the nozzle, from 0, for each filament in the file, and [filaments] the preset for each nozzle. */
-data class Colouring(val nozzles: Map<Int, Int> = emptyMap(), val filaments: Map<Int, String> = emptyMap(), val one: Boolean = false)
+/** How a model in several colours is printed. [nozzles] has the nozzle, from 0, for each filament in the file, and [filaments] the preset for each nozzle.
+ * [mixes] has the filaments that are mixed from several nozzles instead, with [Mix.WHOLE] for a model printed in one colour. */
+data class Colouring(val nozzles: Map<Int, Int> = emptyMap(), val filaments: Map<Int, String> = emptyMap(), val one: Boolean = false, val mixes: Map<Int, Mix> = emptyMap()) {
+    /** The nozzles that print the model, without those that only print supports. */
+    val model: Set<Int> get() = if (one) mixes[Mix.WHOLE]?.nozzles.orEmpty() else nozzles.flatMap { (f, n) -> mixes[f]?.nozzles ?: setOf(n) }.toSet()
+}
 
 /** The model on the bench. */
 class Model(val name: String, val mesh: Mesh)
@@ -236,7 +246,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     private var beside = false
     /** Whether the models on the plate are printed one after another, on a printer that can. */
     val byPart = MutableStateFlow(false)
-    fun oneByOne(on: Boolean) { if (on != byPart.value) { cancel(); byPart.value = on; if (on) colouring.value = colouring.value.copy(one = false) } }
+    fun oneByOne(on: Boolean) { if (on != byPart.value) { cancel(); byPart.value = on; if (on) colouring.value = colouring.value.copy(one = false, mixes = emptyMap()) } }
     /** Everything on the plate in order, or null while the one on the bench is still being measured. */
     fun items(): List<Item>? {
         val m = model.value ?: return null; val p = pose.value; val t = turned.value?.takeIf { it.turn === p.turn } ?: return null
@@ -252,9 +262,9 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
         if (rest.value.isEmpty() || state.value is SliceState.Working) return
         if (n == seat.value) turnTo(if (n == 0) 1 else n - 1); if (n == seat.value) return
         // The choices for the others move along with them.
-        val of = colouring.value; val to = of.nozzles.filterKeys { it != n + 1 }.mapKeys { (k, _) -> if (k > n + 1) k - 1 else k }
+        val of = colouring.value; fun <T> Map<Int, T>.on() = filterKeys { it != n + 1 }.mapKeys { (k, _) -> if (k > n + 1) k - 1 else k }
         cancel(); rest.value = rest.value.filterIndexed { j, _ -> j != if (n < seat.value) n else n - 1 }; if (n < seat.value) seat.value -= 1
-        colouring.value = if (rest.value.isEmpty()) Colouring(one = here?.setup?.optBoolean("one") == true) else of.copy(nozzles = to)
+        colouring.value = if (rest.value.isEmpty()) Colouring(one = here?.setup?.optBoolean("one") == true) else of.copy(nozzles = of.nozzles.on(), mixes = of.mixes.on())
     }
     private var arrived: Triple<File, String, List<Offer>>? = null
     val trouble = MutableStateFlow<String?>(null)
@@ -468,7 +478,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
             runCatching {
                 withContext(Dispatchers.IO) {
                     dir.deleteRecursively(); dir.mkdirs()
-                    cut = prepare(dir, m, t, p, profile, preset, tints, colours, picked, plate, wish)
+                    cut = prepare(dir, m, t, p, profile, preset, tints, colours, picked, plate, wish, with?.mixes.orEmpty())
                 }
             }.onSuccess { state.value = SliceState.Working(0, "Starting the slicer"); start() }
                 .onFailure {
@@ -497,7 +507,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
             val d = m.data; going = true
             when (m.what) {
                 SliceService.PROGRESS -> state.value = SliceState.Working(d.getInt("percent"), d.getString("stage").orEmpty())
-                SliceService.DONE -> { stop(); state.value = SliceState.Done(Sliced(d.getDouble("seconds"), d.getDouble("grams"), d.getDouble("metres"), d.getInt("layers"), d.getDouble("took"), cut?.let { c -> Cut(c.title, c.preset, c.nozzles, c.with.filterKeys { it in d.getIntArray("tools")!! }, c.room) }, d.getDoubleArray("each")!!.toList())); show() }
+                SliceService.DONE -> { stop(); state.value = SliceState.Done(Sliced(d.getDouble("seconds"), d.getDouble("grams"), d.getDouble("metres"), d.getInt("layers"), d.getDouble("took"), cut?.let { c -> Cut(c.title, c.preset, c.nozzles, c.with.filterKeys { it in d.getIntArray("tools")!! }, c.room) }, d.getDoubleArray("each")!!.toList(), d.getDouble("block"))); show() }
                 SliceService.FAILED -> { stop(); state.value = SliceState.Failed(d.getString("why").orEmpty()) }
             }
             true
@@ -523,13 +533,17 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
         private const val PLAIN = 0xF2C14E
         fun same(a: List<Item>, b: List<Item>) = a.size == b.size && a.zip(b).all { (x, y) -> x.model === y.model && x.turned === y.turned && x.pose == y.pose }
 
-        /** Puts everything [SliceService] needs into [dir]. [profile] is changed where the job needs it. [colours] is the nozzle for each filament of the model, or null for [picked] alone. */
-        fun prepare(dir: File, m: Model, t: Turned, p: Pose, profile: JSONObject, preset: String, tints: List<Int?>, colours: Map<Int, Int>?, picked: Int, plate: Plate? = null, wish: TowerWish = TowerWish()): Cut {
+        /** Puts everything [SliceService] needs into [dir]. [profile] is changed where the job needs it. [colours] is the nozzle for each filament of the model, or null for [picked] alone. [mixes] go before both, by the same numbers. */
+        fun prepare(dir: File, m: Model, t: Turned, p: Pose, profile: JSONObject, preset: String, tints: List<Int?>, colours: Map<Int, Int>?, picked: Int, plate: Plate? = null, wish: TowerWish = TowerWish(), mixes: Map<Int, Mix> = emptyMap()): Cut {
             if (plate != null) { profile.put("print_sequence", if (plate.apart != null) "by object" else "by layer"); if (plate.apart != null && Apart.of(profile) != plate.apart) throw PresetTrouble("The settings changed meanwhile. Try again.") }
             val f = SliceProfile(profile.toString()); f.trouble?.let { throw PresetTrouble(it) }
             val at = Placed.of(t, p, f.bed); at.trouble?.let { throw PresetTrouble(it) }
-            val tool = if (f.nozzleCount > 1) picked.coerceIn(0, f.nozzleCount - 1) else 0; val make = m.mesh.make
-            val plan = make?.filaments?.associateWith { n -> (colours?.get(n) ?: tool).coerceIn(0, f.nozzleCount - 1) }.orEmpty(); val own = plan.values.toSet().ifEmpty { setOf(tool) }; val tools = own + Supports.named(profile); Supports.close(profile, own)
+            // A mix is a filament of its own that follows the real ones. One after another there is no tower, which it needs.
+            val count = f.nozzleCount; val asked = mixes.takeIf { count > 1 && plate?.apart == null }.orEmpty().filter { (n, x) -> (n == Mix.WHOLE) == (colours == null) && x.fits(count) }; val mixed = asked.values.distinct()
+            val tool = asked[Mix.WHOLE]?.let { count + mixed.indexOf(it) } ?: if (count > 1) picked.coerceIn(0, count - 1) else 0; val make = m.mesh.make
+            val plan = make?.filaments?.associateWith { n -> asked[n]?.let { count + mixed.indexOf(it) } ?: colours?.get(n)?.coerceIn(0, count - 1) ?: tool }.orEmpty(); val own = plan.values.toSet().ifEmpty { setOf(tool) }.flatMap { if (it < count) setOf(it) else mixed[it - count].nozzles }.toSet(); val tools = own + Supports.named(profile); Supports.close(profile, own)
+            val kinds = profile.optJSONArray("filament_type").strings(); if (mixed.any { x -> x.nozzles.mapNotNull(kinds::getOrNull).map(FilamentCheck::family).toSet().size > 1 }) throw PresetTrouble(Mix.UNLIKE)
+            Mix.into(profile, mixed)
             val copies = plate?.copies(at.spots[0]) ?: Copy.all(m.name, t, p, at)
             val tower = if (tools.size > 1 && plate?.apart == null && wish.on) Tower.of(profile, at, f.bed, tools.size, profile.optString("enable_support") == "1", wish.copy(wall = wish.wall?.takeIf { it in tools }), copies) ?: throw PresetTrouble(Tower.NO_ROOM) else null
             tower?.trouble?.let { throw PresetTrouble(it) }
@@ -539,8 +553,8 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
             if (plate != null) plate.write(File(dir, file), plate.items.indices.map { plan[it + 1] ?: tool }) else if (parts != null) parts.write(File(dir, file), t, p.percent, plan.ifEmpty { mapOf(1 to tool) }) else m.mesh.write(File(dir, file), t, p.percent)
             // A print without its picture is still a good print.
             try {
-                val drawn = make?.drawn?.takeIf { own.size > 1 }
-                val colour = if (drawn != null) make.filaments.map { n -> plan.getValue(n).let(tints::getOrNull) ?: make.colour(n) ?: PLAIN } else listOf(tints.getOrNull(tool) ?: PLAIN)
+                val drawn = make?.drawn?.takeIf { plan.values.toSet().size > 1 }; fun ink(n: Int) = if (n < count) tints.getOrNull(n) else mixed[n - count].colour { tints.getOrNull(it) ?: PLAIN }
+                val colour = if (drawn != null) make.filaments.map { n -> ink(plan.getValue(n)) ?: make.colour(n) ?: PLAIN } else listOf(ink(plan.values.firstOrNull() ?: tool) ?: PLAIN)
                 File(dir, SliceService.PICTURE).writeText(Preview.of(drawn?.xyz ?: m.mesh.xyz, t, p.percent / 100, at.spots, drawn?.tone, colour).block(Preview.sizes(profile.optString("thumbnails"))))
             } catch (e: OutOfMemoryError) { File(dir, SliceService.PICTURE).delete() }
             File(dir, "profile.json").writeText(profile.toString())
@@ -617,7 +631,7 @@ class SliceService : Service() {
             if (p.clash) { finished.delete(); return fail(if (sweep != null) CLOSE else Tower.TOUCH) }
             tell(DONE) {
                 putDouble("seconds", r.estimatedTimeSeconds.toDouble()); putDouble("grams", r.estimatedFilamentGrams.toDouble()); putDouble("metres", r.estimatedFilamentMm / 1000.0)
-                putInt("layers", r.totalLayers); putIntArray("tools", (if (p.nozzleCount > 1) p.tools else tools).toIntArray()); putDoubleArray("each", p.grams.toDoubleArray()); putDouble("took", (System.nanoTime() - began) / 1e9)
+                putInt("layers", r.totalLayers); putIntArray("tools", (if (p.nozzleCount > 1) p.tools else tools).toIntArray()); putDoubleArray("each", p.grams.toDoubleArray()); putDouble("block", p.block); putDouble("took", (System.nanoTime() - began) / 1e9)
             }
         }.onFailure { fail("The slicer stopped: ${it.message ?: it.javaClass.simpleName}") }
     }

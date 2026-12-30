@@ -121,6 +121,10 @@ The same list is in the app under **Settings**, then **Tips**.
 <td width="50%"><img src="docs/screenshots/support-materials.jpg" alt="The support layer touching the model printed with another nozzle, and how it looks in the layers"></td>
 </tr>
 <tr>
+<td width="50%"><img src="docs/screenshots/mix-a-colour.jpg" alt="Mix a colour: open a colour's nozzle list, then slide how much of each spool"></td>
+<td width="50%"><img src="docs/screenshots/mixed-model.jpg" alt="The model in its mixed colour, and the time and filament after slicing"></td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/screenshots/print-settings.jpg" alt="Layer height, walls, top and bottom layers, infill and brim for the open model"></td>
 <td width="50%"><img src="docs/screenshots/3d-view.jpg" alt="One finger looks, moves or lays the model on a face; two fingers zoom and slide"></td>
 </tr>
@@ -131,6 +135,7 @@ The same list is in the app under **Settings**, then **Tips**.
 - Move, turn, resize, copy, lay on a face, and put several different models on one plate.
 - Several colours, matched to the spools that are loaded. Or print models one after another, which needs no tower.
 - Remembers what was loaded in each nozzle, so you can match colours and filaments with the printer off.
+- Mix a colour you have no spool of: two or three loaded spools of the same kind take turns layer by layer, and from a distance the eye blends them. It takes about twice as long and more filament, so try a small print first.
 - A prime tower you can drag where you want it. Choose a rectangle, cone or ribbed one and which nozzle prints its outside, or switch it off.
 - Normal and tree supports. Another nozzle can print all of them, or only the layer that touches the model. PLA under PETG, for example, doesn't stick, so the app then leaves no gap and the underside comes out smoother.
 - Layer height, walls, top and bottom layers, infill and its pattern, and brim. It tells you when a part seems to need supports.

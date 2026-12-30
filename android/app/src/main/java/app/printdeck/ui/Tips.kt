@@ -55,6 +55,7 @@ private val TIPS = listOf(
         Tip(Icons.Outlined.ViewInAr, "Drag with one finger", "With Look on, it turns the view. With Move on, it moves the model or the prime tower on the bed."),
         Tip(Icons.Outlined.ZoomOutMap, "Use two fingers", "To zoom and slide the view at any time."),
         Tip(Icons.Outlined.OpenWith, "Tap Lay on a face", "Then tap the side of the model that should sit on the bed."),
+        Tip(Icons.Outlined.Palette, "Mix a colour", "On a U1, open a colour's nozzle list in the Slice tab. Two or three spools take turns layer by layer to look like a new colour."),
         Tip(Icons.Outlined.Share, "Share a model to Nozzlewise", "From your files or another app, and it opens in the Slice tab."),
     ),
     "Around the app" to listOf(
