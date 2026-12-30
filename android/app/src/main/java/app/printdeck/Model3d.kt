@@ -204,21 +204,23 @@ fun facing(p: FloatArray): FloatArray {
 /** Where a line of sight first meets the model, as (triangle, distance), or null. Both are in the model file's own coordinates. */
 fun Mesh.hit(o: DoubleArray, d: DoubleArray): Pair<Int, Double>? {
     var best = -1; var near = Double.MAX_VALUE
-    for (i in 0 until triangles) {
-        val a = 9 * i
-        val x = xyz.get(a).toDouble(); val y = xyz.get(a + 1).toDouble(); val z = xyz.get(a + 2).toDouble()
-        val ux = xyz.get(a + 3) - x; val uy = xyz.get(a + 4) - y; val uz = xyz.get(a + 5) - z
-        val vx = xyz.get(a + 6) - x; val vy = xyz.get(a + 7) - y; val vz = xyz.get(a + 8) - z
-        val px = d[1] * vz - d[2] * vy; val py = d[2] * vx - d[0] * vz; val pz = d[0] * vy - d[1] * vx
-        val det = ux * px + uy * py + uz * pz; if (abs(det) < 1e-14) continue
-        val sx = o[0] - x; val sy = o[1] - y; val sz = o[2] - z
-        val u = (sx * px + sy * py + sz * pz) / det; if (u < 0 || u > 1) continue
-        val qx = sy * uz - sz * uy; val qy = sz * ux - sx * uz; val qz = sx * uy - sy * ux
-        val v = (d[0] * qx + d[1] * qy + d[2] * qz) / det; if (v < 0 || u + v > 1) continue
-        val t = (vx * qx + vy * qy + vz * qz) / det
-        if (t > 0 && t < near) { near = t; best = i }
-    }
+    for (i in 0 until triangles) { val t = hit(i, o, d); if (t < near) { near = t; best = i } }
     return if (best < 0) null else best to near
+}
+/** How far along the line of sight triangle [i] is, or endlessly far. */
+fun Mesh.hit(i: Int, o: DoubleArray, d: DoubleArray): Double {
+    val a = 9 * i; val miss = Double.MAX_VALUE
+    val x = xyz.get(a).toDouble(); val y = xyz.get(a + 1).toDouble(); val z = xyz.get(a + 2).toDouble()
+    val ux = xyz.get(a + 3) - x; val uy = xyz.get(a + 4) - y; val uz = xyz.get(a + 5) - z
+    val vx = xyz.get(a + 6) - x; val vy = xyz.get(a + 7) - y; val vz = xyz.get(a + 8) - z
+    val px = d[1] * vz - d[2] * vy; val py = d[2] * vx - d[0] * vz; val pz = d[0] * vy - d[1] * vx
+    val det = ux * px + uy * py + uz * pz; if (abs(det) < 1e-14) return miss
+    val sx = o[0] - x; val sy = o[1] - y; val sz = o[2] - z
+    val u = (sx * px + sy * py + sz * pz) / det; if (u < 0 || u > 1) return miss
+    val qx = sy * uz - sz * uy; val qy = sz * ux - sx * uz; val qz = sx * uy - sy * ux
+    val v = (d[0] * qx + d[1] * qy + d[2] * qz) / det; if (v < 0 || u + v > 1) return miss
+    val t = (vx * qx + vy * qy + vz * qz) / det
+    return if (t > 0) t else miss
 }
 
 /**

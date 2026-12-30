@@ -35,10 +35,10 @@ class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn?
     val drawn: Drawn by lazy { given ?: Drawn.of(this) }
 
     /** Writes the model as the pose wants it, with its lower corner at zero, and [nozzles] (from 0) in place of the file's filaments. Nothing else from the file goes along. */
-    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>) = write(to, listOf(Put("model", pieces, t, percent / 100, listOf(Spot(0.0, 0.0))) { nozzles[it] ?: 0 }))
+    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = write(to, listOf(Put("model", pieces, t, percent / 100, listOf(Spot(0.0, 0.0)), marks) { nozzles[it] ?: 0 }))
 
-    /** One object in the engine's file: its pieces, turned and scaled, once at each of [spots]. */
-    class Put(val name: String, val pieces: List<Piece>, val turned: Turned, val scale: Double, val spots: List<Spot>, val tool: (Int) -> Int)
+    /** One object in the engine's file: its pieces, turned and scaled, once at each of [spots]. [marks] are for the triangles of its solid pieces, one after another. */
+    class Put(val name: String, val pieces: List<Piece>, val turned: Turned, val scale: Double, val spots: List<Spot>, val marks: Marks? = null, val tool: (Int) -> Int)
 
     companion object {
         fun write(to: File, puts: List<Put>) {
@@ -52,8 +52,8 @@ class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn?
             file("3D/3dmodel.model") {
                 // The engine only reads parts and paint from files that say they come from Bambu Studio.
                 write("""<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-01.10.00.00</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><resources>""")
-                puts.forEachIndexed { o, u -> val pieces = u.pieces; val whole = whole(o)
-                pieces.forEachIndexed { i, p -> shape(first[o] + i, p, u.turned, u.scale) { u.tool(it) + 1 } }
+                puts.forEachIndexed { o, u -> val pieces = u.pieces; val whole = whole(o); var before = 0
+                pieces.forEachIndexed { i, p -> shape(first[o] + i, p, u.turned, u.scale, u.marks.takeIf { p.role == Role.Solid }, before) { u.tool(it) + 1 }; if (p.role == Role.Solid) before += p.corners.size / 3 }
                 write("<object id=\"$whole\" type=\"model\"><components>")
                 pieces.forEachIndexed { i, p -> write("<component objectid=\"${first[o] + i}\" transform=\"${if (p.mirrored) "-1" else "1"} 0 0 0 1 0 0 0 1 0 0 0\"/>") }
                 write("</components></object>") }
@@ -74,7 +74,7 @@ class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn?
     }
 
     /** Points in the same place become one: the engine follows a surface from triangle to triangle by the points they share. */
-    private fun BufferedWriter.shape(id: Int, p: Piece, t: Turned, k: Double, nozzle: (Int) -> Int) {
+    private fun BufferedWriter.shape(id: Int, p: Piece, t: Turned, k: Double, marks: Marks?, before: Int, nozzle: (Int) -> Int) {
         val n = p.xyz.size / 3; val v = FloatArray(n * 3); val flip = if (p.mirrored) -1f else 1f // turned back by the component, so that paint still fits its triangles
         for (i in 0 until n) {
             val (x, y, z) = p.point(i); val m = t.turn
@@ -94,6 +94,7 @@ class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn?
             val a = same[p.corners[3 * f]]; val b = same[p.corners[3 * f + 1]]; val c = same[p.corners[3 * f + 2]]; if (a == b || b == c || a == c) continue
             write("<triangle v1=\"$a\" v2=\"$b\" v3=\"$c\"")
             p.paint?.get(f)?.let { s -> painted.getOrPut(s) { Paint.mapped(s) { if (it == 0) 0 else nozzle(it) } } }?.takeIf { it.isNotEmpty() }?.let { write(" paint_color=\"$it\"") }
+            marks?.text(before + f, p.mirrored)?.let { write(" paint_supports=\"$it\"") }
             write("/>")
         }
         write("</triangles></mesh></object>")

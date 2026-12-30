@@ -55,6 +55,8 @@ The same list is in the app under **Settings**, then **Tips**.
 | Move a model or the prime tower on the bed | Tap **Move**, then drag it |
 | Change the prime tower or switch it off | **Prime tower** in the **Slice** tab, with a model that needs one |
 | Print supports with another filament | **Supports** in the **Slice** tab, then **Supports printed with** or **Layer touching the model** |
+| Paint supports, or keep them away | **Supports** in the **Slice** tab, then **Paint supports** |
+| Print screw holes with a step inside | **Supports** in the **Slice** tab, then **Counterbore holes** |
 | Lay a model on another side | Tap **Lay on a face**, then tap that side |
 | Watch the print in 3D | Tap **3D print** on the video. Drag sideways to turn it, zoom with two fingers, tap twice for the whole print |
 | See the camera full screen | **Tap** the video, then the full screen button. Zoom with two fingers, or tap twice |
@@ -121,6 +123,10 @@ The same list is in the app under **Settings**, then **Tips**.
 <td width="50%"><img src="docs/screenshots/support-materials.jpg" alt="The support layer touching the model printed with another nozzle, and how it looks in the layers"></td>
 </tr>
 <tr>
+<td width="50%"><img src="docs/screenshots/paint-supports.jpg" alt="Painting blue where supports go and red where they mustn't, and the supports that come out of it"></td>
+<td width="50%"><img src="docs/screenshots/counterbore-holes.jpg" alt="Counterbore holes: a sacrificial layer closes the step inside a screw hole"></td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/screenshots/mix-a-colour.jpg" alt="Mix a colour: open a colour's nozzle list, then slide how much of each spool"></td>
 <td width="50%"><img src="docs/screenshots/mixed-model.jpg" alt="The model in its mixed colour, and the time and filament after slicing"></td>
 </tr>
@@ -138,6 +144,8 @@ The same list is in the app under **Settings**, then **Tips**.
 - Mix a colour you have no spool of: two or three loaded spools of the same kind take turns layer by layer, and from a distance the eye blends them. It takes about twice as long and more filament, so try a small print first.
 - A prime tower you can drag where you want it. Choose a rectangle, cone or ribbed one and which nozzle prints its outside, or switch it off.
 - Normal and tree supports. Another nozzle can print all of them, or only the layer that touches the model. PLA under PETG, for example, doesn't stick, so the app then leaves no gap and the underside comes out smoother.
+- Paint supports on the model with a brush or a bucket: blue where they should go, red where they mustn't. Use them with the automatic ones, or only where you painted.
+- Screw holes with a step inside (counterbore holes) can get a sacrificial layer that you push or drill out, or be bridged bit by bit, so they need no supports.
 - Layer height, walls, top and bottom layers, infill and its pattern, and brim. It tells you when a part seems to need supports.
 - Look through the finished layers in 3D, then send the file or save the G-code.
 - Before a print starts, it checks that the loaded filament matches the file.

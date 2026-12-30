@@ -5,7 +5,7 @@ import java.io.File
 import kotlin.math.hypot
 
 /** One of several models on the bed. Where each goes is worked out, so [pose] says nothing about that here. */
-data class Item(val model: Model, val kept: Kept?, val turned: Turned, val pose: Pose) {
+data class Item(val model: Model, val kept: Kept?, val turned: Turned, val pose: Pose, val marks: Marks? = null) {
     val size get() = DoubleArray(3) { (turned.high[it] - turned.low[it]) * pose.percent / 100 }
 }
 
@@ -23,10 +23,10 @@ class Plate private constructor(val items: List<Item>, val spots: List<List<Spot
     /** The order to print in, one after another: what shares a nozzle together, and the tallest last, so nothing has to pass over it. */
     fun order(tools: List<Int>): List<Int> { val top = items.indices.maxBy { items[it].size[2] }; return items.indices.sortedWith(compareBy({ tools[it] == tools[top] }, { tools[it] }, { it == top }, { it })) }
 
-    /** For the engine: every item is an object of its own, printed with its nozzle of [tools], counted from 0. */
-    fun write(to: File, tools: List<Int>) = Make.write(to, (if (apart == null) items.indices.toList() else order(tools)).map { i -> val x = items[i]
+    /** For the engine: every item is an object of its own, printed with its nozzle of [tools], counted from 0. [marks] are what is painted on each. */
+    fun write(to: File, tools: List<Int>, marks: List<Marks?> = emptyList()) = Make.write(to, (if (apart == null) items.indices.toList() else order(tools)).map { i -> val x = items[i]
         val make = x.model.mesh.make?.takeIf { it.cuts }
-        Make.Put(thing(i), make?.pieces ?: listOf(Piece(Role.Solid, 1, x.model.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(x.model.mesh.triangles * 3) { it }, null, Piece.HERE)), x.turned, x.pose.percent / 100, spots[i]) { tools[i] }
+        Make.Put(thing(i), make?.pieces ?: listOf(Piece(Role.Solid, 1, x.model.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(x.model.mesh.triangles * 3) { it }, null, Piece.HERE)), x.turned, x.pose.percent / 100, spots[i], marks.getOrNull(i)) { tools[i] }
     })
 
     /** Every copy of every item with its outline, for a group whose lower corner is at [at]. */

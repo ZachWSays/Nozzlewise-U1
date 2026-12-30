@@ -26,6 +26,12 @@ data class Eye(val yaw: Double, val pitch: Double, val far: Double, val x: Doubl
         return copy(far = (far / zoom).coerceIn(15.0, 1500.0), x = (x - (right[0] * dx - up[0] * dy) * s).coerceIn(-600.0, 600.0), y = (y - (right[1] * dx - up[1] * dy) * s).coerceIn(-600.0, 600.0), z = (z + up[2] * dy * s).coerceIn(-100.0, 500.0))
     }
 
+    /** Two fingers that turn the view instead of sliding it. What is between them stays there while they zoom. */
+    fun spin(zoom: Double, dx: Double, dy: Double, cx: Double, cy: Double, wide: Int, high: Int) = zoom(zoom, cx, cy, wide, high).orbit(dx, dy)
+    fun zoom(zoom: Double, cx: Double, cy: Double, wide: Int, high: Int): Eye { val by = ((far / zoom).coerceIn(15.0, 1500.0)).let { far / it }; return pinch(by, (cx - wide / 2.0) * (1 - by) / by, (cy - high / 2.0) * (1 - by) / by, high) }
+    /** How many pixels a millimetre takes at this distance from the eye, straight ahead. */
+    fun pixels(away: Double, high: Int) = high / (2 * TAN * max(away, 0.1))
+
     /** What turns printer coordinates into places on the screen, column by column as OpenGL wants it. */
     fun matrix(aspect: Double): FloatArray {
         val near = max(1.0, far * 0.04); val end = far + 1500
@@ -72,21 +78,28 @@ fun Turned.matrix(percent: Double, at: Spot): FloatArray {
 
 /** The face of the model under a line of sight, as the way it points on the bed, or null. */
 fun Mesh.face(t: Turned, percent: Double, spots: List<Spot>, o: DoubleArray, d: DoubleArray): DoubleArray? = faceAt(t, percent, spots, o, d)?.second
+/** A line of sight in the model file's own coordinates, for the copy at [at]. One step along it is as far as before. */
+fun Turned.sight(percent: Double, at: Spot, o: DoubleArray, d: DoubleArray): Pair<DoubleArray, DoubleArray> {
+    val k = percent / 100; val m = turn.m; fun back(v: DoubleArray) = DoubleArray(3) { m[it] * v[0] + m[3 + it] * v[1] + m[6 + it] * v[2] }
+    return back(doubleArrayOf((o[0] - at.x) / k + low[0], (o[1] - at.y) / k + low[1], o[2] / k + low[2])) to back(DoubleArray(3) { d[it] / k })
+}
 /** The same, with which triangle it is. */
 fun Mesh.faceAt(t: Turned, percent: Double, spots: List<Spot>, o: DoubleArray, d: DoubleArray): Pair<Int, DoubleArray>? {
-    val k = percent / 100; val m = t.turn.m
-    fun back(v: DoubleArray) = DoubleArray(3) { m[it] * v[0] + m[3 + it] * v[1] + m[6 + it] * v[2] }
-    val (triangle, _) = spots.mapNotNull { s -> hit(back(doubleArrayOf((o[0] - s.x) / k + t.low[0], (o[1] - s.y) / k + t.low[1], o[2] / k + t.low[2])), back(d)) }.minByOrNull { it.second } ?: return null
+    val (triangle, _) = spots.mapNotNull { s -> t.sight(percent, s, o, d).let { (a, b) -> hit(a, b) } }.minByOrNull { it.second } ?: return null
     val n = facing(FloatArray(9) { xyz.get(9 * triangle + it) }); if (n.all { it == 0f }) return null
     val w = doubleArrayOf(t.turn.x(n[0].toDouble(), n[1].toDouble(), n[2].toDouble()), t.turn.y(n[0].toDouble(), n[1].toDouble(), n[2].toDouble()), t.turn.z(n[0].toDouble(), n[1].toDouble(), n[2].toDouble()))
     return triangle to if (w[0] * d[0] + w[1] * d[1] + w[2] * d[2] > 0) DoubleArray(3) { -w[it] } else w // some files have their triangles inside out
 }
 
+/** Something painted on a model, drawn over it at each of its [copies]. */
+class Coat(val look: Drawn, val copies: List<FloatArray>)
+
 /**
  * Everything in one picture. Colours are 0xRRGGBB. [tints] are those of the model's filaments, or none to draw it all in [body]. With [spools], by nozzle,
  * the layers are in the colours they print in. [tower] is the room kept for the tower, drawn in [ground] with an edge in [edge].
+ * [coats] are what is painted on the model for its supports, in the colours [dyes].
  */
-class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate)
+class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList())
 
 object Shaders {
     const val MODEL = """#version 300 es
@@ -208,12 +221,14 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
     @Volatile var scene: Scene? = null
     private var model = 0; private var flat = 0; private var line = 0
     private var bar = 0; private var body = 0; private var bodyOf: java.nio.FloatBuffer? = null; private var tones = 0
+    /** What is painted, with its places and its tones in the graphics memory. */
+    private var coats = HashMap<Drawn, Pair<Int, Int>>()
     private var plate = 0; private var plateOf: Bed? = null; private var gridPoints = 0
     private var lines = IntArray(0); private var linesOf: Toolpath? = null
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // A new surface has lost everything that was put in the graphics memory.
-        bodyOf = null; plateOf = null; linesOf = null; lines = IntArray(0); body = 0; tones = 0; plate = 0; dead = false
+        bodyOf = null; plateOf = null; linesOf = null; coats.clear(); lines = IntArray(0); body = 0; tones = 0; plate = 0; dead = false
         guard {
             model = program(Shaders.MODEL, Shaders.FACET); flat = program(Shaders.MODEL, Shaders.FLAT); line = program(Shaders.LINE, Shaders.PLAIN)
             bar = buffer(floats(Shaders.BAR))
@@ -251,7 +266,7 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
             val look = if (s.tints.isEmpty()) null else m.make?.drawn; val xyz = look?.xyz ?: m.xyz
             if (bodyOf !== xyz) {
                 drop(body); drop(tones); body = 0; tones = 0; bodyOf = null; body = buffer(xyz, xyz.capacity() * 4)
-                if (look != null) tones = java.nio.ByteBuffer.allocateDirect(look.tone.size * 3).let { b -> for (v in look.tone) { b.put(v); b.put(v); b.put(v) }; b.rewind(); buffer(b, b.capacity()) }
+                if (look != null) tones = tones(look)
                 bodyOf = xyz
             }
             GLES30.glUseProgram(model); set(model, "uEye", eye); GLES30.glUniform3fv(at(model, "uBack"), 1, back, 0); (s.tints.takeIf { look != null }?.map(Shaders::lit) ?: listOf(s.body)).take(32).flatMap { Shaders.rgb(it).toList() }.toFloatArray().let { GLES30.glUniform3fv(at(model, "uTints"), it.size / 3, it, 0) }
@@ -259,6 +274,18 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
             if (tones != 0) { GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, tones); GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 1, GLES30.GL_UNSIGNED_BYTE, false, 0, 0) } else GLES30.glVertexAttrib1f(1, 0f)
             for (p in s.copies) { set(model, "uPlace", p); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, xyz.capacity() / 3) }
             GLES30.glDisableVertexAttribArray(1)
+        }
+        coats.keys.filter { k -> s.coats.none { it.look === k } }.forEach { k -> coats.remove(k)?.let { (a, b) -> drop(a); drop(b) } }
+        if (s.coats.isNotEmpty() && model != 0) {
+            // It lies in the model's own surface, so it is drawn a touch nearer, and brighter, as it is mostly underneath.
+            GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL); GLES30.glPolygonOffset(-1f, -2f)
+            GLES30.glUseProgram(model); set(model, "uEye", eye); GLES30.glUniform3fv(at(model, "uBack"), 1, back, 0); s.dyes.flatMap { Shaders.rgb(it).map { v -> v * 1.4f } }.toFloatArray().let { GLES30.glUniform3fv(at(model, "uTints"), it.size / 3, it, 0) }
+            for (c in s.coats) {
+                val (xyz, tone) = coats.getOrPut(c.look) { buffer(c.look.xyz) to tones(c.look) }; points(xyz)
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, tone); GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 1, GLES30.GL_UNSIGNED_BYTE, false, 0, 0)
+                for (p in c.copies) { set(model, "uPlace", p); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, c.look.tone.size * 3) }
+            }
+            GLES30.glDisableVertexAttribArray(1); GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
         }
         s.path?.let { p ->
             if (linesOf !== p) { lines.forEach(::drop); lines = IntArray(0); linesOf = null; lines = IntArray(p.chunks.size) { buffer(p.chunks[it], p.chunks[it].capacity()) }; linesOf = p }
@@ -280,6 +307,9 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
             GLES30.glVertexAttribDivisor(1, 0); GLES30.glVertexAttribDivisor(2, 0); GLES30.glDisableVertexAttribArray(1); GLES30.glDisableVertexAttribArray(2)
         }
     }
+
+    /** One for each corner. */
+    private fun tones(d: Drawn) = java.nio.ByteBuffer.allocateDirect(d.tone.size * 3).let { b -> for (v in d.tone) { b.put(v); b.put(v); b.put(v) }; b.rewind(); buffer(b, b.capacity()) }
 
     private companion object {
         val STILL = FloatArray(16) { if (it % 5 == 0) 1f else 0f }

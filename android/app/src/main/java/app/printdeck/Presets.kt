@@ -260,26 +260,31 @@ class PresetResolver(private val engine: EngineSettings, private val builtIn: (S
 /**
  * What the owner wants for supports with this model. Null means "as the process says", and a profile stays exactly as it was
  * until something here differs from it. [base] and [face] are the nozzles, from 0, for the supports and for their layers that touch the model;
- * null prints them with what the model is printed with.
+ * null prints them with what the model is printed with. [only] leaves out all but what is painted, see [Marks], and [bore] is how holes that get
+ * narrower further up are closed, by Orca's own name.
  */
-data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedOnly: Boolean? = null, val angle: Int? = null, val base: Int? = null, val face: Int? = null) {
+data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedOnly: Boolean? = null, val angle: Int? = null, val base: Int? = null, val face: Int? = null, val only: Boolean = false, val bore: String? = null) {
     /** With the process's own values filled in. */
-    fun with(p: JSONObject): Supports = Supports(on ?: (p.optString("enable_support") == "1"), tree ?: p.optString("support_type").startsWith("tree"), bedOnly ?: (p.optString("support_on_build_plate_only") == "1"), angle ?: p.optString("support_threshold_angle").toDoubleOrNull()?.toInt() ?: 30, base, face)
+    fun with(p: JSONObject): Supports = Supports(on ?: (p.optString("enable_support") == "1"), tree ?: p.optString("support_type").startsWith("tree"), bedOnly ?: (p.optString("support_on_build_plate_only") == "1"), angle ?: p.optString("support_threshold_angle").toDoubleOrNull()?.toInt() ?: 30, base, face, only, bore ?: p.optString(BORE).ifEmpty { "none" })
+    /** Where nothing is painted to be supported, "only what is painted" would leave out everything. */
+    fun on(marks: List<Marks?>) = if (only && marks.none { it?.wanted == true }) copy(only = false) else this
     /** The nozzles that print supports, on a printer with [count] of them. */
     fun nozzles(p: JSONObject, count: Int) = if (with(p).on == true && count > 1) setOfNotNull(base, face).filter { it < count }.toSet() else emptySet()
     fun into(p: JSONObject): JSONObject {
-        val o = JSONObject(p.toString()); val all = with(p)
+        val o = JSONObject(p.toString()); val all = with(p); bore?.let { o.put(BORE, it) }
         if (all.on != true) return o.put("enable_support", "0")
         o.put("enable_support", "1").put("support_on_build_plate_only", if (all.bedOnly == true) "1" else "0").put("support_threshold_angle", "${all.angle}")
         // 0 is whatever is being printed with, not the nozzle a process may name.
         val count = p.optJSONArray("nozzle_diameter")?.length() ?: 1; fun of(n: Int?) = if (n != null && count > 1 && n < count) "${n + 1}" else "0"
         o.put("support_filament", of(base)).put("support_interface_filament", of(face))
-        val type = if (all.tree == true) "tree(auto)" else "normal(auto)"
-        // "Manual" only supports what was painted in the slicer, and an STL has nothing painted. A style belongs to its own type.
+        val type = (if (all.tree == true) "tree" else "normal") + if (only) "(manual)" else "(auto)"
+        // A style belongs to its own type.
         if (p.optString("support_type") != type) { if (p.optString("support_type").startsWith("tree") != all.tree) o.put("support_style", "default"); o.put("support_type", type) }
         return o
     }
     companion object {
+        private const val BORE = "counterbore_hole_bridging"
+        val bores = listOf("none" to "Leave it as it is", "partiallybridge" to "Partly bridged", "sacrificiallayer" to "Sacrificial layer")
         /** The nozzles that this profile prints supports with, besides those of the model. */
         fun named(p: JSONObject) = if (p.optString("enable_support") != "1") emptySet() else listOf("support_filament", "support_interface_filament").mapNotNull { p.optString(it).toIntOrNull()?.minus(1)?.takeIf { n -> n >= 0 && n < (p.optJSONArray("nozzle_diameter")?.length() ?: 1) } }.toSet()
         private val PETG = setOf("PETG", "PCTG", "PET")

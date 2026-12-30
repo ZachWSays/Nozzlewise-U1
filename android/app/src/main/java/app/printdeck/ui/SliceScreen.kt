@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -114,6 +116,10 @@ import app.printdeck.TowerWish
 import app.printdeck.Copy
 import app.printdeck.Turn
 import app.printdeck.Inside
+import app.printdeck.Coat
+import app.printdeck.Marks
+import app.printdeck.Spot
+import app.printdeck.matrix
 import app.printdeck.Apart
 import app.printdeck.Item
 import app.printdeck.Kept
@@ -182,6 +188,21 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val plate = laid.first.takeIf { full }
     val own = remember(turned, pose, bed) { turned?.let { t -> bed?.let { Placed.of(t, if (full) pose.copy(copies = 1, x = 0.0, y = 0.0) else pose, it) } } }
     val placed = if (!full) own else remember(plate, pose.x, pose.y, bed) { plate?.let { p -> bed?.let { Placed.of(p.turned, Pose(x = pose.x, y = pose.y), it) } } }
+
+    // What is painted for supports. It is shown while there are supports, and painting goes on one model at a time.
+    val marks by slicer.marks.collectAsStateWithLifecycle(); var painting by rememberSaveable { mutableStateOf(false) }
+    val held = remember(supports, ready) { ready?.flat?.json?.let { supports.with(it).on == true } == true }
+    LaunchedEffect(model, held, working) { if (model == null || working || ready != null && !held) painting = false }
+    val easel = if (painting && own != null) turned?.takeIf { it.turn === pose.turn }?.let { t -> remember(t, bed, pose.percent) { Placed.of(t, pose.copy(copies = 1, x = 0.0, y = 0.0), bed!!) } } else null
+    val painter = easel?.let { at -> val m = model!!; remember(m, at) { Painter(m.mesh, turned!!, pose.percent, at.spots[0], slicer.marks.value) { if (slicer.model.value === m) slicer.mark(it) } } }
+    if (painter != null) DisposableEffect(painter) { onDispose { painter.close() } }
+    BackHandler(painter != null) { painting = false }
+    val coats by produceState(emptyList<Coat>(), marks, rest, placed, plate, held, painting) {
+        val p = placed; val t = turned; val all = slicer.items()
+        value = if (!held || painting || p == null || t == null || all == null || all.all { it.marks == null }) emptyList() else withContext(Dispatchers.Default) { try {
+            all.flatMapIndexed { i, x -> val spots = if (!full) p.spots else plate?.spots?.getOrNull(i)?.map { Spot(it.x + p.spots[0].x, it.y + p.spots[0].y) }.orEmpty(); x.marks?.drawn(x.model.mesh)?.let { d -> listOf(Coat(d, spots.map { x.turned.matrix(x.pose.percent, it) })) }.orEmpty() }
+        } catch (e: OutOfMemoryError) { emptyList() } }
+    }
 
     var holding by rememberSaveable { mutableStateOf(false) }
     var finger by rememberSaveable { mutableStateOf(Finger.Look) }
@@ -303,9 +324,10 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     if (choosing) HaulDialog({ choosing = false }) { choosing = false }
 
     Scaffold(
-        containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snack) }, bottomBar = tabs,
+        containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snack) }, bottomBar = { if (painter == null) tabs() },
         topBar = {
             TopAppBar({ Text(model?.name?.substringBeforeLast('.') ?: "Slice", style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }, actions = {
+                if (painter != null) return@TopAppBar
                 if (model != null && recent.isNotEmpty()) IconButton({ shelf = true }, enabled = !working && !opening) { Icon(Icons.Outlined.History, "Recent models") }
                 if (model != null) IconButton({ pick.launch(arrayOf("*/*")) }, enabled = !working && !opening) { Icon(Icons.Outlined.FolderOpen, "Choose another model") }
             }, colors = barColors())
@@ -313,7 +335,8 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     ) { pad ->
         val m = model; val c = choice
         val picture: @Composable (Modifier) -> Unit = { mod ->
-            if (m != null && bed != null) View3d(bed, if (full) plate?.mesh else m.mesh, if (full) plate?.turned else turned, placed, if (full) 100.0 else pose.percent, shown, layer, if (shown != null || working) Finger.Look else finger, mod, tints, if (plan != null) null else whole?.colour(spoolTints::get) ?: loaded?.color, if (mixing && byNozzle) spoolTints else emptyList(), tower?.room?.takeIf { shown == null }, tower?.trouble != null, { x, y -> if (!working) slicer.block(wish.copy(x = x, y = y)) }, { x, y -> if (!working) slicer.change { it.copy(x = x, y = y) } }) { o, d ->
+            if (m != null && bed != null && painter != null) View3d(bed, m.mesh, turned, easel, pose.percent, null, 0, Finger.Look, mod, plain = 0xBDB5CC, painter = painter, move = { _, _ -> }, tap = { _, _ -> })
+            else if (m != null && bed != null) View3d(bed, if (full) plate?.mesh else m.mesh, if (full) plate?.turned else turned, placed, if (full) 100.0 else pose.percent, shown, layer, if (shown != null || working) Finger.Look else finger, mod, tints, if (plan != null) null else whole?.colour(spoolTints::get) ?: loaded?.color, if (mixing && byNozzle) spoolTints else emptyList(), tower?.room?.takeIf { shown == null }, tower?.trouble != null, { x, y -> if (!working) slicer.block(wish.copy(x = x, y = y)) }, coats, null, { x, y -> if (!working) slicer.change { it.copy(x = x, y = y) } }) { o, d ->
                 val t = turned; val p = placed
                 if (full) { if (plate != null && p != null && !working) scope.launch {
                     val (hit, n) = withContext(Dispatchers.Default) { plate.mesh.faceAt(plate.turned, 100.0, p.spots, o, d) } ?: return@launch
@@ -359,7 +382,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                     if (m != null && !full && nozzles == 1 && wants.size > 1) Panel { PanelTitle("Colours"); Quiet("This model has ${wants.size} colours. This printer has one nozzle, so it's printed in one.") }
                     if (m != null && several && c != null) ColoursPanel(make!!, plan, spools, if (spools == null) "The app doesn't know yet what's loaded in the ${real?.printer?.name ?: "printer"}. " + (if (real == null && possible.size > 1) "Choose the printer at \"Send to\" below." else "Turn it on, then press Sync below. You can also choose the filaments yourself.") else if (real?.fresh() == false) "As last seen in the ${real.printer.name}. It isn't connected now." else null, nozzles, brands, materials, !working, plate?.items?.map { it.model.name.substringBeforeLast('.') }, byPart, { slicer.colour(chosen.copy(one = it)) },
                         pots, { suggestion(make.colour(it).takeIf { !full }) }, { f, x -> if (x == null) mixingFor = f else mix(f, x) }, { f, n -> slicer.colour(chosen.copy(nozzles = plan!!.nozzles + (f to n), mixes = chosen.mixes - f)) }) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
-                    ready?.flat?.takeIf { m != null }?.let { Box(Modifier.bringIntoViewRequester(toSupports)) { SupportsPanel(supports, it.json, !working, holding, { holding = it }, slicer::support) {
+                    ready?.flat?.takeIf { m != null }?.let { Box(Modifier.bringIntoViewRequester(toSupports)) { SupportsPanel(supports, it.json, !working, holding, { holding = it }, slicer::support, marks, rest.any { it.marks != null }, if (full) m?.name?.substringBeforeLast('.') else null, { painting = true }) {
                         if (nozzles > 1 && byPart && full) Quiet("Supports of another material need the models printed layer by layer.")
                         else if (nozzles > 1 && c != null) SupportMaterials(supports, it.json, (plan?.model ?: whole?.nozzles ?: setOf(nozzle ?: 0)), now?.flat?.json, spools, nozzles, team, brands, materials, !working, slicer::support) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
                     } } }
@@ -455,8 +478,12 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
             }
         }
         BoxWithConstraints(Modifier.fillMaxSize().padding(pad)) {
-            val high = maxHeight * 0.45f
-            if (m == null || bed == null) controls(Modifier.fillMaxSize())
+            val high = maxHeight * 0.45f; val most = maxHeight * 0.6f
+            if (painter != null) {
+                val tools: @Composable (Modifier) -> Unit = { mod -> PaintPanel(painter, mod, "One finger paints. Two turn the view and zoom, and so does one beside the model.") { painting = false } }
+                if (maxWidth > maxHeight) Row { picture(Modifier.weight(1f).fillMaxHeight()); tools(Modifier.width(400.dp).fillMaxHeight()) }
+                else Column { picture(Modifier.fillMaxWidth().weight(1f)); tools(Modifier.fillMaxWidth().heightIn(max = most)) }
+            } else if (m == null || bed == null) controls(Modifier.fillMaxSize())
             else if (maxWidth > maxHeight) Row { picture(Modifier.weight(1f).fillMaxHeight()); controls(Modifier.width(400.dp).fillMaxHeight()) }
             else Column { picture(Modifier.fillMaxWidth().height(high)); controls(Modifier.weight(1f)) }
         }
@@ -649,22 +676,36 @@ private fun InsidePanel(s: Inside, profile: JSONObject, enabled: Boolean, set: (
 }
 
 @Composable
-private fun SupportsPanel(s: Supports, profile: JSONObject, enabled: Boolean, open: Boolean, fold: (Boolean) -> Unit, set: (Supports) -> Unit, more: @Composable () -> Unit = {}) {
-    val now = s.with(profile); val on = now.on == true
-    FoldPanel("Supports", if (!on) "None" else (if (now.tree == true) "Tree" else "Normal") + if (now.bedOnly == true) ", only from the bed" else "", open, fold) {
+private fun SupportsPanel(s: Supports, profile: JSONObject, enabled: Boolean, open: Boolean, fold: (Boolean) -> Unit, set: (Supports) -> Unit, marks: Marks? = null, others: Boolean = false, name: String? = null, paint: () -> Unit = {}, more: @Composable () -> Unit = {}) {
+    val now = s.with(profile); val on = now.on == true; val painted = marks != null || others; val bore = now.bore!!; val bores = Supports.bores.let { l -> if (l.any { it.first == bore }) l else l + (bore to bore) }
+    FoldPanel("Supports", (if (!on) "None" else (if (now.tree == true) "Tree" else "Normal") + (if (now.bedOnly == true) ", only from the bed" else "") + if (painted) ", painted" else "") + if (bore == "none") "" else ". Counterbore holes: ${bores.first { it.first == bore }.second.lowercase()}", open, fold) {
+    val holes = @Composable {
+        HorizontalDivider()
+        Text("Counterbore holes")
+        Choose("Step inside", bores.first { it.first == bore }.second, bores.map { it.second }, enabled) { w -> set(s.copy(bore = bores.first { it.second == w }.first)) }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            Quiet(when (bore) { "sacrificiallayer" -> "One thin layer closes the hole where it gets narrower, so no supports are needed in it. Push or drill it out after printing."; "partiallybridge" -> "The step inside the hole is bridged bit by bit, without supports. The hole stays open."; else -> "Screw holes that are wider at the bottom, where the head goes in. The step inside prints on nothing." }, Modifier.weight(1f))
+            BorePicture(bore, Modifier.size(72.dp, 48.dp))
+        }
+        if (on && bore != "none" && !(s.only && painted)) Quiet("Automatic supports can still stand inside the hole. To keep them out, paint where you want supports and choose \"Only where painted\".")
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(!on, { set(s.copy(on = false)) }, { Text("None") }, enabled = enabled)
         FilterChip(on && now.tree == false, { set(s.copy(on = true, tree = false)) }, { Text("Normal") }, enabled = enabled)
         FilterChip(on && now.tree == true, { set(s.copy(on = true, tree = true)) }, { Text("Tree") }, enabled = enabled)
     }
-    if (!on) { Quiet("For parts that hang over nothing. Tree uses less filament and comes off more easily; Normal holds up wide, flat parts better."); return@FoldPanel }
+    if (!on) { Quiet("For parts that hang over nothing. Tree uses less filament and comes off more easily; Normal holds up wide, flat parts better."); holes(); return@FoldPanel }
     val places = listOf("Bed and model", "Only the bed")
     Choose("Standing on", places[if (now.bedOnly == true) 1 else 0], places, enabled) { set(s.copy(bedOnly = it == places[1])) }
     fun name(a: Int) = if (a == 0) "Automatic" else "Below $a°"
     val angles = (listOf(20, 30, 40, 50, 60) + now.angle!!).distinct().sorted()
     Choose("Overhangs", name(now.angle), angles.map(::name), enabled) { n -> set(s.copy(angle = angles.first { name(it) == n })) }
     Quiet("0° is flat and 90° is upright. A higher number supports more of the model.")
-    more()
+    if (painted) { val which = listOf("Automatic and painted", "Only where painted"); Choose("Where", which[if (s.only) 1 else 0], which, enabled) { set(s.copy(only = it == which[1])) } }
+    if (s.only && painted && marks?.wanted != true && !others) Quiet("Nothing is painted to be supported yet, so the automatic ones are still used.")
+    Secondary((if (marks == null) "Paint supports" else "Change the painting") + (name?.let { " on $it" } ?: ""), Modifier.fillMaxWidth(), enabled, onClick = paint)
+    if (marks == null) Quiet("Paint on the model where supports should go, or where they mustn't.")
+    more(); holes()
     }
 }
 

@@ -113,7 +113,10 @@ class PresetsTest {
     @Test fun `supports change only what was chosen`() {
         val o = resolver.flatten(bundle, "Fast", "Spool").json
         fun JSONObject.support() = keys().asSequence().filter { "support" in it }.associateWith { get(it).toString() }
-        assertEquals("nothing chosen", o.toString(), Supports().into(o).toString()); assertEquals(Supports(false, false, false, 30), Supports().with(o))
+        assertEquals("nothing chosen", o.toString(), Supports().into(o).toString()); assertEquals(Supports(false, false, false, 30, bore = "none"), Supports().with(o))
+        // Counterbore holes have nothing to do with supports being on.
+        Supports(bore = "sacrificiallayer").into(o).let { assertEquals("sacrificiallayer", it.getString("counterbore_hole_bridging")); assertEquals("0", it.getString("enable_support")) }
+        for (tree in listOf(true, false)) assertEquals(if (tree) "tree(manual)" else "normal(manual)", Supports(on = true, tree = tree, only = true).into(o).getString("support_type"))
         val tree = Supports(on = true, tree = true, bedOnly = true, angle = 45).into(o)
         assertEquals("1", tree.getString("enable_support")); assertEquals("tree(auto)", tree.getString("support_type")); assertEquals("1", tree.getString("support_on_build_plate_only")); assertEquals("45", tree.getString("support_threshold_angle"))
         assertEquals("0", o.getString("enable_support"))
