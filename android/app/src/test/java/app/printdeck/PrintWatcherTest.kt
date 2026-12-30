@@ -25,6 +25,24 @@ class PrintWatcherTest {
         assertTrue(w.onReading(snap(Phase.Complete), 6).isEmpty())
     }
 
+    /** Seen on a real U1: "third layer done" and "5 of 5" while it tuned the flow of the first of four nozzles. */
+    @Test fun `tuning the flow is no layer`() {
+        val meta = Meta("a.gcode", 480.0, 5, 0, 100_000, 0.2, 0.2, 1.0)
+        fun at(z: Double, pos: Int, layer: String, total: String = "5", action: String = "0") = Snapshot.parse(JSONObject("""{"webhooks":{"state":"ready"},"print_stats":{"state":"printing","filename":"a.gcode","print_duration":90,"total_duration":300,"info":{"total_layer":$total,"current_layer":$layer}},
+            "virtual_sdcard":{"file_position":$pos},"gcode_move":{"gcode_position":[1,2,$z,0]},"machine_state_manager":{"main_state":1,"action_code":$action}}"""), meta)
+        val w = PrintWatcher(); w.onReading(snap(Phase.Idle, ""), 0); var now = 0L; val all = ArrayList<Kind>()
+        fun see(s: Snapshot) { repeat(3) { now += 20_000; all += kinds(w.onReading(s, now)) } }
+        for (n in 0..3) at(40.0, 4_000 + n, "0", action = "${320 + n}").let { assertEquals(0, it.layer); see(it) }
+        // Between two nozzles, and from a file that says nothing about layers.
+        at(40.0, 4_010, "0").let { assertEquals(0, it.layer); see(it) }
+        at(40.0, 4_020, "null", "null", "321").let { assertEquals(0, it.layer); see(it) }; at(40.0, 4_020, "null", "null").let { assertEquals(0, it.layer); see(it) }
+        assertEquals(0, at(0.8, 4_020, "null", "null", "\"EXTRUDER1_FLOW_CALIBRATING\"").layer)
+        assertEquals(listOf(Kind.Started), all)
+        // The real layers still count, and so does the height where a file has no number, or only ever 0.
+        see(at(0.2, 9_000, "1")); see(at(0.6, 50_000, "3")); assertEquals(listOf(Kind.Started), all); see(at(0.8, 70_000, "4")); assertEquals(listOf(Kind.Started, Kind.ThirdLayer), all)
+        assertEquals(3, at(0.6, 50_000, "null", "null").layer); assertEquals(3, at(0.6, 50_000, "0").layer); assertEquals(1, at(0.2, 4_500, "null", "null").layer); assertEquals(2, at(0.4, 30_000, "null", "null", "133").layer)
+    }
+
     @Test fun `opening the app mid-print is silent`() {
         val w = PrintWatcher()
         assertTrue(w.onReading(snap(Phase.Printing, layer = 1), 0).isEmpty())

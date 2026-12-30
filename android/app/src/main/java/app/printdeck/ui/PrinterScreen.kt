@@ -308,7 +308,7 @@ private fun Job(s: PrinterState, n: Snapshot) = Panel {
     } }
     if (narrow) { GrowingPrint(thumb, n.progress.toFloat(), Modifier.width(120.dp).align(Alignment.CenterHorizontally)); words(Modifier) }
     else Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) { GrowingPrint(thumb, n.progress.toFloat(), Modifier.width(132.dp)); words(Modifier.weight(1f)) }
-    val facts = listOfNotNull(n.remaining?.let { "Left" to PrintWatcher.duration(it) }, n.remaining?.takeIf { n.phase == Phase.Printing }?.let { "Done at" to Notifier.finishTime(it) }, if (!n.busy) "Took" to PrintWatcher.duration(n.totalSeconds) else null, if (n.layers > 0 && n.busy) "Layer" to "${n.layer} of ${n.layers}" else null)
+    val facts = listOfNotNull(n.remaining?.let { "Left" to PrintWatcher.duration(it) }, n.remaining?.takeIf { n.phase == Phase.Printing }?.let { "Done at" to Notifier.finishTime(it) }, if (!n.busy) "Took" to PrintWatcher.duration(n.totalSeconds) else null, if (n.layers > 0 && n.layer > 0 && n.busy) "Layer" to "${n.layer} of ${n.layers}" else null)
     if (narrow) facts.forEach { (k, v) -> Fact(k, v, Modifier) } else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) { facts.forEach { (k, v) -> Fact(k, v, Modifier.weight(1f)) } }
 }
 

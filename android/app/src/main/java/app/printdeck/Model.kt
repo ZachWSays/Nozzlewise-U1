@@ -294,8 +294,12 @@ data class Snapshot(
             val pos = (gm.optJSONArray("gcode_position") ?: th.optJSONArray("position")).doubles()
             val info = ps.optJSONObject("info") ?: JSONObject()
             val layers = info.num("total_layer").toInt().takeIf { it > 0 } ?: m?.layers ?: 0
+            // Layer 0 is a file saying that no layer has begun, as before the U1 levels and tunes. Later on it only means that the file never counts.
+            val waiting = info.num("total_layer") > 0 && !info.isNull("current_layer") && info.num("current_layer") < 1 && progress < 0.1
+            // Without a number the nozzle's height tells, but not while it does something else, high above the bed.
+            val away = busyElsewhere(s.optJSONObject("machine_state_manager")) || m != null && m.height > 0 && pos.size > 2 && pos[2] > m.height + 2 && progress < 0.5
             val layer = info.num("current_layer").toInt().takeIf { it > 0 }
-                ?: if (m != null && m.layerHeight > 0 && dur > 0 && pos.size > 2 && layers > 0)
+                ?: if (!waiting && !away && m != null && m.layerHeight > 0 && dur > 0 && pos.size > 2 && layers > 0)
                     (Math.ceil((pos[2] - m.firstLayerHeight) / m.layerHeight - 1e-6).toInt() + 1).coerceIn(0, layers) else 0
 
             val heaters = s.keys().asSequence().filter { k -> k == "heater_bed" || k.startsWith("extruder") && !k.contains(' ') || k.startsWith("heater_generic ") }
@@ -360,6 +364,12 @@ data class Snapshot(
             return listOfNotNull(dragon) + all.filter { it.str("message").isNotBlank() && it.optInt("level", 2) >= 2 }
                 .map { Fault("${it.optInt("id")}-${it.optInt("index")}-${it.optInt("code")}", explain(it.optInt("id"), it.optInt("code"), it.str("message"))) }
                 .distinctBy { it.key }
+        }
+
+        /** The U1 homes, levels, cleans a nozzle or tunes its flow, also in the middle of a print (ActionCode in machine_state_manager.py). */
+        private fun busyElsewhere(state: JSONObject?): Boolean {
+            val what = state?.opt("action_code")?.toString()?.substringAfterLast('.') ?: return false
+            return what.toIntOrNull()?.let { it in 1..3 || it >= 192 } ?: listOf("HOMING", "DETECT_PLATE", "PREHEAT", "CALIBRATING", "LEVELING", "PRESCANNING", "CLEAN").any { it in what }
         }
 
         private fun explain(id: Int, code: Int, raw: String) = if (id != 532) raw.replaceFirstChar { it.uppercase() } else when (code) {
