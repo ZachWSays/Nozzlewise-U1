@@ -22,7 +22,7 @@ class MakeTest {
         for (p in listOf("0C8403", "8401", "8405", "8409", "48402", "48406", "4840A")) { var all = 0.0; Paint.split(p, doubleArrayOf(0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 4.0, 0.0)) { t, _ -> all += area(t.toList()) }; assertEquals(p, 8.0, all, 1e-9) }
     }
 
-    @Test fun `each colour gets the nozzle that looks like it`() {
+    @Test fun `each color gets the nozzle that looks like it`() {
         fun s(c: Int?, there: Boolean = true) = Slot("PLA", c, there)
         val u1 = listOf(s(0x101010), s(0xF0F0F0), s(0xD02020), s(0x2040C0))
         assertEquals(listOf(2, 0), ColourMatch.nozzles(listOf(0xFF0000, 0), u1, 4)); assertEquals(listOf(3, 1, 2), ColourMatch.nozzles(listOf(0x0000FF, 0xFFFFFF, null), u1, 4).let { listOf(it[0], it[1], 2) })
@@ -62,9 +62,9 @@ class MakeTest {
 
     /**
      * Runs only here, twice: MADE is a folder for the models below, and PRESETS has the owner's exports (WHICH=Creator for the other printer, BALL=<painted 3MF> for one more model). The first run writes what the engine needs.
-     * Once it has left an "output.gcode" in each folder, the second finishes them as the app does and checks where every colour went.
+     * Once it has left an "output.gcode" in each folder, the second finishes them as the app does and checks where every color went.
      */
-    @Test fun `the engine prints each colour where it belongs`() {
+    @Test fun `the engine prints each color where it belongs`() {
         val dir = File(System.getenv("MADE") ?: return); val which = System.getenv("WHICH") ?: "U1"; val count = if (which == "U1") 4 else 1; fun asset(n: String) = listOf("main", if (BuildConfig.U1) "u1" else "own").map { File("src/$it/assets/slicing/$n") }.first { it.exists() }.readText()
         // READY=<number> takes one of the U1 edition's own printers instead, and HIGH=1,3 has high flow nozzles there.
         val ready = System.getenv("READY")?.let { PresetBundle(org.json.JSONArray(asset("ready.json")).getJSONObject(it.toInt())) }; val high = System.getenv("HIGH")?.let { h -> h.split(',').mapNotNull { it.toIntOrNull() } }

@@ -81,7 +81,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AppearanceLink(open: () -> Unit) = Panel(Modifier.clip(corner()).clickable(onClick = open)) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(Modifier.weight(1f)) { PanelTitle("Appearance"); Quiet("Colours, font, box corners and logo") }
+        Column(Modifier.weight(1f)) { PanelTitle("Appearance"); Quiet("Colors, font, box corners and logo") }
         val c = MaterialTheme.colorScheme
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(c.background, c.onSurface, c.primary).forEach { Box(Modifier.size(22.dp).background(it, CircleShape).border(1.dp, c.outline, CircleShape)) } }
     }
@@ -124,12 +124,12 @@ fun AppearanceScreen(snack: SnackbarHostState, back: () -> Unit) {
                 }
                 PicturePanel(look, snack) { before = it.toJson().toString() }
                 Panel {
-                    PanelTitle("Your own colours")
+                    PanelTitle("Your own colors")
                     ROLES.forEach { r ->
                         val picked = r.get(look)
                         val shown = picked ?: r.now(palette)
                         Column {
-                            Row(Modifier.fillMaxWidth().clip(corner(0.5f)).clickable(onClickLabel = "Change ${r.name.lowercase()} colour") { open = if (open == r.name) "" else r.name }.heightIn(min = 52.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().clip(corner(0.5f)).clickable(onClickLabel = "Change ${r.name.lowercase()} color") { open = if (open == r.name) "" else r.name }.heightIn(min = 52.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
                                 Box(Modifier.size(38.dp).background(rgb(shown), corner(0.5f)).border(1.dp, MaterialTheme.colorScheme.outline, corner(0.5f)))
                                 Column(Modifier.weight(1f)) { Text(r.name, style = MaterialTheme.typography.bodyLarge); Quiet(r.note) }
                                 Text(if (picked == null) "Automatic" else Tint.hex(picked), style = MaterialTheme.typography.labelMedium)
@@ -137,7 +137,7 @@ fun AppearanceScreen(snack: SnackbarHostState, back: () -> Unit) {
                             AnimatedVisibility(open == r.name) { ColorPicker(shown, picked != null, { repo.setLook(r.set(look, null)) }) { c, keep -> repo.setLook(r.set(repo.look.value, c), keep) } }
                         }
                     }
-                    if (palette.shifted.isNotEmpty()) Quiet("Your ${palette.shifted.joinToString(" and ")} colour is hard to see on these backgrounds, so the app adjusts it just enough to read.")
+                    if (palette.shifted.isNotEmpty()) Quiet("Your ${palette.shifted.joinToString(" and ")} color is hard to see on these backgrounds, so the app adjusts it just enough to read.")
                 }
                 Panel {
                     PanelTitle("Font")
@@ -152,7 +152,7 @@ fun AppearanceScreen(snack: SnackbarHostState, back: () -> Unit) {
             }
         }
     }
-    if (reset) Confirm("Go back to the original look?", if (look.picture == null) "This clears your colours, font and corner choices." else "This clears your colours, font and corner choices and removes your background picture.", "Reset", close = { reset = false }) { open = ""; repo.setLook(Look()) }
+    if (reset) Confirm("Go back to the original look?", if (look.picture == null) "This clears your colors, font and corner choices." else "This clears your colors, font and corner choices and removes your background picture.", "Reset", close = { reset = false }) { open = ""; repo.setLook(Look()) }
 }
 
 /** A stand-in printer, so every choice has something real to land on even with nothing printing. */
@@ -230,7 +230,7 @@ fun ColorPicker(color: Int, picked: Boolean, auto: () -> Unit, set: (Int, Boolea
             Slider(h, { h = it; set(mine(), false) }, Modifier.semantics { contentDescription = "Hue" }, valueRange = 0f..359f, onValueChangeFinished = { set(mine(), true) })
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(hex, { x -> hex = x.take(7); Tint.parse(x)?.takeIf { x.removePrefix("#").length == 6 }?.let { set(it, true) } }, Modifier.weight(1f), label = { Text("Colour code") }, singleLine = true, isError = Tint.parse(hex) == null,
+            OutlinedTextField(hex, { x -> hex = x.take(7); Tint.parse(x)?.takeIf { x.removePrefix("#").length == 6 }?.let { set(it, true) } }, Modifier.weight(1f), label = { Text("Color code") }, singleLine = true, isError = Tint.parse(hex) == null,
                 keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, false, KeyboardType.Ascii))
             if (picked) TextButton(auto) { Text("Automatic") }
         }

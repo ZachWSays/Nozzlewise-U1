@@ -78,7 +78,7 @@ class ThreeMf private constructor(private val title: String, private val main: S
     private class Settings { val names = HashMap<Int, String>(); val kinds = HashMap<Pair<Int, Int>, String>(); val plates = ArrayList<Plate>()
         /** The filament each model is set to, and each of its parts that has its own, by model and part. */
         val filament = HashMap<Int, Int>(); val own = HashMap<Pair<Int, Int>, Int>()
-        /** The colours of the filaments, and for each plate whether its maker set a colour change or a pause at some height. */
+        /** The colors of the filaments, and for each plate whether its maker set a color change or a pause at some height. */
         var colours: List<Int?> = emptyList(); val changes = HashSet<Int>(); val pauses = HashSet<Int>() }
 
     private fun shape(path: String?, id: Int) = shapes[path ?: main]?.get(id)
@@ -89,7 +89,7 @@ class ThreeMf private constructor(private val title: String, private val main: S
         val base = title.substringBeforeLast('.'); val there = build.filter { it.printed }
         val nth = HashMap<Int, Int>(); val numbered = build.map { (it.id to (nth.merge(it.id, 1, Int::plus)!! - 1)) to it }
         val plates = settings.plates.map { p -> p to p.models.mapNotNull { m -> numbered.find { it.first == m }?.second?.takeIf { it.printed } } }.filter { it.second.isNotEmpty() }.ifEmpty { listOf(Plate() to there) }
-        fun stops(i: Int) = listOfNotNull("changes colour".takeIf { i + 1 in settings.changes }, "pauses".takeIf { i + 1 in settings.pauses }).joinToString(" and ").ifEmpty { null }
+        fun stops(i: Int) = listOfNotNull("changes color".takeIf { i + 1 in settings.changes }, "pauses".takeIf { i + 1 in settings.pauses }).joinToString(" and ").ifEmpty { null }
         val out = ArrayList<Offer>()
         plates.forEachIndexed { i, (p, items) ->
             val label = p.name.ifBlank { if (plates.size > 1) "Plate ${i + 1}" else "" }
@@ -172,7 +172,7 @@ class ThreeMf private constructor(private val title: String, private val main: S
                 r.shapes.values.forEach { s -> s.parts.forEach { p -> p.path?.let(todo::add) } }; if (path == first) r.build.forEach { i -> i.path?.let(todo::add) }
             }
             val settings = Settings(); files["/Metadata/model_settings.config"]?.let { e -> runCatching { parse(z.getInputStream(e), SettingsReader(settings)) }.onFailure { if (it is OutOfMemoryError) throw it } }
-            // Of all the settings in here, only the colours are for Nozzlewise.
+            // Of all the settings in here, only the colors are for Nozzlewise.
             files["/Metadata/project_settings.config"]?.let { e -> runCatching { settings.colours = org.json.JSONObject(z.getInputStream(e).use { String(it.readNBytesUpTo(8 shl 20)) }).optJSONArray("filament_colour").strings().map { Tint.parse(it.trim().trimStart('#').take(6)) } }.onFailure { if (it is OutOfMemoryError) throw it } }
             files["/Metadata/custom_gcode_per_layer.xml"]?.let { e -> runCatching { var plate = 1; parse(z.getInputStream(e)) { _, tag, a -> if (tag == "plate_info") plate = a.getValue("id")?.toIntOrNull() ?: plate; if (tag == "layer") when (a.getValue("type")) { "0", "2" -> settings.changes += plate; "1" -> settings.pauses += plate } } } }
             return ThreeMf(name, first, shapes, build, settings)

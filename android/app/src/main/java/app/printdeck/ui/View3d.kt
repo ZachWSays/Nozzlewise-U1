@@ -69,7 +69,7 @@ private object Smooth : GLSurfaceView.EGLConfigChooser {
             val n = IntArray(1); val all = arrayOfNulls<EGLConfig>(64)
             if (!egl.eglChooseConfig(display, want, all, all.size, n) || n[0] == 0) continue
             fun size(c: EGLConfig, what: Int) = IntArray(1).also { egl.eglGetConfigAttrib(display, c, what, it) }[0]
-            // The list starts with the deepest colours, which this doesn't need, and may offer more samples than asked for.
+            // The list starts with the deepest colors, which this doesn't need, and may offer more samples than asked for.
             all.take(n[0]).filterNotNull().minByOrNull { size(it, EGL10.EGL_SAMPLES) * 100 + size(it, EGL10.EGL_RED_SIZE) + size(it, EGL10.EGL_ALPHA_SIZE) }?.let { return it }
         }
         throw IllegalArgumentException("no OpenGL ES 3 here")
@@ -89,12 +89,12 @@ interface Hands {
 
 /**
  * The bed with the model on it, or with the finished layers up to [layer] when there is a [path].
- * [hands] move what is under the finger, [tap] gets the line of sight there. [parts], [ring] and the rest are as in [Scene]. The view is fitted anew when [about] changes.
- * [tints], [spools] and [tower] are as in [Scene], and [wrong] when the tower can't stand there. [plain] is the colour of a model printed in one, if the spool's is known.
+ * [hands] move what is under the finger, [tap] gets the line of sight there. [parts], [ring], [knife] and the rest are as in [Scene]. The view is fitted anew when [about] changes.
+ * [tints], [spools] and [tower] are as in [Scene], and [wrong] when the tower can't stand there. [plain] is the color of a model printed in one, if the spool's is known.
  * [coats] are what was painted on it, and with a [painter] fingers paint.
  */
 @Composable
-fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Double, path: Toolpath?, layer: Int, finger: Finger, modifier: Modifier, tints: List<Int> = emptyList(), plain: Int? = null, spools: List<Int> = emptyList(), tower: DoubleArray? = null, wrong: Boolean = false, coats: List<Coat> = emptyList(), painter: Painter? = null, parts: List<Chunk> = emptyList(), ring: FloatArray? = null, hands: Hands? = null, about: Any? = mesh, tap: (DoubleArray, DoubleArray) -> Unit) {
+fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Double, path: Toolpath?, layer: Int, finger: Finger, modifier: Modifier, tints: List<Int> = emptyList(), plain: Int? = null, spools: List<Int> = emptyList(), tower: DoubleArray? = null, wrong: Boolean = false, coats: List<Coat> = emptyList(), painter: Painter? = null, parts: List<Chunk> = emptyList(), ring: FloatArray? = null, hands: Hands? = null, about: Any? = mesh, knife: app.printdeck.Knife? = null, tap: (DoubleArray, DoubleArray) -> Unit) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var eye by remember { mutableStateOf<Eye?>(null) }
     var broken by remember { mutableStateOf(false) }
@@ -121,7 +121,7 @@ fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Dou
     val scene = e?.let {
         Scene(it, bed, mesh.takeIf { path == null && turned != null && placed != null }, if (turned != null && placed != null) placed.spots.map { s -> turned.matrix(percent, s) } else emptyList(), path, layer.coerceIn(0, (path?.layers ?: 1) - 1),
             ink.background.toArgb(), ink.surfaceContainer.toArgb(), ink.outlineVariant.toArgb(), if (bad) ink.error.toArgb() else plain?.let { app.printdeck.Shaders.lit(it) } ?: ink.primary.toArgb(), if (bad) emptyList() else tints, spools, tower, (if (wrong) ink.error else ink.primary).toArgb(), (if (wrong) ink.errorContainer else ink.secondaryContainer).toArgb(),
-            if (path != null || turned == null || placed == null) emptyList() else if (painter != null) painter.look?.let { l -> listOf(Coat(l, placed.spots.map { s -> turned.matrix(percent, s) })) }.orEmpty() else coats, Painter.COLOURS, if (path != null || turned == null || placed == null) emptyList() else parts, ink.error.toArgb(), ring)
+            if (path != null || turned == null || placed == null) emptyList() else if (painter != null) painter.look?.let { l -> listOf(Coat(l, placed.spots.map { s -> turned.matrix(percent, s) })) }.orEmpty() else coats, Painter.COLOURS, if (path != null || turned == null || placed == null) emptyList() else parts, ink.error.toArgb(), ring, knife)
     }
     val context = LocalContext.current
     val drawer = remember { SceneDrawer { Handler(Looper.getMainLooper()).post { broken = true } } }

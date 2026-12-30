@@ -12,7 +12,7 @@ Built with AI, directed and tested by a U1 owner. Not made by or connected with 
 <td width="50%"><img src="docs/screenshots/setup.jpg" alt="Set up in a minute: tap Connect. Remote access is optional"></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/search-to-print.jpg" alt="From model to print on the phone: place it, match the colours, check the layers and send"></td>
+<td width="50%"><img src="docs/screenshots/search-to-print.jpg" alt="From model to print on the phone: place it, match the colors, check the layers and send"></td>
 <td width="50%"><img src="docs/screenshots/download-a-kit.jpg" alt="Print a whole kit at once: tap Choose, then tick the parts for this plate"></td>
 </tr>
 <tr>
@@ -34,7 +34,7 @@ Nozzlewise tells you when there is a new version.
 ## From search to print, on your phone
 
 1. **Search.** The **3Drop** tab opens [three-drop.com](https://three-drop.com), which searches several model sites at once. Download as many files as you like, also as a ZIP. They gather in a list, and you tick which ones go on the plate in the **Slice** tab. Ads and trackers are blocked with [EasyList and EasyPrivacy](https://easylist.to), whose newest lists the app fetches every few days; the shield at the top turns that off and on. Some sites ask you to sign in first. You can also open an STL, 3MF or ZIP from your phone, or share one to Nozzlewise from another app.
-2. **Slice.** Place the model, turn it, change its size or make copies. Choose supports, walls, infill and which nozzle prints each colour, then slice. This happens on the phone itself, with OrcaSlicer's presets for the U1 and all four nozzle sizes. You can also import your own printer from Orca.
+2. **Slice.** Place the model, turn it, change its size or make copies. Choose supports, walls, infill and which nozzle prints each color, then slice. This happens on the phone itself, with OrcaSlicer's presets for the U1 and all four nozzle sizes. You can also import your own printer from Orca.
 3. **Print.** Look through the layers, send the file to the U1 and start it. Nozzlewise first checks that the right filament is loaded.
 
 ## Tips: what to tap and hold
@@ -44,7 +44,7 @@ The same list is in the app under **Settings**, then **Tips**.
 | To do this | Do that |
 |---|---|
 | Open updates, print history, maintenance or settings | **Hold** the printer in the list |
-| Set a toolhead's filament, colour, temperature or nozzle | **Tap** the toolhead |
+| Set a toolhead's filament, color, temperature or nozzle | **Tap** the toolhead |
 | Choose a toolhead's spool from Spoolman | **Tap** the toolhead, then **Spool** (paxx12's firmware, see [Spoolman](#spoolman)) |
 | Calibrate the printer | The **⋮** menu on its page, or **hold** it in the list, then **Calibration** |
 | Load or unload filament | **Tap** the toolhead, then **Load** or **Unload** (not during a print) |
@@ -85,7 +85,7 @@ The same list is in the app under **Settings**, then **Tips**.
 </table>
 
 - Camera, progress, time left, layer and temperatures. The camera also shows on the first screen, and on the printer's page you can make it full screen and zoom in up to five times.
-- The print in 3D, live. Tap **3D print** on the video: what is done shows in your loaded colours, the rest like glass, with all four toolheads and the one at work. Turn it, follow the nozzle, or slide back to earlier layers. It is drawn from the print file, about a second behind the printer, so it can't show a failed print. That's what the camera is for.
+- The print in 3D, live. Tap **3D print** on the video: what is done shows in your loaded colors, the rest like glass, with all four toolheads and the one at work. Turn it, follow the nozzle, or slide back to earlier layers. It is drawn from the print file, about a second behind the printer, so it can't show a failed print. That's what the camera is for.
 - Alerts when a print finishes, pauses or goes wrong, and when maintenance is due. You can also turn on alerts for a print starting, its third layer and a cancelled print.
 - "Goes wrong" covers failed prints, filament running out, faults the U1 reports itself (its own spaghetti detection too), a temperature that drifts off, a print that stops moving, and a printer that stops answering.
 - A camera check on the phone looks for spaghetti every 20 seconds. It misses some failures, so it's only a second pair of eyes. It can pause the print by itself if you turn that on.
@@ -110,7 +110,7 @@ The same list is in the app under **Settings**, then **Tips**.
 - Temperatures, homing and moving, the light and its brightness, and the printer's macros. It asks before it runs a macro.
 - Load and unload each nozzle with the U1's own feeders, when no print is running.
 - All of the U1's own calibrations: bed leveling, flow, vibration, home, motor vibration, toolhead offsets and manual leveling. They are sorted by how much they need you, and the app leads you through the ones that do.
-- Set the filament and colour on each toolhead. Filaments are sorted by brand, with a search: Generic, Snapmaker, Polymaker and more. The choice is saved on the printer, so its screen shows it too. Spools the U1 read by their tag can't be changed.
+- Set the filament and color on each toolhead. Filaments are sorted by brand, with a search: Generic, Snapmaker, Polymaker and more. The choice is saved on the printer, so its screen shows it too. Spools the U1 read by their tag can't be changed.
 - Set each nozzle to standard or high flow, and mark hardened ones.
 - The printer's files, a console for G-code, and its web interface inside the app.
 - Print history with "print again", and maintenance reminders that count printing hours.
@@ -132,27 +132,37 @@ The same list is in the app under **Settings**, then **Tips**.
 <td width="50%"><img src="docs/screenshots/counterbore-holes.jpg" alt="Counterbore holes: a sacrificial layer closes the step inside a screw hole"></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/mix-a-colour.jpg" alt="Mix a colour: open a colour's nozzle list, then slide how much of each spool"></td>
-<td width="50%"><img src="docs/screenshots/mixed-model.jpg" alt="The model in its mixed colour, and the time and filament after slicing"></td>
+<td width="50%"><img src="docs/screenshots/mix-a-color.jpg" alt="Mix a color: open a color's nozzle list, then slide how much of each spool"></td>
+<td width="50%"><img src="docs/screenshots/mixed-model.jpg" alt="The model in its mixed color, and the time and filament after slicing"></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/print-settings.jpg" alt="Layer height, walls, top and bottom layers, infill and brim for the open model"></td>
+<td width="50%"><img src="docs/screenshots/print-settings.jpg" alt="Basic settings: layer height, walls, top and bottom layers, infill and brim"></td>
 <td width="50%"><img src="docs/screenshots/3d-view.jpg" alt="One finger looks, moves or lays the model on a face; two fingers zoom and slide"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/model-tools.jpg" alt="Lay flat, Mirror, Cut and Remove under the model, and its size"></td>
+<td width="50%"><img src="docs/screenshots/cut-a-model.jpg" alt="Tap Cut, slide the line and add pins; both halves land on the bed"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/advanced-settings.jpg" alt="Basic and Advanced settings folded away, and speed and temperature with a change in purple"></td>
+<td width="50%"><img src="docs/screenshots/surface-settings.jpg" alt="Ironing, fuzzy skin, vase mode and wider holes"></td>
 </tr>
 </table>
 
-- STL, 3MF and ZIP files. From a 3MF only the shapes and colours are used, never its printer settings.
+- STL, 3MF and ZIP files. From a 3MF only the shapes and colors are used, never its printer settings.
 - OrcaSlicer's U1 presets for 0.2, 0.4, 0.6 and 0.8 mm nozzles are built in. You can also import your own from Orca as a "Printer config bundle".
 - Move, turn, resize, copy, lay on a face, and put several different models on one plate.
-- Several colours, matched to the spools that are loaded. Or print models one after another, which needs no tower.
-- Remembers what was loaded in each nozzle, so you can match colours and filaments with the printer off.
-- Mix a colour you have no spool of: two or three loaded spools of the same kind take turns layer by layer, and from a distance the eye blends them. It takes about twice as long and more filament, so try a small print first.
+- Several colors, matched to the spools that are loaded. Or print models one after another, which needs no tower.
+- Remembers what was loaded in each nozzle, so you can match colors and filaments with the printer off.
+- Mix a color you have no spool of: two or three loaded spools of the same kind take turns layer by layer, and from a distance the eye blends them. It takes about twice as long and more filament, so try a small print first.
 - A prime tower you can drag where you want it. Choose a rectangle, cone or ribbed one and which nozzle prints its outside, or switch it off.
 - Normal and tree supports. Another nozzle can print all of them, or only the layer that touches the model. PLA under PETG, for example, doesn't stick, so the app then leaves no gap and the underside comes out smoother.
 - Drag each model and copy to its own place, or tap **Arrange** to space them all neatly, with **Undo** to go back. What stands too close turns red.
 - Paint supports on the model with a brush or a bucket: blue where they should go, red where they mustn't. Use them with the automatic ones, or only where you painted. Supports already painted into a downloaded 3MF come along.
 - Screw holes with a step inside (counterbore holes) can get a sacrificial layer that you push or drill out, or be bridged bit by bit, so they need no supports.
-- Layer height, walls, top and bottom layers, infill and its pattern, and brim. It tells you when a part seems to need supports.
+- Lay a model flat, mirror it, stretch one side, cut it in two with pins to line the halves up, or take it off the bed.
+- **Basic settings**: layer height, walls, top and bottom layers, infill and its pattern, brim and seam. It tells you when a part seems to need supports.
+- **Advanced settings**, folded away until you want them: speed, nozzle and bed temperature, ironing, fuzzy skin, vase mode, wider holes and a narrower first layer. Your presets stay as they are.
 - Look through the finished layers in 3D, then send the file or save the G-code.
 - Before a print starts, it checks that the loaded filament matches the file.
 - Tick bed leveling, flow calibration or the printer's own timelapse as you start a print. Your choice is remembered.
@@ -168,7 +178,7 @@ The same list is in the app under **Settings**, then **Tips**.
 
 - Tells you about new versions, and downloads and installs them when you tap the button.
 - A page with tips, under **Settings**.
-- Themes, colours, fonts, your own background picture, and a layout you can rearrange.
+- Themes, colors, fonts, your own background picture, and a layout you can rearrange.
 - Backup and restore of your settings.
 
 ## Firmware: Snapmaker's own and paxx12's
@@ -225,13 +235,13 @@ Read [paxx12's page about chamber heaters](https://snapmakeru1-extended-firmware
 3. There is nothing to set in the app. It asks through the printer.
 
 **What you get:**
-- Tap a toolhead, then **Spool**, to pick what is on it from a list you can search. The printer fills in the filament and colour.
+- Tap a toolhead, then **Spool**, to pick what is on it from a list you can search. The printer fills in the filament and color.
 - The grams left, on each toolhead with a spool from Spoolman.
 - A note before a print if a spool may run out. You can start anyway.
 
 **Good to know:**
 - A spool can't be changed during a print, or on an empty toolhead.
-- To set filament and colour by hand again, open **Spool** and tap **Take this spool off**.
+- To set filament and color by hand again, open **Spool** and tap **Take this spool off**.
 - If the printer read a tag on the spool, the firmware links that tag to the spool you pick. Taking the spool off unlinks it.
 - New spools are added in Spoolman, not in the app.
 - We tested this with a simulated U1, not yet on a real one. Please open an issue if something is off.

@@ -83,9 +83,9 @@ import kotlinx.coroutines.launch
 
 private class Shelf(val brands: List<Brands.Brand>, val materials: Map<String, String>)
 
-private enum class Page(val title: String) { All(""), Spool("Spool"), Filament("Filament"), Colour("Colour"), Heat("Temperature"), Tip("Nozzle") }
+private enum class Page(val title: String) { All(""), Spool("Spool"), Filament("Filament"), Colour("Color"), Heat("Temperature"), Tip("Nozzle") }
 
-/** What opens from a toolhead: the filament the printer has on record for it, its colour, and the nozzle's temperature. */
+/** What opens from a toolhead: the filament the printer has on record for it, its color, and the nozzle's temperature. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NozzleSheet(s: PrinterState, h: Heater, close: () -> Unit) =
@@ -101,7 +101,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
     val store = LocalContext.current.presets; val names by store.named.collectAsState(); val named = store.nameOf(s.printer.id, n, slot, names)
     val bundles by store.bundles.collectAsState(); val size = s.snap?.nozzles?.get(n)?.size
     val shelf by produceState<Shelf?>(null, bundles, size, s.isU1) { value = if (!s.isU1) null else withContext(Dispatchers.Default) { store.forU1(s.printer.id, size)?.let { b -> val m = store.materials(b.name); Shelf(Brands.of(b.filamentNames, m, b.custom), m) } } }
-    /** [name] is the preset that was chosen, if it was one. With a new colour the preset stays. */
+    /** [name] is the preset that was chosen, if it was one. With a new color the preset stays. */
     fun save(reel: Reel?, colour: Int?, name: String? = if (reel == null) named else null) {
         page = Page.All; saving = true; trouble = null
         scope.launch { try { trouble = repo.setSpool(s.printer.id, n, reel, colour, name) } finally { saving = false } }
@@ -121,7 +121,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
         when (page) {
             Page.All -> {
                 // The printer resets its flow tuning for a nozzle when its filament is changed, so not in the middle of a print.
-                val locked = when { slot == null -> "The printer hasn't said what is loaded here."; !slot.present -> "Nothing is loaded here."; slot.spool > 0 && s.spoolman && !s.snap.busy -> "Filament and colour come from Spoolman. To set them by hand, take the spool off first."; slot.tagged -> "Read from the spool's own tag, so it can't be changed here."; s.snap.busy -> "Filament and colour can be changed after the print."; else -> null }
+                val locked = when { slot == null -> "The printer hasn't said what is loaded here."; !slot.present -> "Nothing is loaded here."; slot.spool > 0 && s.spoolman && !s.snap.busy -> "Filament and color come from Spoolman. To set them by hand, take the spool off first."; slot.tagged -> "Read from the spool's own tag, so it can't be changed here."; s.snap.busy -> "Filament and color can be changed after the print."; else -> null }
                 val known = slot?.present == true && slot.type.isNotEmpty()
                 if (s.spoolman) {
                     val roll = slot?.takeIf { it.present && it.spool > 0 }?.let { s.rolls[it.spool] ?: Roll(it.spool) }
@@ -130,7 +130,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
                 }
                 Line("Filament", if (slot?.present == false) "Empty" else if (known) named ?: slot!!.title else "Not set", locked == null && !saving) { page = Page.Filament }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
-                Line("Colour", slot?.color?.takeIf { known }?.let(Filaments::colourName) ?: if (known) "Not set" else "", locked == null && known && !saving, slot?.color?.takeIf { known }) { page = Page.Colour }
+                Line("Color", slot?.color?.takeIf { known }?.let(Filaments::colourName) ?: if (known) "Not set" else "", locked == null && known && !saving, slot?.color?.takeIf { known }) { page = Page.Colour }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                 Line("Temperature", "${Math.round(h.temp)}°, " + if (h.target > 0) "set to ${Math.round(h.target)}°" else "off", true) { page = Page.Heat }
                 if (s.isU1) {
@@ -268,6 +268,6 @@ fun Colours(now: Int?, across: Int = 4, pick: (Int) -> Unit) = Column(Modifier.p
         }
     } } }
     var open by remember { mutableStateOf(false) }; var mine by remember { mutableStateOf(now ?: 0xFFFFFF) }
-    FoldRow("Any other colour", "", open, { open = it }, small = true)
-    if (open) { ColorPicker(mine, false, {}) { x, _ -> mine = x }; Primary("Use this colour", Modifier.fillMaxWidth()) { pick(mine) } }
+    FoldRow("Any other color", "", open, { open = it }, small = true)
+    if (open) { ColorPicker(mine, false, {}) { x, _ -> mine = x }; Primary("Use this color", Modifier.fillMaxWidth()) { pick(mine) } }
 }

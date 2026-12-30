@@ -45,7 +45,7 @@ class Toolpath(val chunks: List<ByteBuffer>, val starts: IntArray, val heights: 
 
     companion object {
         const val EACH = 24; const val CHUNK = 1 shl 17; const val STEP = 0.005f; private const val MOST = 4_000_000
-        /** Orca's own names and colours. */
+        /** Orca's own names and colors. */
         val kinds = listOf("Outer wall" to 0xFF7D38, "Inner wall" to 0xFFE64D, "Sparse infill" to 0xB03029, "Internal solid infill" to 0x9654CC, "Top surface" to 0xF04040, "Bottom surface" to 0x665CC7,
             "Overhang wall" to 0x3F5FFF, "Bridge" to 0x4D80BA, "Internal Bridge" to 0x6FA8D8, "Gap infill" to 0xE8E8E8, "Support" to 0x35C94A, "Support interface" to 0x1E8A35, "Skirt" to 0x00A88A, "Brim" to 0x00A88A, "Ironing" to 0xFF9A80, "Other" to 0x5ED194)
         /** Inner wall, infill, inner bridge and gap infill. */

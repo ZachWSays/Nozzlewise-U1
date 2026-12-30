@@ -80,14 +80,14 @@ fun Turned.matrix(percent: Double, at: Spot): FloatArray {
 fun Mesh.face(t: Turned, percent: Double, spots: List<Spot>, o: DoubleArray, d: DoubleArray): DoubleArray? = faceAt(t, percent, spots, o, d)?.second
 /** A line of sight in the model file's own coordinates, for the copy at [at]. One step along it is as far as before. */
 fun Turned.sight(percent: Double, at: Spot, o: DoubleArray, d: DoubleArray): Pair<DoubleArray, DoubleArray> {
-    val k = percent / 100; val m = turn.m; fun back(v: DoubleArray) = DoubleArray(3) { m[it] * v[0] + m[3 + it] * v[1] + m[6 + it] * v[2] }
+    val k = percent / 100; val i = turn.back(); fun back(v: DoubleArray) = doubleArrayOf(i.x(v[0], v[1], v[2]), i.y(v[0], v[1], v[2]), i.z(v[0], v[1], v[2]))
     return back(doubleArrayOf((o[0] - at.x) / k + low[0], (o[1] - at.y) / k + low[1], o[2] / k + low[2])) to back(DoubleArray(3) { d[it] / k })
 }
 /** The same, with which triangle it is. */
 fun Mesh.faceAt(t: Turned, percent: Double, spots: List<Spot>, o: DoubleArray, d: DoubleArray): Pair<Int, DoubleArray>? {
     val (triangle, _) = spots.mapNotNull { s -> t.sight(percent, s, o, d).let { (a, b) -> hit(a, b) } }.minByOrNull { it.second } ?: return null
-    val n = facing(FloatArray(9) { xyz.get(9 * triangle + it) }); if (n.all { it == 0f }) return null
-    val w = doubleArrayOf(t.turn.x(n[0].toDouble(), n[1].toDouble(), n[2].toDouble()), t.turn.y(n[0].toDouble(), n[1].toDouble(), n[2].toDouble()), t.turn.z(n[0].toDouble(), n[1].toDouble(), n[2].toDouble()))
+    val n = facing(FloatArray(9).also { f -> for (c in 0..2) { val x = xyz.get(9 * triangle + 3 * c).toDouble(); val y = xyz.get(9 * triangle + 3 * c + 1).toDouble(); val z = xyz.get(9 * triangle + 3 * c + 2).toDouble(); f[3 * c] = t.turn.x(x, y, z).toFloat(); f[3 * c + 1] = t.turn.y(x, y, z).toFloat(); f[3 * c + 2] = t.turn.z(x, y, z).toFloat() } }); if (n.all { it == 0f }) return null
+    val w = DoubleArray(3) { n[it].toDouble() }
     return triangle to if (w[0] * d[0] + w[1] * d[1] + w[2] * d[2] > 0) DoubleArray(3) { -w[it] } else w // some files have their triangles inside out
 }
 
@@ -97,13 +97,16 @@ class Coat(val look: Drawn, val copies: List<FloatArray>)
 /** A piece of the model drawn by itself: [count] points of it from [from] on, or all with none, at [place]. A [wrong] one is red. */
 class Chunk(val place: FloatArray, val from: Int = 0, val count: Int? = null, val wrong: Boolean = false)
 
+/** Where a model is going to be cut: across [axis] at [at] mm on the bed. A half that isn't kept is drawn faintly. */
+class Knife(val axis: Int, val at: Double, val low: Boolean, val high: Boolean)
+
 /**
- * Everything in one picture. Colours are 0xRRGGBB. [tints] are those of the model's filaments, or none to draw it all in [body]. With [spools], by nozzle,
- * the layers are in the colours they print in. [tower] is the room kept for the tower, drawn in [ground] with an edge in [edge].
- * [coats] are what is painted on the model for its supports, in the colours [dyes]. [parts], if there are any, are drawn instead of the [copies], the wrong ones in
- * [alarm]. [ring] goes around what is being moved, as a strip of points.
+ * Everything in one picture. Colors are 0xRRGGBB. [tints] are those of the model's filaments, or none to draw it all in [body]. With [spools], by nozzle,
+ * the layers are in the colors they print in. [tower] is the room kept for the tower, drawn in [ground] with an edge in [edge].
+ * [coats] are what is painted on the model for its supports, in the colors [dyes]. [parts], if there are any, are drawn instead of the [copies], the wrong ones in
+ * [alarm]. [ring] goes around what is being moved, as a strip of points. The [knife] shows as a line around the model.
  */
-class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList(), val parts: List<Chunk> = emptyList(), val alarm: Int = body, val ring: FloatArray? = null)
+class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList(), val parts: List<Chunk> = emptyList(), val alarm: Int = body, val ring: FloatArray? = null, val knife: Knife? = null)
 
 object Shaders {
     const val MODEL = """#version 300 es
@@ -119,13 +122,20 @@ void main() { vec4 p = uPlace * vec4(aAt, 1.0); vAt = p.xyz; vTone = int(aTone +
 precision highp float;
 in vec3 vAt;
 flat in int vTone;
-uniform vec3 uTints[32], uBack;
+uniform vec3 uTints[32], uBack, uPaper, uEdge;
+// Without a cut, all of this is zero.
+uniform vec3 uKnife, uFade;
 out vec4 color;
 void main() {
   vec3 n = normalize(cross(dFdx(vAt), dFdy(vAt)));
   if (dot(n, uBack) < 0.0) n = -n;
   float l = 0.38 + 0.42 * max(dot(n, uBack), 0.0) + 0.24 * max(dot(n, normalize(vec3(-0.35, -0.45, 0.82))), 0.0);
   color = vec4(uTints[vTone] * l, 1.0);
+  if (dot(uKnife, uKnife) > 0.5) {
+    float d = dot(uKnife, vAt) - uFade.z;
+    color.rgb = mix(color.rgb, uPaper, d < 0.0 ? uFade.x : uFade.y);
+    if (abs(d) < fwidth(d) * 1.6) color.rgb = uEdge;
+  }
 }"""
     const val FLAT = """#version 300 es
 precision highp float;
@@ -183,7 +193,7 @@ void main() { color = vec4(vColor, 1.0); }"""
         return out.toFloatArray()
     }
     fun sheet(b: Bed) = floatArrayOf(b.left.toFloat(), b.front.toFloat(), -0.15f, b.right.toFloat(), b.front.toFloat(), -0.15f, b.left.toFloat(), b.back.toFloat(), -0.15f, b.right.toFloat(), b.back.toFloat(), -0.15f)
-    /** A filament's colour, with very dark ones lifted: pure black shows no light or shadow, so no shape. */
+    /** A filament's color, with very dark ones lifted: pure black shows no light or shadow, so no shape. */
     fun lit(c: Int): Int { val v = listOf(c shr 16 and 255, c shr 8 and 255, c and 255); val up = (56 - v.max()).coerceAtLeast(0); return v.fold(0) { a, x -> (a shl 8) or (x + up) } }
     fun rgb(c: Int) = floatArrayOf((c shr 16 and 255) / 255f, (c shr 8 and 255) / 255f, (c and 255) / 255f)
 }
@@ -276,6 +286,8 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
                 bodyOf = xyz
             }
             GLES30.glUseProgram(model); set(model, "uEye", eye); GLES30.glUniform3fv(at(model, "uBack"), 1, back, 0); (s.tints.takeIf { look != null }?.map(Shaders::lit) ?: listOf(s.body)).take(32).flatMap { Shaders.rgb(it).toList() }.toFloatArray().let { GLES30.glUniform3fv(at(model, "uTints"), it.size / 3, it, 0) }
+            val k = s.knife; GLES30.glUniform3fv(at(model, "uKnife"), 1, FloatArray(3) { if (k?.axis == it) 1f else 0f }, 0)
+            if (k != null) { GLES30.glUniform3fv(at(model, "uFade"), 1, floatArrayOf(if (k.low) 0f else 0.75f, if (!k.high) 0.75f else if (k.low) 0.28f else 0f, k.at.toFloat()), 0); GLES30.glUniform3fv(at(model, "uPaper"), 1, Shaders.rgb(s.paper), 0); GLES30.glUniform3fv(at(model, "uEdge"), 1, Shaders.rgb(s.alarm), 0) }
             points(body)
             if (tones != 0) { GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, tones); GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 1, GLES30.GL_UNSIGNED_BYTE, false, 0, 0) } else GLES30.glVertexAttrib1f(1, 0f)
             fun draw(p: Chunk) { set(model, "uPlace", p.place); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, p.from, p.count ?: (xyz.capacity() / 3)) }
@@ -287,7 +299,7 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
         if (s.coats.isNotEmpty() && model != 0) {
             // It lies in the model's own surface, so it is drawn a touch nearer, and brighter, as it is mostly underneath.
             GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL); GLES30.glPolygonOffset(-1f, -2f)
-            GLES30.glUseProgram(model); set(model, "uEye", eye); GLES30.glUniform3fv(at(model, "uBack"), 1, back, 0); s.dyes.flatMap { Shaders.rgb(it).map { v -> v * 1.4f } }.toFloatArray().let { GLES30.glUniform3fv(at(model, "uTints"), it.size / 3, it, 0) }
+            GLES30.glUseProgram(model); set(model, "uEye", eye); GLES30.glUniform3fv(at(model, "uKnife"), 1, FloatArray(3), 0); GLES30.glUniform3fv(at(model, "uBack"), 1, back, 0); s.dyes.flatMap { Shaders.rgb(it).map { v -> v * 1.4f } }.toFloatArray().let { GLES30.glUniform3fv(at(model, "uTints"), it.size / 3, it, 0) }
             for (c in s.coats) {
                 val (xyz, tone) = coats.getOrPut(c.look) { buffer(c.look.xyz) to tones(c.look) }; points(xyz)
                 GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, tone); GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 1, GLES30.GL_UNSIGNED_BYTE, false, 0, 0)

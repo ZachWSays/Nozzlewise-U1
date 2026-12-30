@@ -9,7 +9,7 @@ import org.junit.Test
 
 class LookTest {
     /** Whatever is picked, nobody can end up unable to read the screen that would undo it. */
-    @Test fun `any mix of colours stays readable`() {
+    @Test fun `any mix of colors stays readable`() {
         val r = java.util.Random(7)
         val edge = listOf(null, 0x000000, 0xFFFFFF, 0x777777, 0xFF0000, 0xFFFF00, 0x0000FF)
         fun any() = if (r.nextBoolean()) edge[r.nextInt(edge.size)] else r.nextInt(0x1000000)
@@ -57,7 +57,7 @@ class LookTest {
         assertEquals(k, Look.from(JSONObject(k.toJson().toString()))); assertEquals(Look(), Look.from(JSONObject()))
         assertEquals(Look.MAX_CORNER, Look.from(JSONObject("""{"corner":900}""")).corner)
     }
-    @Test fun `colour codes`() {
+    @Test fun `color codes`() {
         assertEquals(0xFF8800, Tint.parse("#ff8800")); assertEquals(0xFF8800, Tint.parse("F80")); assertNull(Tint.parse("#12345")); assertNull(Tint.parse("zzzzzz")); assertEquals("#00000A", Tint.hex(10))
     }
 

@@ -110,7 +110,7 @@ fun FoldRow(title: String, now: String, open: Boolean, set: (Boolean) -> Unit, s
 @Composable
 fun FoldPanel(title: String, now: String, open: Boolean, set: (Boolean) -> Unit, content: @Composable ColumnScope.() -> Unit) = Panel { FoldRow(title, now, open, set); if (open) content() }
 
-/** For text fields that sit on the page rather than in a box: they bring their own box colour. */
+/** For text fields that sit on the page rather than in a box: they bring their own box color. */
 @Composable
 fun pageField() = MaterialTheme.colorScheme.surfaceContainer.let { OutlinedTextFieldDefaults.colors(focusedContainerColor = it, unfocusedContainerColor = it) }
 

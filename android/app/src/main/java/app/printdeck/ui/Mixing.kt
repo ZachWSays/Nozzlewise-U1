@@ -51,14 +51,14 @@ import kotlin.math.roundToInt
 /** A nozzle as the mixing page needs it: its [colour], if known, the [words] for what is in it and the [kind] of material. Null words mean it is empty. */
 class Pot(val nozzle: Int, val colour: Int?, val words: String?, val kind: String)
 
-/** What a nozzle is drawn in when nobody knows its colour. */
+/** What a nozzle is drawn in when nobody knows its color. */
 const val UNKNOWN = 0xB0B0B0
 
 /** Which nozzles may join those in [with]. */
 fun List<Pot>.joining(with: List<Int>): List<Pot> { val kind = with.firstNotNullOfOrNull { n -> find { it.nozzle == n }?.kind }; return filter { it.words != null && (kind == null || it.kind == kind) } }
 fun List<Pot>.mixable() = any { joining(listOf(it.nozzle)).size > 1 && it.words != null }
 
-/** Makes a colour of two or three loaded filaments. [start] is the mix there is, or one to begin with. */
+/** Makes a color of two or three loaded filaments. [start] is the mix there is, or one to begin with. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MixSheet(pots: List<Pot>, start: Mix?, close: () -> Unit, use: (Mix) -> Unit) =
@@ -74,7 +74,7 @@ fun MixMenu(pots: List<Pot>, start: Mix?, use: (Mix) -> Unit) {
     fun tint(n: Int) = known(n) ?: UNKNOWN
     fun named(n: Int) = known(n)?.let(app.printdeck.Filaments::colour)?.name?.lowercase()?.takeIf { w -> chosen.count { c -> known(c)?.let(app.printdeck.Filaments::colour)?.name?.lowercase() == w } == 1 } ?: "nozzle ${n + 1}"
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(24.dp, 4.dp, 24.dp, 24.dp), Arrangement.spacedBy(14.dp)) {
-        Text("Mix a colour", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        Text("Mix a color", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
             val edge = Modifier.fillMaxWidth().height(96.dp).clip(corner()).border(1.dp, MaterialTheme.colorScheme.outlineVariant, corner())
             Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
@@ -116,7 +116,7 @@ fun MixMenu(pots: List<Pot>, start: Mix?, use: (Mix) -> Unit) {
         }
         Text(mix?.words(::known)?.replaceFirstChar { it.uppercase() } ?: "Pick ${if (share.isEmpty()) "two spools" else "one more spool"} to see the mix.", Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         Column(Modifier.fillMaxWidth().clip(corner()).box(edged = false).padding(16.dp, 12.dp)) { OnBox {
-            Text((if (chosen.any { known(it) == null }) "The app doesn't know every colour here, so the picture shows those as grey. " else "") + "It changes nozzle on almost every layer, so it takes about twice as long and uses much more filament. Thin layers blend best, and gentle slopes show stripes.", style = MaterialTheme.typography.bodyMedium)
+            Text((if (chosen.any { known(it) == null }) "The app doesn't know every color here, so the picture shows those as grey. " else "") + "It changes nozzle on almost every layer, so it takes about twice as long and uses much more filament. Thin layers blend best, and gentle slopes show stripes.", style = MaterialTheme.typography.bodyMedium)
         } }
         Primary("Use this mix", Modifier.fillMaxWidth(), enabled = mix != null) { mix?.let(use) }
     }

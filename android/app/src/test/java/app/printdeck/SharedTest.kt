@@ -12,7 +12,7 @@ class SharedTest {
         val mine = printer("PETG", 200, 0xFF0000); val hers = printer("PLA", 100)
         val a = Shared.merge(doc(mine), doc(hers)); val b = Shared.merge(doc(hers), doc(mine)); assertTrue(Shared.same(a, b))
         assertNull(Shared.loaded(mine, a)); Shared.loaded(hers, a)!!.let { assertEquals("PETG", it.loaded); assertEquals(0xFF0000, it.loadedColour); assertEquals(200, it.loadedAt); assertNull(Shared.loaded(it, a)); assertTrue(Shared.same(Shared.merge(doc(it), a), a)) }
-        // Taken off again: the other phone hears that too, and the colour goes with it.
+        // Taken off again: the other phone hears that too, and the color goes with it.
         val none = mine.copy(loaded = "", loadedColour = null, loadedAt = 300); assertEquals("", Shared.loaded(mine, Shared.merge(doc(none), a))!!.loaded); assertNull(Shared.loaded(mine, Shared.merge(doc(none), a))!!.loadedColour)
     }
     @Test fun `what was there before gives way to the printer's`() {

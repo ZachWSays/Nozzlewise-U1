@@ -12,7 +12,7 @@ import kotlin.math.sqrt
 
 /**
  * A print as far as it has come. Lines before [line] are printed, and [part] of that one; what comes after is drawn as glass. [shell] is [path] without what can't be seen.
- * [nozzle] is where the working toolhead is, number [head] of [heads], which has the colours loaded in each. The others wait at the back, at the height of [dock].
+ * [nozzle] is where the working toolhead is, number [head] of [heads], which has the colors loaded in each. The others wait at the back, at the height of [dock].
  * [colours] go by the file's own numbers, and [gone] has a bit for each object that is skipped.
  */
 class LiveScene(val eye: Eye, val bed: Bed, val path: Toolpath, val shell: Toolpath, val line: Int, val part: Float, val nozzle: Now?, val head: Int, val heads: List<Int?>, val dock: Double, val colours: List<Int>, val gone: IntArray) {
@@ -22,7 +22,7 @@ class LiveScene(val eye: Eye, val bed: Bed, val path: Toolpath, val shell: Toolp
 
 object LiveShaders {
     const val PAPER = 0x16111D
-    /** As [Shaders.LINE], lit by the hot nozzle too. As glass it is all one colour. */
+    /** As [Shaders.LINE], lit by the hot nozzle too. As glass it is all one color. */
     const val LINE = """#version 300 es
 precision highp float;
 layout(location=0) in vec4 aCorner;
@@ -58,7 +58,7 @@ in vec3 vColor;
 uniform float uAlpha;
 out vec4 color;
 void main() { color = vec4(vColor * uAlpha, uAlpha); }"""
-    /** A toolhead, moved to where it is. Corners with an x above 1 in their colour take that of its spool. */
+    /** A toolhead, moved to where it is. Corners with an x above 1 in their color take that of its spool. */
     const val SOLID = """#version 300 es
 precision highp float;
 layout(location=0) in vec3 aAt;
@@ -89,7 +89,7 @@ out vec4 color;
 void main() { color = vec4(vec3(1.0, 0.42, 0.12) * pow(max(0.0, 1.0 - length(vAt)), 2.6) * uSize.z, 0.0); }"""
 }
 
-/** Simple bodies made of triangles: for each corner where it is, which way it faces and its colour. */
+/** Simple bodies made of triangles: for each corner where it is, which way it faces and its color. */
 class Body {
     private val out = ArrayList<Float>()
     private fun side(a: FloatArray, b: FloatArray, c: FloatArray, k: FloatArray) {
@@ -111,7 +111,7 @@ class Body {
         private fun round(r: Float, z: Float) = turn(20, r) { x, y -> floatArrayOf(x, y, z) }
         private fun box(w: Float, d: Float, r: Float, z: Float) = listOf(Triple(1, 1, 0), Triple(-1, 1, 90), Triple(-1, -1, 180), Triple(1, -1, 270)).flatMap { (sx, sy, from) -> List(6) { i -> val a = Math.toRadians(from + i * 18.0); floatArrayOf((sx * (w / 2 - r) + r * cos(a)).toFloat(), (sy * (d / 2 - r) + r * sin(a)).toFloat(), z) } }
 
-        /** A toolhead with the tip of its nozzle at 0. With [strand], filament goes in at the top. Its front shows the colour of the spool. */
+        /** A toolhead with the tip of its nozzle at 0. With [strand], filament goes in at the top. Its front shows the color of the spool. */
         fun head(strand: Boolean): FloatArray {
             val b = Body(); b.between(round(.45f, 0f), round(1.7f, 2.1f), BRASS); b.between(round(2.5f, 2.1f), round(2.5f, 3.4f), BRASS); b.between(box(9.8f, 9f, 1.6f, 3.4f), box(9.8f, 9f, 1.6f, 7.4f), DARK)
             b.between(box(14f, 14f, 3.3f, 7.4f), box(20.5f, 20.5f, 4f, 11.5f), WHITE); b.between(box(20.5f, 20.5f, 4f, 11.5f), box(20.5f, 20.5f, 4f, 36f), WHITE); b.between(box(20.5f, 20.5f, 4f, 36f), box(15.6f, 15.6f, 4f, 39.4f), WHITE); b.between(round(3.3f, 39.4f), round(3.3f, 42.6f), DARK)

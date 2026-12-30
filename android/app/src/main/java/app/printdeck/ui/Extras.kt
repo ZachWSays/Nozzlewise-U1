@@ -140,7 +140,7 @@ fun PowerPanel(s: PrinterState) {
     if (ask) AskSwitchOff(s) { ask = false }
 }
 
-/** A light's switch and colour, with sliders for hue, saturation and brightness to fold out. One that is only white has its brightness in the open. */
+/** A light's switch and color, with sliders for hue, saturation and brightness to fold out. One that is only white has its brightness in the open. */
 @Composable
 fun LightPanel(s: PrinterState, l: Light, only: Boolean) {
     val repo = LocalContext.current.repo
@@ -154,7 +154,7 @@ fun LightPanel(s: PrinterState, l: Light, only: Boolean) {
     fun send(v: List<Double>) { mine = v; if (v.max() > 0.01) last = v; repo.command(s.printer.id) { light(l, v) } }
 
     var open by rememberSaveable { mutableStateOf(false) }
-    // The sliders stay where they were put as long as the light shows what they come to, since a coarse light can't show every colour.
+    // The sliders stay where they were put as long as the light shows what they come to, since a coarse light can't show every color.
     val shown = if (on) c else last
     var hsb by rememberSaveable { mutableStateOf(listOf(0f, 0f, 1f)) }; var moving by remember { mutableStateOf(false) }
     fun made(x: List<Float>) = Light.nearest(x[0], x[1], x[2], l.coarse) + shown[3]
@@ -165,7 +165,7 @@ fun LightPanel(s: PrinterState, l: Light, only: Boolean) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (on && !white) Box(Modifier.size(24.dp).background((if (moving) made(hsb) else c).let { v -> v.take(3).map { (it + v[3]).coerceAtMost(1.0).toFloat() } }.let { (r, g, b) -> Color(r, g, b) }, CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
                 Switch(on, { send(if (it) last else listOf(0.0, 0.0, 0.0, 0.0)) }, Modifier.semantics { contentDescription = "Light on or off" })
-                if (!white) IconButton({ open = !open }) { Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, if (open) "Hide the light's colour" else "Show the light's colour") }
+                if (!white) IconButton({ open = !open }) { Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, if (open) "Hide the light's color" else "Show the light's color") }
             }
         }
         if (!LocalNarrow.current || only && white) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { head(Modifier.weight(1f)); switch() } else { head(Modifier); switch() }

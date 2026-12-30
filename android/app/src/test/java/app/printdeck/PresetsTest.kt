@@ -185,7 +185,7 @@ class PresetsTest {
 
     @Test fun `walls and infill for one model`() {
         val p = JSONObject("""{"wall_loops":"3","sparse_infill_density":"12.5%","sparse_infill_pattern":"tpmsd","spiral_mode":"0"}""")
-        assertEquals("nothing chosen", p.toString(), Inside().into(p).toString()); assertEquals(Inside(3, 13, "tpmsd", 0.2, "auto_brim", 0.0, 3, 3), Inside().with(p))
+        assertEquals("nothing chosen", p.toString(), Inside().into(p).toString()); assertEquals(Inside(3, 13, "tpmsd", 0.2, "auto_brim", 0.0, 3, 3, seam = "aligned"), Inside().with(p))
         val o = Inside(infill = 40).into(p); assertEquals("40%", o.getString("sparse_infill_density")); assertEquals("3", o.getString("wall_loops")); assertEquals("tpmsd", o.getString("sparse_infill_pattern"))
         val all = Inside(5, 0, "gyroid").into(p); assertEquals("5", all.getString("wall_loops")); assertEquals("0%", all.getString("sparse_infill_density")); assertEquals("gyroid", all.getString("sparse_infill_pattern"))
         val vase = JSONObject("""{"wall_loops":"1","sparse_infill_density":"0%","spiral_mode":"1"}"""); assertEquals("a vase stays one", vase.toString(), Inside(4, 20, "grid").into(vase).toString())

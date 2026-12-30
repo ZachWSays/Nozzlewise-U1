@@ -65,7 +65,7 @@ fun rememberPicture(file: String): ImageBitmap? {
     return got
 }
 
-/** [p] where it was put, with enough of the page colour [bg] over it for text to stay readable. */
+/** [p] where it was put, with enough of the page color [bg] over it for text to stay readable. */
 fun DrawScope.picture(p: Picture, b: ImageBitmap, bg: Int) = clipRect {
     val s = p.place(size.width, size.height, b.width, b.height)
     drawImage(b, dstOffset = IntOffset(s.left.roundToInt(), s.top.roundToInt()), dstSize = IntSize(s.width.roundToInt().coerceAtLeast(1), s.height.roundToInt().coerceAtLeast(1)), alpha = 1f - p.faded(bg) / 100f, filterQuality = FilterQuality.Medium)

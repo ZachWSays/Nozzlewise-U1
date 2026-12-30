@@ -48,7 +48,7 @@ import app.printdeck.Palette
 import app.printdeck.Tint
 import app.printdeck.R
 
-/** Aubergine and filament tan. State colours are separate so the accent never doubles as a warning. */
+/** Aubergine and filament tan. State colors are separate so the accent never doubles as a warning. */
 private val Dark = darkColorScheme(
     primary = Color(0xFFE4CDA4), onPrimary = Color(0xFF33211A), secondary = Color(0xFFE4CDA4), onSecondary = Color(0xFF33211A), secondaryContainer = Color(0xFF4A375C), onSecondaryContainer = Color(0xFFF3EAF8),
     background = Color(0xFF1E1429), onBackground = Color(0xFFF3EBF7), surface = Color(0xFF1E1429), onSurface = Color(0xFFF3EBF7),
@@ -83,7 +83,7 @@ fun buttonCorner(): CornerBasedShape = if (LocalLook.current.material) RoundedCo
 @Composable
 fun onPage(c: Color): Color = Color(0xFF000000.toInt() or (MaterialTheme.colorScheme.background.toArgb() and 0xFFFFFF).let { b -> LocalLook.current.behind(b)?.let { Tint.readable(c.toArgb() and 0xFFFFFF, 4.0, b, it) } ?: Tint.readable(c.toArgb() and 0xFFFFFF, 4.0, b) })
 
-/** Colours for anything drawn on a box. */
+/** Colors for anything drawn on a box. */
 @Composable
 fun OnBox(content: @Composable () -> Unit) {
     val c = MaterialTheme.colorScheme

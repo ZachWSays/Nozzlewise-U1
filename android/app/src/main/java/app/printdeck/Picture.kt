@@ -18,18 +18,18 @@ import kotlin.math.roundToInt
 /**
  * A picture of one's own behind every page. [file] is a copy in the app's own folder. [x] and [y] say which point of it, from 0 to 1, sits in the
  * middle of the screen, and [zoom] how large it is, 1 being just large enough to fill the screen. [dark] and [light] are about its darkest and
- * brightest colour, from which follows how much of the page colour has to go over it for text to stay readable; [fade] may ask for more, in percent.
+ * brightest color, from which follows how much of the page color has to go over it for text to stay readable; [fade] may ask for more, in percent.
  */
 data class Picture(val file: String, val dark: Int, val light: Int, val on: Boolean = true, val zoom: Float = 1f, val x: Float = 0.5f, val y: Float = 0.5f, val fade: Int = 30) {
     fun toJson(): JSONObject = JSONObject().put("file", file).put("dark", dark).put("light", light).put("on", on).put("zoom", zoom.toDouble()).put("x", x.toDouble()).put("y", y.toDouble()).put("fade", fade)
 
-    /** The least fading, in percent, that keeps text readable on a page of colour [bg]. */
+    /** The least fading, in percent, that keeps text readable on a page of color [bg]. */
     fun least(bg: Int): Int {
         val text = if (Tint.isLight(bg)) 0 else 0xFFFFFF; val aim = min(6.0, Tint.contrast(text, bg) * 0.97)
         return (0..100).first { it == 100 || Tint.contrast(text, over(bg, it)) >= aim }
     }
     fun faded(bg: Int) = max(fade, least(bg))
-    /** The colour in the faded picture that is hardest to read on. */
+    /** The color in the faded picture that is hardest to read on. */
     fun worst(bg: Int) = over(bg, faded(bg))
     private fun over(bg: Int, percent: Int) = Tint.mix(if (Tint.isLight(bg)) dark else light, bg, percent / 100f)
 
@@ -90,7 +90,7 @@ data class Picture(val file: String, val dark: Int, val light: Int, val on: Bool
             return Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(turn) }, true)
         }
 
-        /** About the darkest and the brightest colour, leaving out specks and see-through parts. */
+        /** About the darkest and the brightest color, leaving out specks and see-through parts. */
         fun range(b: Bitmap): Pair<Int, Int> {
             val s = Bitmap.createScaledBitmap(b, 64, 64, true); val p = IntArray(64 * 64); s.getPixels(p, 0, 64, 0, 0, 64, 64)
             val c = p.filter { it ushr 24 > 127 }.map { it and 0xFFFFFF }.sortedBy(Tint::luminance).ifEmpty { listOf(0x808080) }

@@ -19,7 +19,7 @@ val stripes: Brush get() {
     return Brush.linearGradient(*c.flatMapIndexed { i, x -> listOf(i / c.size.toFloat() to x, (i + 1) / c.size.toFloat() to x) }.toTypedArray())
 }
 
-/** Lava lamp: wavy bands running down the page, blobs drifting over them, and the [owl] in the biggest. Flat colours, none brighter than [Seventies.ORANGE], since text may stand anywhere on it. */
+/** Lava lamp: wavy bands running down the page, blobs drifting over them, and the [owl] in the biggest. Flat colors, none brighter than [Seventies.ORANGE], since text may stand anywhere on it. */
 fun DrawScope.seventies(owl: Painter?) {
     val w = size.width; val h = size.height; val turn = 2 * PI.toFloat()
     drawRect(rgb(Seventies.BROWN))

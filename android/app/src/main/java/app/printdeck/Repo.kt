@@ -450,12 +450,12 @@ class Repo(private val ctx: Context) {
         wake()
     }
 
-    /** The colour each light last had while it was on, to return to. */
+    /** The color each light last had while it was on, to return to. */
     fun lit(s: PrinterState, l: Light): List<Double> = prefs.getString("lit_${s.printer.id}_${l.id}", null)?.split(' ')?.mapNotNull(String::toDoubleOrNull)?.takeIf { it.size == 4 } ?: if (l.id in s.whiteOnly) listOf(0.0, 0.0, 0.0, 1.0) else listOf(1.0, 1.0, 1.0, 0.0)
     private fun keepLit(id: String) { val s = state(id) ?: return
         s.snap?.lights?.forEach { l -> val v = s.glow(l); if (v.max() > 0.01 && prefs.getString("lit_${id}_${l.id}", null) != v.joinToString(" ")) prefs.edit().putString("lit_${id}_${l.id}", v.joinToString(" ")).apply() }
     }
-    /** All of a printer's lights, on in the colours they last had or off. */
+    /** All of a printer's lights, on in the colors they last had or off. */
     fun lights(id: String, on: Boolean) { val s = state(id) ?: return; val each = s.snap?.lights.orEmpty().map { it to if (on) lit(s, it) else listOf(0.0, 0.0, 0.0, 0.0) }
         command(id) { each.forEach { (l, v) -> light(l, v) } }
     }

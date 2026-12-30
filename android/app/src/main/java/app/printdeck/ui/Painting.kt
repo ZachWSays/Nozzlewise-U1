@@ -54,7 +54,7 @@ enum class Tool(val label: String) { Brush("Brush"), Fill("Bucket fill"), Erase(
  * Painting supports on one model. The view tells it where fingers go and it works out the rest away from the screen's own thread: a big model
  * takes a moment for each stroke, and the picture must keep moving. [done] gets the marks after every stroke.
  */
-class Painter(private val mesh: Mesh, private val turned: Turned, private val percent: Double, private val spot: Spot, start: Marks?, private val done: (Marks) -> Unit) {
+class Painter(val mesh: Mesh, val turned: Turned, val percent: Double, private val spot: Spot, start: Marks?, private val done: (Marks) -> Unit) {
     private val scope = MainScope()
     var tool by mutableStateOf(Tool.Brush); var mark by mutableIntStateOf(Marks.WANTED)
     /** Across, in millimetres on the bed. */
@@ -162,8 +162,9 @@ fun PaintPanel(p: Painter, modifier: Modifier, note: String, close: () -> Unit) 
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { Secondary("Clear all", Modifier.weight(1f), p.now?.none == false, onClick = p::clear); Primary("Done", Modifier.weight(1.3f), onClick = close) }
 }
 
+/** A button with a picture over its name. */
 @Composable
-private fun Pick(icon: ImageVector, label: String, on: Boolean?, enabled: Boolean, modifier: Modifier, click: () -> Unit) {
+fun Pick(icon: ImageVector, label: String, on: Boolean?, enabled: Boolean, modifier: Modifier, click: () -> Unit) {
     val ink = MaterialTheme.colorScheme; val shape = corner(0.6f)
     Column(modifier.fillMaxHeight().alpha(if (enabled) 1f else 0.5f).clip(shape).background(if (on == true) ink.secondaryContainer else ink.surfaceContainerHigh).border(1.5.dp, if (on == true) ink.primary else Color.Transparent, shape)
         .selectable(on == true, enabled, if (on == null) Role.Button else Role.RadioButton, onClick = click).padding(4.dp, 10.dp), Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {

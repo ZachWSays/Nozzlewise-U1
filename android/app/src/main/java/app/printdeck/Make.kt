@@ -16,7 +16,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-/** What a shape in a model is for, with the word Bambu Studio and Orca have for it. A zone isn't printed itself: what is inside it gets its colour. */
+/** What a shape in a model is for, with the word Bambu Studio and Orca have for it. A zone isn't printed itself: what is inside it gets its color. */
 enum class Role(val word: String) { Solid("normal_part"), Cut("negative_part"), Zone("modifier_part") }
 
 /** One shape as its file has it, placed by [at]: three rows of a turn, then the shift. [filament] counts from 1, as files do. [paint] is for each triangle, see [Paint]. */
@@ -25,13 +25,15 @@ class Piece(val role: Role, val filament: Int, val xyz: FloatArray, val corners:
     companion object { /** As the file has it. */ val HERE = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0) }
 }
 
-/** What a model is made of, when that is more than one plain shape in one colour. [named] holds the colours the file gives its filaments. */
+/** What a model is made of, when that is more than one plain shape in one color. [named] holds the colors the file gives its filaments. */
 class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn? = null) {
     val cuts = pieces.any { it.role == Role.Cut }
     /** The filaments the model uses, by their number in the file. */
     val filaments: List<Int> = if (given != null) (1..given.tone.max() + 1).toList() else pieces.filter { it.role != Role.Cut }.flatMap { p -> p.paint?.toSet()?.filterNotNull()?.flatMap(Paint::filaments)?.filter { it > 0 }.orEmpty() + p.filament }.distinct().sorted()
+    /** The same colors for other shapes. */
+    fun of(pieces: List<Piece>) = Make(pieces, named)
     fun colour(filament: Int) = named.getOrNull(filament - 1)
-    /** The model to draw in its colours. */
+    /** The model to draw in its colors. */
     val drawn: Drawn by lazy { given ?: Drawn.of(this) }
 
     /** Writes the model as the pose wants it, with its lower corner at zero, and [nozzles] (from 0) in place of the file's filaments. Nothing else from the file goes along. */
@@ -55,7 +57,7 @@ class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn?
                 puts.forEachIndexed { o, u -> val pieces = u.pieces; val whole = whole(o); var before = 0
                 pieces.forEachIndexed { i, p -> shape(first[o] + i, p, u.turned, u.scale, u.marks.takeIf { p.role == Role.Solid }, before) { u.tool(it) + 1 }; if (p.role == Role.Solid) before += p.corners.size / 3 }
                 write("<object id=\"$whole\" type=\"model\"><components>")
-                pieces.forEachIndexed { i, p -> write("<component objectid=\"${first[o] + i}\" transform=\"${if (p.mirrored) "-1" else "1"} 0 0 0 1 0 0 0 1 0 0 0\"/>") }
+                pieces.forEachIndexed { i, p -> write("<component objectid=\"${first[o] + i}\" transform=\"${if (p.mirrored != u.turned.turn.mirrored) "-1" else "1"} 0 0 0 1 0 0 0 1 0 0 0\"/>") }
                 write("</components></object>") }
                 write("</resources><build>")
                 puts.forEachIndexed { o, u -> u.spots.forEach { s -> write("<item objectid=\"${whole(o)}\" transform=\"1 0 0 0 1 0 0 0 1 ${Labels.num(s.x)} ${Labels.num(s.y)} 0\" printable=\"1\"/>") } }
@@ -64,7 +66,7 @@ class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn?
             file("Metadata/model_settings.config") {
                 write("<?xml version=\"1.0\" encoding=\"UTF-8\"?><config>"); puts.forEachIndexed { o, u -> val pieces = u.pieces; fun nozzle(f: Int) = u.tool(f) + 1
                 write("<object id=\"${whole(o)}\"><metadata key=\"name\" value=\"${u.name}\"/><metadata key=\"extruder\" value=\"${nozzle(pieces.first { it.role == Role.Solid }.filament)}\"/>")
-                pieces.forEachIndexed { i, p -> write("<part id=\"${first[o] + i}\" subtype=\"${p.role.word}\"><metadata key=\"name\" value=\"part\"/><metadata key=\"matrix\" value=\"${if (p.mirrored) "-1" else "1"} 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\"/><metadata key=\"extruder\" value=\"${nozzle(p.filament)}\"/></part>") }
+                pieces.forEachIndexed { i, p -> write("<part id=\"${first[o] + i}\" subtype=\"${p.role.word}\"><metadata key=\"name\" value=\"part\"/><metadata key=\"matrix\" value=\"${if (p.mirrored != u.turned.turn.mirrored) "-1" else "1"} 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\"/><metadata key=\"extruder\" value=\"${nozzle(p.filament)}\"/></part>") }
                 write("</object>") }
                 write("<plate><metadata key=\"plater_id\" value=\"1\"/>")
                 puts.forEachIndexed { o, u -> u.spots.indices.forEach { write("<model_instance><metadata key=\"object_id\" value=\"${whole(o)}\"/><metadata key=\"instance_id\" value=\"$it\"/></model_instance>") } }
@@ -75,7 +77,7 @@ class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn?
 
     /** Points in the same place become one: the engine follows a surface from triangle to triangle by the points they share. */
     private fun BufferedWriter.shape(id: Int, p: Piece, t: Turned, k: Double, marks: Marks?, before: Int, nozzle: (Int) -> Int) {
-        val n = p.xyz.size / 3; val v = FloatArray(n * 3); val flip = if (p.mirrored) -1f else 1f // turned back by the component, so that paint still fits its triangles
+        val n = p.xyz.size / 3; val v = FloatArray(n * 3); val over = p.mirrored != t.turn.mirrored; val flip = if (over) -1f else 1f // turned back by the component, so that paint still fits its triangles
         for (i in 0 until n) {
             val (x, y, z) = p.point(i); val m = t.turn
             v[3 * i] = ((m.x(x, y, z) - t.low[0]) * k).toFloat() * flip + 0f; v[3 * i + 1] = ((m.y(x, y, z) - t.low[1]) * k).toFloat() + 0f; v[3 * i + 2] = ((m.z(x, y, z) - t.low[2]) * k).toFloat() + 0f
@@ -149,13 +151,13 @@ object Paint {
     }
 }
 
-/** Triangles to draw, with the place in [Make.filaments] of each one's colour. Painted ones are cut up as the paint is, so there can be more of them than in the model. */
+/** Triangles to draw, with the place in [Make.filaments] of each one's color. Painted ones are cut up as the paint is, so there can be more of them than in the model. */
 class Drawn(val xyz: FloatBuffer, val tone: ByteArray) {
     companion object {
         private const val MOST = 1_500_000
         fun of(m: Make): Drawn {
             val place = m.filaments.withIndex().associate { (i, f) -> f to i.toByte() }; val solid = m.pieces.filter { it.role == Role.Solid }; val counts = HashMap<String, Int>()
-            // Paint so fine that there would be too much to draw is shown by its triangle's first colour.
+            // Paint so fine that there would be too much to draw is shown by its triangle's first color.
             fun leaves(s: String) = counts.getOrPut(s) { var n = 0; Paint.split(s, DoubleArray(9)) { _, _ -> n++ }; n }
             var all = 0L; for (p in solid) for (f in 0 until p.corners.size / 3) all += p.paint?.get(f)?.let { max(1, leaves(it)) } ?: 1
             val plain = solid.sumOf { it.corners.size / 3 }; val fine = all <= max(MOST, plain); val n = if (fine) all.toInt() else plain
@@ -177,7 +179,7 @@ data class TowerWish(val on: Boolean = true, val kind: String? = null, val wall:
 }
 
 /**
- * The block printed beside a model in several colours, where each nozzle gets its filament flowing before it goes to the model. [x] and [y] are where the
+ * The block printed beside a model in several colors, where each nozzle gets its filament flowing before it goes to the model. [x] and [y] are where the
  * engine puts it, in the printer's own millimetres, and [room] is what is kept free for it with its brim: from x, y, to x, y. [trouble] says why it can't stand there.
  */
 class Tower(val x: Double, val y: Double, val room: DoubleArray, private val wish: TowerWish = TowerWish(), val trouble: String? = null) {
@@ -187,7 +189,7 @@ class Tower(val x: Double, val y: Double, val room: DoubleArray, private val wis
         .put("wipe_tower_x", JSONArray(List(nozzles) { "${at[0]}" })).put("wipe_tower_y", JSONArray(List(nozzles) { "${at[1]}" }))
 
     companion object {
-        const val NO_ROOM = "There's no room beside the model for the tower that gets each nozzle flowing. Drag the tower to a free place, move the model towards a corner, make it smaller, print fewer copies, or print it in one colour."
+        const val NO_ROOM = "There's no room beside the model for the tower that gets each nozzle flowing. Drag the tower to a free place, move the model towards a corner, make it smaller, print fewer copies, or print it in one color."
         const val CLOSE = "The tower is too close to the model. Drag it further away, or let the app place it."
         const val TOUCH = "The tower and the model, or something printed around it such as supports or a brim, would touch. Move the tower further away and slice again."
         /** Orca's own names. */

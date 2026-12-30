@@ -74,7 +74,7 @@ class SceneTest {
     }
 
     /** The same for a painted model (BALL) and its print by nozzle (PAINTED, a finished G-code file). */
-    @Test fun `write out colours`() {
+    @Test fun `write out colors`() {
         val out = File(System.getenv("SCENES") ?: return).apply { mkdirs() }; val ball = File(System.getenv("BALL") ?: return); val path = Toolpath.read(File(System.getenv("PAINTED")!!))!!
         fun save(name: String, bytes: Int, fill: ByteBuffer.() -> Unit) = File(out, name).writeBytes(ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN).apply(fill).array())
         val mesh = Arrivals.look(ball, ball.name, out).single().read(); val d = mesh.make!!.drawn; val bed = Bed(0.0, 0.0, 270.0, 270.0, 270.0); val t = Turned.of(mesh, Turn()); val at = Placed.of(t, Pose(), bed)

@@ -60,8 +60,19 @@ class Mesh(val xyz: FloatBuffer, val make: Make? = null, val painted: Marks? = n
     class TooDetailed : Exception()
 }
 
-/** A turn, as a 3 by 3 matrix written row by row. */
+/** A turn, as a 3 by 3 matrix written row by row. It can stretch and mirror as well. */
 class Turn(val m: DoubleArray = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)) {
+    /** Turned inside out as well: what was right is left. */
+    val mirrored = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]) < 0
+    /** Whether it only turns and mirrors, and leaves every side as long as it was. */
+    val rigid = (0..2).all { a -> (0..a).all { b -> abs(m[a] * m[b] + m[3 + a] * m[3 + b] + m[6 + a] * m[6 + b] - if (a == b) 1.0 else 0.0) < 1e-6 } }
+    /** Whether the model lies the way it came, apart from being stretched or mirrored. */
+    val upright = m.indices.all { it % 4 == 0 || abs(m[it]) < 1e-9 }
+    /** What takes it back again. */
+    fun back(): Turn {
+        val d = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6])
+        return Turn(doubleArrayOf(m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4], m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5], m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3]).also { a -> for (i in a.indices) a[i] /= d })
+    }
     val none get() = m.indices.all { abs(m[it] - if (it % 4 == 0) 1.0 else 0.0) < 1e-9 }
     fun x(x: Double, y: Double, z: Double) = m[0] * x + m[1] * y + m[2] * z
     fun y(x: Double, y: Double, z: Double) = m[3] * x + m[4] * y + m[5] * z
@@ -70,6 +81,8 @@ class Turn(val m: DoubleArray = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
     fun then(next: Turn) = Turn(DoubleArray(9) { i -> (0..2).sumOf { k -> next.m[i / 3 * 3 + k] * m[k * 3 + i % 3] } })
 
     companion object {
+        /** Makes everything this many times as long, from left to right, front to back and upwards. Less than nothing mirrors it. */
+        fun stretch(x: Double, y: Double, z: Double) = Turn(doubleArrayOf(x, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, z))
         /** Around X (0), Y (1) or Z (2). Quarter turns are exact. */
         fun about(axis: Int, degrees: Int): Turn {
             val d = Math.floorMod(degrees, 360)
@@ -190,12 +203,12 @@ class Copy(val name: String, val outline: List<Pair<Double, Double>>, val thing:
 
 /** Writes the model as the pose wants it, with its lower corner at zero. */
 fun Mesh.write(to: File, t: Turned, percent: Double) {
-    val k = percent / 100.0; val b = ByteBuffer.allocate(50 * 4096).order(ByteOrder.LITTLE_ENDIAN); val p = FloatArray(9)
+    val k = percent / 100.0; val b = ByteBuffer.allocate(50 * 4096).order(ByteOrder.LITTLE_ENDIAN); val p = FloatArray(9); val over = t.turn.mirrored // or its outside would be its inside
     BufferedOutputStream(to.outputStream()).use { out ->
         out.write(ByteArray(80)); out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(triangles).array())
         for (i in 0 until triangles) {
             for (v in 0..2) {
-                val x = xyz.get(9 * i + 3 * v).toDouble(); val y = xyz.get(9 * i + 3 * v + 1).toDouble(); val z = xyz.get(9 * i + 3 * v + 2).toDouble()
+                val o = 9 * i + 3 * if (over && v > 0) 3 - v else v; val x = xyz.get(o).toDouble(); val y = xyz.get(o + 1).toDouble(); val z = xyz.get(o + 2).toDouble()
                 p[3 * v] = ((t.turn.x(x, y, z) - t.low[0]) * k).toFloat(); p[3 * v + 1] = ((t.turn.y(x, y, z) - t.low[1]) * k).toFloat(); p[3 * v + 2] = ((t.turn.z(x, y, z) - t.low[2]) * k).toFloat()
             }
             val n = facing(p); for (c in n) b.putFloat(c); for (c in p) b.putFloat(c); b.putShort(0)
@@ -203,6 +216,13 @@ fun Mesh.write(to: File, t: Turned, percent: Double) {
         }
         out.write(b.array(), 0, b.position())
     }
+}
+
+/** The model as it stands, as a model of its own. What is painted on its triangles still fits. */
+fun Mesh.standing(t: Turned, percent: Double): Mesh {
+    val k = percent / 100; val out = Mesh.room(triangles * 9)
+    for (i in 0 until triangles * 3) { val x = xyz.get(3 * i).toDouble(); val y = xyz.get(3 * i + 1).toDouble(); val z = xyz.get(3 * i + 2).toDouble(); out.put(((t.turn.x(x, y, z) - t.low[0]) * k).toFloat()); out.put(((t.turn.y(x, y, z) - t.low[1]) * k).toFloat()); out.put(((t.turn.z(x, y, z) - t.low[2]) * k).toFloat()) }
+    return Mesh(out.apply { rewind() })
 }
 
 /** Which way a triangle faces, or zeros for one without a surface. */

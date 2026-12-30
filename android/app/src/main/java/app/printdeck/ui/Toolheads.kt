@@ -77,7 +77,7 @@ private fun Toolhead(h: Heater, slot: Slot?, known: Boolean, active: Boolean, /*
             Text("${Math.round(h.temp)}°", color = ink, style = MaterialTheme.typography.headlineSmall, maxLines = 1, softWrap = false)
             Text(if (on) "to ${Math.round(h.target)}°" else "Off", style = MaterialTheme.typography.bodySmall, color = if (on && !active) c.primary else faint, maxLines = 1, softWrap = false)
         }
-        // The nozzle, in the accent colour while it heats.
+        // The nozzle, in the accent color while it heats.
         val tip = if (on) c.primary else metal
         Canvas(Modifier.size(22.dp, 15.dp)) {
             val w = size.width; val x = w / 2; val a = 6.dp.toPx(); val t = 1.5.dp.toPx()

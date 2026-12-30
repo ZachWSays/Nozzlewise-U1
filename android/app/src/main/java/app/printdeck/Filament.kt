@@ -126,11 +126,11 @@ object FilamentCheck {
         s.slots.withIndex().firstOrNull { (i, x) -> i != not && x.present && x.type.isNotEmpty() && family(x.type) == family(want) }?.let { " There is ${it.value.type} in nozzle ${it.index + 1}." }.orEmpty()
 }
 
-/** Finds a nozzle for each colour of a model. */
+/** Finds a nozzle for each color of a model. */
 object ColourMatch {
     private fun apart(a: Int, b: Int) = listOf(16 to 0.30, 8 to 0.59, 0 to 0.11).sumOf { (s, w) -> ((a shr s and 255) - (b shr s and 255)).let { w * it * it } }
 
-    /** For each wanted colour the nozzle, from 0, whose spool looks most like it. Each gets its own where there are enough; colours nobody knows get what is left. */
+    /** For each wanted color the nozzle, from 0, whose spool looks most like it. Each gets its own where there are enough; colors nobody knows get what is left. */
     fun nozzles(want: List<Int?>, slots: List<Slot>, count: Int): List<Int> {
         val there = (0 until count).filter { slots.getOrNull(it)?.present ?: slots.isEmpty() }.ifEmpty { (0 until count).toList() }
         fun cost(w: Int?, n: Int): Double { val c = slots.getOrNull(n)?.color; return if (w == null || c == null) 20_000.0 else apart(w, c) }
@@ -151,7 +151,7 @@ object SpoolMatch {
 
     /**
      * [presets] maps each preset's name to its material. [before] is the one last used with this spool; without one, the name that
-     * says most about the spool wins, then the one that names its colour, then [now]. Null when none is for this material.
+     * says most about the spool wins, then the one that names its color, then [now]. Null when none is for this material.
      */
     fun pick(slot: Slot, presets: Map<String, String>, before: String?, now: String): String? {
         val fit = presets.filterValues { suits(slot, it) }.keys
@@ -168,7 +168,7 @@ object SpoolMatch {
         return pick(slot, presets.filterKeys { it in mine }, before, now) ?: pick(slot, presets, before, now)
     }
 
-    /** 1 when a preset's name has the spool's colour in it, -1 when it has only other colours, 0 when it names none or the spool's is unknown. */
+    /** 1 when a preset's name has the spool's color in it, -1 when it has only other colors, 0 when it names none or the spool's is unknown. */
     fun colour(preset: String, rgb: Int?): Int {
         val named = words(preset).mapNotNull { w -> COLOURS.entries.find { w in it.value }?.key }
         return if (rgb == null || named.isEmpty()) 0 else if (named.any { it in names(rgb) }) 1 else -1
@@ -176,7 +176,7 @@ object SpoolMatch {
     private val COLOURS = mapOf("black" to setOf("BLACK"), "white" to setOf("WHITE", "IVORY", "CREAM"), "grey" to setOf("GREY", "GRAY", "SILVER"), "red" to setOf("RED"), "orange" to setOf("ORANGE"),
         "brown" to setOf("BROWN", "BRONZE", "COPPER"), "yellow" to setOf("YELLOW", "GOLD"), "green" to setOf("GREEN", "OLIVE"), "cyan" to setOf("CYAN", "TEAL", "TURQUOISE"), "blue" to setOf("BLUE", "NAVY"),
         "purple" to setOf("PURPLE", "VIOLET", "LAVENDER"), "pink" to setOf("PINK", "MAGENTA"))
-    /** What people may call a colour. Neighbouring colours overlap, since a printer's list of colours is coarse. */
+    /** What people may call a color. Neighbouring colors overlap, since a printer's list of colors is coarse. */
     private fun names(rgb: Int): Set<String> {
         val r = rgb shr 16 and 255; val g = rgb shr 8 and 255; val b = rgb and 255
         val max = maxOf(r, g, b); val span = max - minOf(r, g, b)
@@ -189,6 +189,6 @@ object SpoolMatch {
             if (hue in 250f..310f) add("purple"); if (hue in 295f..350f || (hue < 15 || hue > 340) && max > 200 && span < 150) add("pink")
         }
     }
-    /** How a spool is remembered: with its colour, then without. */
+    /** How a spool is remembered: with its color, then without. */
     fun keys(slot: Slot) = listOf(slot.type, slot.kind, slot.vendor).joinToString("|").uppercase().let { listOf("$it|${slot.color ?: ""}", it) }
 }

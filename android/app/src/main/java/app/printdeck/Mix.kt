@@ -10,7 +10,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** A colour made of two or three loaded filaments that take turns, layer by layer. Each part is a nozzle, from 0, and how many layers in a row are its share. */
+/** A color made of two or three loaded filaments that take turns, layer by layer. Each part is a nozzle, from 0, and how many layers in a row are its share. */
 data class Mix(val parts: List<Pair<Int, Int>>) {
     val nozzles get() = parts.map { it.first }.toSet()
     private val all get() = parts.sumOf { it.second }
@@ -19,7 +19,7 @@ data class Mix(val parts: List<Pair<Int, Int>>) {
     /** Whether a printer with [count] nozzles can print it. */
     fun fits(count: Int) = parts.size in 2..3 && nozzles.size == parts.size && parts.all { it.first in 0 until count && it.second in 1..9 }
     val name get() = "Mix of " + parts.map { "${it.first + 1}" }.let { it.dropLast(1).joinToString() + " and " + it.last() }
-    /** "2 layers red, 1 layer yellow", with the nozzle for a colour that has no name or that two of them share. */
+    /** "2 layers red, 1 layer yellow", with the nozzle for a color that has no name or that two of them share. */
     fun words(colours: (Int) -> Int?): String {
         val called = parts.map { (n, _) -> colours(n)?.let(Filaments::colour)?.name?.lowercase() }
         return parts.indices.joinToString { i -> val k = parts[i].second; "$k ${if (k == 1) "layer" else "layers"} " + (called[i]?.takeIf { w -> called.count { it == w } == 1 } ?: "from nozzle ${parts[i].first + 1}") }
@@ -33,7 +33,7 @@ data class Mix(val parts: List<Pair<Int, Int>>) {
     private fun percents(): List<Int> { val p = parts.map { it.second * 100 / all }.toMutableList(); parts.indices.sortedByDescending { parts[it].second * 100 % all }.take(100 - p.sum()).forEach { p[it]++ }; return p }
 
     companion object {
-        /** In [Colouring.mixes], the key of the mix for a model that is printed in one colour. */
+        /** In [Colouring.mixes], the key of the mix for a model that is printed in one color. */
         const val WHOLE = 0
         private fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
         /** What two filaments can be mixed as, from most of the first to most of the second. */
@@ -49,7 +49,7 @@ data class Mix(val parts: List<Pair<Int, Int>>) {
 
         /**
          * The mix that comes closest to [want], where that is clearly closer than any one filament, or null.
-         * [colours] are the nozzles that can be used with their colours, and [kind] tells which of them go together.
+         * [colours] are the nozzles that can be used with their colors, and [kind] tells which of them go together.
          */
         fun closest(want: Int, colours: Map<Int, Int>, kind: (Int) -> String): Mix? {
             val single = colours.values.minOfOrNull { Blend.apart(want, it) } ?: return null; if (single < 14) return null
@@ -80,7 +80,7 @@ object Blend {
         if (strong >= 1 && abs(hue - 210) < 30) hue += 10.38 * (1 - abs(hue - 210) / 30) * even
         return rgb(l, strong * cos(Math.toRadians(hue)), strong * sin(Math.toRadians(hue)))
     }
-    /** How different two colours look: up to about 2 can't be seen, and from 10 it's plain. */
+    /** How different two colors look: up to about 2 can't be seen, and from 10 it's plain. */
     fun apart(a: Int, b: Int): Double { val x = lab(a); val y = lab(b); return sqrt((0..2).sumOf { (x[it] - y[it]).pow(2) }) }
 
     private fun linear(v: Int) = (v / 255.0).let { if (it <= 0.04045) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }

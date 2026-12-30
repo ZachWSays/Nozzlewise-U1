@@ -1,6 +1,6 @@
-# How a mixed colour looks
+# How a mixed color looks
 
-The sums in `Blend` (`android/app/src/main/java/app/printdeck/Mix.kt`), which guess the colour of layers that take turns, are a port of **prusa-fdm-mixer** by Prusa Research, <https://github.com/prusa3d/prusa-fdm-mixer>, commit `75fcd72`, read by way of `FilamentMixPredictor.kt` in Your One Slicer for Android (see `U1-Slicer.md`). Licence: MIT.
+The sums in `Blend` (`android/app/src/main/java/app/printdeck/Mix.kt`), which guess the color of layers that take turns, are a port of **prusa-fdm-mixer** by Prusa Research, <https://github.com/prusa3d/prusa-fdm-mixer>, commit `75fcd72`, read by way of `FilamentMixPredictor.kt` in Your One Slicer for Android (see `U1-Slicer.md`). Licence: MIT.
 
 ```
 MIT License

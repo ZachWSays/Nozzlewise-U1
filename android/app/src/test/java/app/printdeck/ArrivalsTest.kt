@@ -53,7 +53,7 @@ class ArrivalsTest {
         val o = look(bambu("<config><object id=\"3\"><metadata key=\"name\" value=\"Frame\"/></object><object id=\"4\"><metadata key=\"name\" value=\"Lid\"/></object></config>"))
         assertEquals(listOf("Thing", "Frame", "Lid"), o.map { it.name }); assertEquals(12, o[0].read().triangles); assertEquals(4, o[2].read().triangles)
     }
-    @Test fun `colours and cut-outs come along`() {
+    @Test fun `colors and cut-outs come along`() {
         fun make(s: String) = look(bambu("<config><object id=\"3\">$s</object></config>"))[1].also { assertNull(it.note) }.read().make
         val two = make("<metadata key=\"extruder\" value=\"1\"/><part id=\"1\" subtype=\"normal_part\"><metadata key=\"extruder\" value=\"2\"/></part><part id=\"2\" subtype=\"normal_part\"/>")!!
         assertEquals(listOf(1, 2), two.filaments); assertFalse(two.cuts); assertEquals(listOf(1, 0), listOf(0, 4).map { two.drawn.tone[it].toInt() })
@@ -71,7 +71,7 @@ class ArrivalsTest {
         }
         for (a in listOf("", "paint_supports=\"\"", "paint_supports=\"0\"", "paint_supports=\"zz\"", "paint_color=\"8\"", "paint_seam=\"4\"")) assertNull(a, read(a, "<item objectid=\"2\"/>").painted)
     }
-    @Test fun `a colour change at some height is told`() = assertTrue("changes colour" in look(zip("3D/3dmodel.model" to model("<object id=\"1\">${shape()}</object>", "<item objectid=\"1\"/>"),
+    @Test fun `a color change at some height is told`() = assertTrue("changes color" in look(zip("3D/3dmodel.model" to model("<object id=\"1\">${shape()}</object>", "<item objectid=\"1\"/>"),
         "Metadata/custom_gcode_per_layer.xml" to "<custom_gcodes_per_layer><plate><plate_info id=\"1\"/><layer top_z=\"2\" type=\"2\" extruder=\"2\"/></plate></custom_gcodes_per_layer>")).single().note!!)
     @Test fun `a zip offers its models and nothing else`() {
         val inner = zip("3D/3dmodel.model" to model("<object id=\"1\">${shape()}</object>", "<item objectid=\"1\"/>")).readBytes()

@@ -53,7 +53,7 @@ import app.printdeck.Tint
 import app.printdeck.Shared
 import app.printdeck.repo
 
-/** A cardboard spool with this colour wound on it; grey when the colour isn't known. */
+/** A cardboard spool with this color wound on it; grey when the color isn't known. */
 @Composable
 fun SpoolPicture(colour: Int?, size: Dp, modifier: Modifier = Modifier) = Canvas(modifier.size(size)) {
     val c = colour ?: 0x9A98A5
@@ -97,7 +97,7 @@ fun LoadedFilament(s: PrinterState) {
 @Composable
 fun SpoolColour(c: Int?) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
     if (c != null) Box(Modifier.size(14.dp).background(rgb(c), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
-    Quiet(c?.let(Filaments::colourName) ?: "Colour not set")
+    Quiet(c?.let(Filaments::colourName) ?: "Color not set")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -131,7 +131,7 @@ fun LoadedMenu(s: PrinterState, close: () -> Unit) = OnBox {
             }
         }
         if (p.loaded.isNotEmpty()) {
-            Text("Colour", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleMedium)
+            Text("Color", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleMedium)
             Colours(p.loadedColour, 6) { x -> set { it.copy(loadedColour = x) } }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {

@@ -208,7 +208,7 @@ private fun PrinterCard(s: PrinterState, hold: () -> Unit, open: () -> Unit) = O
     }
 }
 
-/** All of the printer's lights at once. Their colour and brightness are on the printer's own page. */
+/** All of the printer's lights at once. Their color and brightness are on the printer's own page. */
 @Composable
 private fun LightSwitch(s: PrinterState, lit: Boolean) {
     val repo = LocalContext.current.repo

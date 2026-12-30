@@ -36,7 +36,7 @@ class RollTest {
         assertEquals("Nozzle 1 needs about 100 g, and Spoolman says its spool has 80 g left.", Roll.short(one, s(1, 4), rolls)); assertNull(Roll.short(one, s(4, 1), rolls))
         assertNull(Roll.short(one, s(8), rolls)); assertNull(Roll.short(one, s(0), rolls)); assertNull(Roll.short(one, s(1), emptyMap())); assertNull(Roll.short(null, s(1), rolls)); assertNull(Roll.short(one, null, rolls))
         assertNull(Roll.short(one.copy(filamentG = 0.0), s(1), rolls)); assertNull(Roll.short(one, Spools(listOf(Slot("PLA", 0, false, spool = 1)), listOf(0)), rolls))
-        // Millimetres or grams for each: only the shares count. Two colours can come from the same nozzle.
+        // Millimetres or grams for each: only the shares count. Two colors can come from the same nozzle.
         val three = Meta("b", filamentG = 200.0, materials = listOf("PLA", "PLA", "PLA"), used = listOf(1000.0, 0.0, 3000.0))
         assertEquals(mapOf(0 to 50.0, 2 to 150.0), Roll.needs(three, listOf(0, 1, 2))); assertEquals(mapOf(1 to 200.0), Roll.needs(three, listOf(1, 0, 1)))
         assertEquals("Nozzle 2 needs about 200 g, and Spoolman says its spool has 80 g left.", Roll.short(three, s(4, 1, map = listOf(1, 0, 1)), rolls)); assertNull(Roll.short(three, s(1, 4, 4), rolls))

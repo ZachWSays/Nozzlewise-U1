@@ -50,7 +50,7 @@ class Painted(val paint: (Surface.Hand, Surface) -> Unit, val supports: Supports
             "auto" to Painted({ _, _ -> }, auto, true, true), "block one" to Painted(wipe(1, B), auto, true, false), "block all" to Painted(all(B), auto, false, false), "only one" to Painted(wipe(-1, W), only, true, false),
             "only nothing" to Painted({ _, _ -> }, only, true, true), "only blocked" to Painted(wipe(-1, B), only, false, true), "tree one" to Painted(wipe(1, W), only.copy(tree = true), false, true), "tree block" to Painted(wipe(1, B), auto.copy(tree = true), true, false),
             "half size" to Painted(wipe(1, B), auto, true, false, percent = 60.0), "turned" to Painted(wipe(1, B), auto, true, false, turn = Turn.about(2, 180)), "plate" to Painted(wipe(1, B), auto, true, false, others = 1),
-            "two colours" to Painted(wipe(1, B), auto, true, false, colours = mapOf(1 to 0, 2 to 1), pieces = listOf(TEE[0], MarksTest.block(2, listOf(-30f, 0f, 15f), listOf(30f, 16f, 20f)))), "mirrored" to Painted(wipe(1, B), auto, true, false, colours = mapOf(1 to 0, 2 to 1), pieces = mirror),
+            "two colors" to Painted(wipe(1, B), auto, true, false, colours = mapOf(1 to 0, 2 to 1), pieces = listOf(TEE[0], MarksTest.block(2, listOf(-30f, 0f, 15f), listOf(30f, 16f, 20f)))), "mirrored" to Painted(wipe(1, B), auto, true, false, colours = mapOf(1 to 0, 2 to 1), pieces = mirror),
             "from another slicer" to Painted({ _, _ -> }, auto, true, false, start = { m -> Marks.of(List(m.triangles) { i -> val t = DoubleArray(9) { m.xyz.get(9 * i + it).toDouble() }; if (listOf(2, 5, 8).all { t[it] == 15.0 }) Twig.of(cut(t, 0).reversed()) else null }) }),
             "off" to Painted(all(W), Supports(on = false), false, false),
         )
@@ -132,7 +132,7 @@ class MarksTest {
     private fun seen(d: Drawn, back: (DoubleArray) -> DoubleArray = { it }) = d.tone.indices.map { i -> "${d.tone[i]} " + (0..2).map { c -> back(DoubleArray(3) { d.xyz.get(9 * i + 3 * c + it).toDouble() }).joinToString(" ") { "%.2f".format(it + 1e-4) } }.sorted() }.sorted()
     @Test fun `what is written for the engine opens with the same painting`() {
         val base = JSONObject("""{"printable_area":["0x0","270x0","270x270","0x270"],"printable_height":"270","nozzle_diameter":["0.4"],"gcode_flavor":"klipper","layer_height":"0.2","filament_type":["PLA"]}""")
-        for (name in listOf("block one", "block all", "mirrored", "two colours")) {
+        for (name in listOf("block one", "block all", "mirrored", "two colors")) {
             val p = Painted.cases.getValue(name); val dir = java.nio.file.Files.createTempDirectory("marks").toFile(); val cut = p.prepare(dir, base); assertNotNull(cut); val make = Make(p.pieces, emptyList()); val mesh = Mesh(make.drawn.xyz); val s = Surface(mesh); val marks = s.Hand(null).also { p.paint(it, s) }.marks()
             val o = Arrivals.look(File(dir, "model.3mf"), "model.3mf", dir).first().read(); assertNotNull(name, o.painted); val low = DoubleArray(3) { a -> (a until o.xyz.capacity() step 3).minOf { o.xyz.get(it) }.toDouble() }; val was = DoubleArray(3) { a -> (a until mesh.xyz.capacity() step 3).minOf { mesh.xyz.get(it) }.toDouble() }
             assertEquals(name, seen(marks.drawn(mesh)!!) { q -> DoubleArray(3) { q[it] - was[it] } }, seen(o.painted!!.drawn(o)!!) { q -> DoubleArray(3) { q[it] - low[it] } }); dir.deleteRecursively()

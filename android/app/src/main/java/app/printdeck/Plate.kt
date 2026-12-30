@@ -36,7 +36,7 @@ class Plate private constructor(val items: List<Item>, val spots: List<List<Spot
 
     companion object {
         class Full(why: String = "These don't all fit on the bed together. Tap Arrange to try turning them, make some smaller, print fewer copies, or take one off.") : Exception(why)
-        /** The most models on one plate. The picture has this many colours. */
+        /** The most models on one plate. The picture has this many colors. */
         const val MOST = 32
         private fun thing(i: Int) = "thing$i"
 
@@ -68,7 +68,7 @@ class Plate private constructor(val items: List<Item>, val spots: List<List<Spot
                 n += x.model.mesh.triangles * x.pose.copies; n
             }
             all.rewind(); val tone = ByteArray(n); for (i in items.indices) tone.fill(i.toByte(), if (i == 0) 0 else ends[i - 1], ends[i])
-            // To the screen, each item is a colour of its own.
+            // To the screen, each item is a color of its own.
             val at = hand?.let { h -> val x = h.spots.minOf { l -> l.minOf { it.x } }; val y = h.spots.minOf { l -> l.minOf { it.y } }; val w = items.indices.maxOf { i -> h.spots[i].maxOf { it.x } + items[i].size[0] } - x; val d = items.indices.maxOf { i -> h.spots[i].maxOf { it.y } + items[i].size[1] } - y
                 Placed(doubleArrayOf(w, d, items.maxOf { it.size[2] }), listOf(Spot(x, y)), x + w / 2 - (bed.left + bed.right) / 2, y + d / 2 - (bed.front + bed.back) / 2, h.trouble) }
             return Plate(items, spots, Mesh(all, Make(emptyList(), emptyList(), Drawn(all, tone))), ends, apart, at, hand, near)

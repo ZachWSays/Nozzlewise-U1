@@ -47,7 +47,7 @@ class FilamentCheckTest {
         assertEquals("PCTG", FilamentCheck.family("PCTG")); assertEquals("PC", FilamentCheck.family("PC-ABS")); assertEquals("PETG", FilamentCheck.family("PETG HF")); assertEquals("PET", FilamentCheck.family("PET-CF"))
         assertEquals("PA", FilamentCheck.family("PA6-CF")); assertEquals("PA", FilamentCheck.family("PAHT-CF")); assertEquals("TPU", FilamentCheck.family("TPU 95A"))
     }
-    @Test fun `reads spools and colours`() {
+    @Test fun `reads spools and colors`() {
         val s = u1("""["PLA","NONE","PETG","NONE"]""", sub = """["CF","NONE","HF","NONE"]""")
         assertEquals(Slot("PLA-CF", 0xFF8800), s.slots[0]); assertEquals(Slot("", null), s.slots[1]); assertEquals("PETG", s.slots[2].type); assertNull(Spools.from(JSONObject("{}")))
         assertEquals(listOf("PLA", "PETG"), file("\\\"PLA\\\";\\\"PETG\\\"", "[1,2]").materials)
@@ -75,7 +75,7 @@ class FilamentCheckTest {
         assertEquals(listOf("PLA Matte", "PETG-CF"), s.map { it.words }); assertEquals("Snapmaker", s[0].vendor); assertEquals("", s[1].vendor)
     }
 
-    @Test fun `a loaded spool's colour picks between presets`() {
+    @Test fun `a loaded spool's color picks between presets`() {
         val mine = mapOf("3D-Fuel PCTG Pro @Snapmaker U1 (0.4 nozzle)" to "PCTG", "CHCKX PCTG Purple" to "PCTG", "Geeetech PETG Purple (3DFP 4tOzLLBlh)" to "PETG", "PETG" to "PETG", "PLA Silk" to "PLA", "PLA Red" to "PLA")
         fun pick(type: String, rgb: Int?, kind: String = "", now: String = "PLA Silk") = SpoolMatch.pick(Slot(type, rgb, kind = kind), mine, null, now)
         assertEquals("CHCKX PCTG Purple", pick("PCTG", 0x8E24AA)); assertEquals("3D-Fuel PCTG Pro @Snapmaker U1 (0.4 nozzle)", pick("PCTG", 0x000000, now = "CHCKX PCTG Purple"))

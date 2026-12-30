@@ -41,13 +41,13 @@ fun BackupPanel(snack: SnackbarHostState) {
     }
     Panel {
         PanelTitle("Backup")
-        Quiet("Puts your printers, slicing presets, alerts and colours in one file, for another phone or a new one. Your own background picture isn't in it. Keys and passwords aren't in it: ${if (app.printdeck.BuildConfig.U1) "set up remote access again on the other phone, if you use it." else "on the other phone you sign in to Tailscale and enter those again."}")
+        Quiet("Puts your printers, slicing presets, alerts and colors in one file, for another phone or a new one. Your own background picture isn't in it. Keys and passwords aren't in it: ${if (app.printdeck.BuildConfig.U1) "set up remote access again on the other phone, if you use it." else "on the other phone you sign in to Tailscale and enter those again."}")
         Secondary("Save a backup", Modifier.fillMaxWidth()) { save.launch("Nozzlewise backup ${SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())}.json") }
         Secondary("Restore a backup", Modifier.fillMaxWidth()) { open.launch(arrayOf("*/*")) }
     }
     found?.let { b ->
         val day = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(b.at))
-        Confirm("Restore this backup?", "It's from $day and has ${b.printers.size} ${if (b.printers.size == 1) "printer" else "printers"} and presets for ${b.presets.size}. They replace the printers, presets, alerts and colours on this phone. Keys saved on this phone stay. Nothing changes on the printers.", "Restore", true, { found = null }) {
+        Confirm("Restore this backup?", "It's from $day and has ${b.printers.size} ${if (b.printers.size == 1) "printer" else "printers"} and presets for ${b.presets.size}. They replace the printers, presets, alerts and colors on this phone. Keys saved on this phone stay. Nothing changes on the printers.", "Restore", true, { found = null }) {
             scope.launch { snack.showSnackbar(try { repo.restore(b); "Backup restored" } catch (e: IOException) { "Couldn't restore it: ${e.message}" }) }
         }
     }

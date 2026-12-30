@@ -11,7 +11,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Models to mix colours in, and what has to come out. */
+/** Models to mix colors in, and what has to come out. */
 class Mixture(val mixes: Map<Int, Mix>, val colours: Map<Int, Int>?, val pieces: List<Piece>, val support: Supports = Supports(on = false), val copies: Int = 1, val others: Int = 0, val wish: TowerWish = TowerWish(), val same: Boolean = true) {
     fun prepare(dir: File, base: JSONObject): Cut {
         val profile = support.into(base); val make = Make(pieces, emptyList()); val pose = Pose(copies = copies); val tints = listOf(0xE02020, 0xF0D000, 0x2040E0, 0xF0F0F0); dir.mkdirs()
@@ -39,7 +39,7 @@ class Mixture(val mixes: Map<Int, Mix>, val colours: Map<Int, Int>?, val pieces:
         for (k in keys) {
             val mix = mixes[if (colours == null) Mix.WHOLE else k]; val seen = layers.mapNotNull { it[k] }; println("MIXED $name part $k " + seen.take(16).joinToString(" ") { s -> s.sorted().joinToString("/") { "${it + 1}" } } + " of ${seen.size}, tower on $tower of ${layers.size}, supports by $under, nozzles $used")
             if (pieces[0].paint == null) assertTrue("$name: one nozzle for each layer", seen.all { it.size == 1 })
-            // On a painted model every layer has the plain colour and one of the mix.
+            // On a painted model every layer has the plain color and one of the mix.
             if (pieces[0].paint != null) { if (k == 1) { val m = mixes.getValue(2).parts.map { it.first }; val own = colours!!.getValue(1); assertTrue(name, seen.count { own in it && it.size == 2 } >= seen.size - 6); for (n in m) assertEquals(name, seen.size / 2.0, seen.count { n in it }.toDouble(), 3.0) } }
             else if (mix == null) assertTrue("$name: a plain part keeps its nozzle", seen.all { it == setOf(colours!!.getValue(k)) })
             else { val all = mix.parts.sumOf { it.second }; for ((n, share) in mix.parts) assertEquals("$name nozzle ${n + 1}", seen.size * share / all.toDouble(), seen.count { n in it }.toDouble(), 2.0) }
@@ -99,7 +99,7 @@ class MixTest {
         assertEquals(setOf(0, 1, 3), Mixture.all.getValue("supports by 4").prepare(room, JSONObject(same.toString())).with.keys); assertEquals(setOf(0, 1, 3), Mixture.all.getValue("beside").prepare(room, JSONObject(same.toString())).with.keys)
         assertEquals(Mix.UNLIKE, runCatching { m.prepare(room, base("""["PLA","PETG","PLA","PLA"]""")) }.exceptionOrNull()?.message); room.deleteRecursively()
     }
-    @Test fun `the picture that is drawn has the colour of the mix, and the shelf forgets it`() { val c = Colouring(mapOf(1 to 0, 2 to 1), mixes = mapOf(2 to Mix(listOf(1 to 1, 2 to 1)))); assertEquals(setOf(0, 1, 2), c.model); assertEquals(setOf(1, 2), Colouring(one = true, mixes = mapOf(Mix.WHOLE to Mix(listOf(1 to 1, 2 to 1)))).model); assertEquals(setOf(0, 1), c.copy(mixes = emptyMap()).model) }
+    @Test fun `the picture that is drawn has the color of the mix, and the shelf forgets it`() { val c = Colouring(mapOf(1 to 0, 2 to 1), mixes = mapOf(2 to Mix(listOf(1 to 1, 2 to 1)))); assertEquals(setOf(0, 1, 2), c.model); assertEquals(setOf(1, 2), Colouring(one = true, mixes = mapOf(Mix.WHOLE to Mix(listOf(1 to 1, 2 to 1)))).model); assertEquals(setOf(0, 1), c.copy(mixes = emptyMap()).model) }
 
     /** Runs only here, twice, as the one in MakeTest: MIXED is a folder, and the engine leaves an "output.gcode" in each folder in between. PRESETS as there, or the U1 edition's own. */
     @Test fun `the engine takes turns as asked`() {

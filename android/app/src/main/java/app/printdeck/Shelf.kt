@@ -5,11 +5,12 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-/** How a model was set up when it was last on the bench. Colours follow the spools, so of those only "all in one" is kept. [marks] is [Marks.kept], [CLEARED], or null for what the file itself says. */
+/** How a model was set up when it was last on the bench. Colors follow the spools, so of those only "all in one" is kept. [marks] is [Marks.kept], [CLEARED], or null for what the file itself says. */
 data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val inside: Inside = Inside(), val one: Boolean = false, val base: Int? = null, val face: Int? = null, val tower: TowerWish = TowerWish(), val only: Boolean = false, val bore: String? = null, val marks: String? = null) {
     fun toJson(): JSONObject = JSONObject().put("turn", JSONArray(pose.turn.m.toList())).put("percent", pose.percent).put("copies", pose.copies).put("x", pose.x).put("y", pose.y).put("one", one).apply {
         supports?.let { put("supports", it) }; inside.walls?.let { put("walls", it) }; inside.infill?.let { put("infill", it) }; inside.pattern?.let { put("pattern", it) }
-        inside.layer?.let { put("layer", it) }; inside.brim?.let { put("brim", it) }; inside.brimWidth?.let { put("brimWidth", it) }; inside.top?.let { put("top", it) }; inside.bottom?.let { put("bottom", it) }
+        inside.layer?.let { put("layer", it) }; inside.brim?.let { put("brim", it) }; inside.brimWidth?.let { put("brimWidth", it) }; inside.top?.let { put("top", it) }; inside.bottom?.let { put("bottom", it) }; inside.seam?.let { put("seam", it) }
+        inside.more.let { m -> m.speed?.let { put("speed", it) }; if (m.nozzles.isNotEmpty()) put("hotter", JSONObject(m.nozzles.mapKeys { "${it.key}" })); m.bed?.let { put("warmer", it) }; m.iron?.let { put("iron", it) }; m.fuzzy?.let { put("fuzzy", it) }; if (m.vase) put("vase", true); m.holes?.let { put("holes", it) }; m.foot?.let { put("foot", it) } }
         base?.let { put("base", it) }; face?.let { put("face", it) }; if (!tower.on) put("noTower", true); tower.wall?.let { put("towerWall", it) }; if (tower.moved) put("towerX", tower.x).put("towerY", tower.y)
         pose.by?.let { l -> put("by", JSONArray(l.map { JSONArray(listOf(it.x, it.y)) })) }; if (only) put("onlyPainted", true); bore?.let { put("bore", it) }; marks?.let { put("marks", it) }
     }
@@ -24,7 +25,8 @@ data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val ins
             fun num(k: String) = if (o.has(k)) o.optDouble(k).takeIf { it.isFinite() } else null
             return Setup(Pose(Turn(m.toDoubleArray()), percent, o.optInt("copies", 1).coerceIn(1, 99), num("x") ?: 0.0, num("y") ?: 0.0,
                 o.optJSONArray("by")?.let { a -> List(a.length()) { i -> a.optJSONArray(i).doubles().takeIf { it.size == 2 && it.all { v -> v.isFinite() } }?.let { (x, y) -> Spot(x, y) } } }?.takeIf { it.isNotEmpty() && null !in it }?.filterNotNull()), if (o.has("supports")) o.optBoolean("supports") else null,
-                Inside(num("walls")?.toInt(), num("infill")?.toInt(), o.optString("pattern").ifEmpty { null }, num("layer"), o.optString("brim").ifEmpty { null }, num("brimWidth"), num("top")?.toInt(), num("bottom")?.toInt()), o.optBoolean("one"),
+                Inside(num("walls")?.toInt(), num("infill")?.toInt(), o.optString("pattern").ifEmpty { null }, num("layer"), o.optString("brim").ifEmpty { null }, num("brimWidth"), num("top")?.toInt(), num("bottom")?.toInt(), o.optString("seam").ifEmpty { null }, Finer(num("speed")?.toInt()?.coerceIn(10, 300), o.optJSONObject("hotter")?.let { h -> h.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.let { it to h.optInt(k).coerceIn(-50, 50) } }.toMap() }.orEmpty(), num("warmer")?.toInt()?.coerceIn(-50, 50),
+                    o.optString("iron").ifEmpty { null }, o.optString("fuzzy").ifEmpty { null }, o.optBoolean("vase"), num("holes")?.coerceIn(-1.0, 1.0), num("foot")?.coerceIn(0.0, 1.0))), o.optBoolean("one"),
                 num("base")?.toInt()?.takeIf { it >= 0 }, num("face")?.toInt()?.takeIf { it >= 0 }, TowerWish(!o.optBoolean("noTower"), null, num("towerWall")?.toInt()?.takeIf { it >= 0 }, num("towerX"), num("towerY")).let { if (it.moved) it else it.copy(x = null, y = null) },
                 o.optBoolean("onlyPainted"), o.optString("bore").ifEmpty { null }, o.optString("marks").ifEmpty { null })
         }

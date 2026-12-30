@@ -8,7 +8,7 @@ import kotlin.math.hypot
 /**
  * The first place in a finished slice where something is printed on nothing. Layer [layer], counted from 0, is [height] mm up.
  *
- * It is found in the lines themselves and not in the model, so holes, copies and colours are right by themselves, and a bridge
+ * It is found in the lines themselves and not in the model, so holes, copies and colors are right by themselves, and a bridge
  * that is held at both ends isn't mistaken for a part that hangs. It is a judgement: a warning, never a reason to refuse.
  */
 data class Hanging(val layer: Int, val height: Float) {
@@ -39,7 +39,7 @@ data class Hanging(val layer: Int, val height: Float) {
                     if ((i - cx) * (i - cx) + (j - cy) * (j - cy) <= c * c && below[j * wide + i]) return true
                 return false
             }
-            /** Counts the gaps between the infill of the layer below as part of it: a wall inside a model, where two colours meet, may stand on them. */
+            /** Counts the gaps between the infill of the layer below as part of it: a wall inside a model, where two colors meet, may stand on them. */
             fun close(l: Int) {
                 val todo = IntQueue()
                 fun look(i: Int, j: Int) { if (i in 0 until wide && j in 0 until deep && !below[j * wide + i]) { below.set(j * wide + i); todo.add(j * wide + i) } }

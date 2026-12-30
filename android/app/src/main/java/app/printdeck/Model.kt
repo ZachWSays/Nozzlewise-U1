@@ -124,7 +124,7 @@ data class AirFilter(val pin: String, val asked: Boolean, val reason: String? = 
 /** One Klipper light. [color] is red, green, blue, white from 0 to 1. */
 data class Light(val id: String, val color: List<Double>) {
     val name get() = id.substringAfter(' ')
-    /** The PCA9533 chip on MightyBoards (Creator Pro) knows only off, a third, two thirds and full for each colour. */
+    /** The PCA9533 chip on MightyBoards (Creator Pro) knows only off, a third, two thirds and full for each color. */
     val coarse get() = id.startsWith("pca9533 ")
     val on get() = color.any { it > 0.01 }
 

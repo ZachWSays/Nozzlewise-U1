@@ -52,7 +52,7 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     var isU1 = false; private set
     /** Lights that have only a white channel, such as the U1's chamber light. */
     var whiteOnly: Set<String> = emptySet(); private set
-    /** Lights with a separate white channel next to the colours. */
+    /** Lights with a separate white channel next to the colors. */
     var withWhite: Set<String> = emptySet(); private set
 
     private fun url(path: String, vararg q: Pair<String, String>): HttpUrl =
@@ -246,7 +246,7 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
 
     /**
      * Has the paxx12 firmware take over spool [id] from Spoolman for nozzle [n], or none with 0. It looks the spool up by itself a
-     * moment later, sets filament and colour by it, and links the spool's tag if it read one. Nothing heats or moves.
+     * moment later, sets filament and color by it, and links the spool's tag if it read one. Nothing heats or moves.
      */
     suspend fun setRoll(n: Int, id: Int): String? {
         val now = poll(); val slot = now.spools?.slots?.getOrNull(n)

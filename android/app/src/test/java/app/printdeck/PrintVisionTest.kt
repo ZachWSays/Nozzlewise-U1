@@ -11,7 +11,7 @@ class PrintVisionTest {
         assertEquals(listOf(Triple(40, 0, 400)), PrintVision.squares(480, 400))
     }
 
-    @Test fun `a flat frame keeps its colour through preprocessing`() {
+    @Test fun `a flat frame keeps its color through preprocessing`() {
         val t = PrintVision.prepare(IntArray(640 * 480) { 0x808080 }, 640, 80, 0, 480)
         assertEquals((128 / 255f - 0.485f) / 0.229f, t[0], 1e-4f); assertEquals((128 / 255f - 0.406f) / 0.225f, t.last(), 1e-4f)
     }

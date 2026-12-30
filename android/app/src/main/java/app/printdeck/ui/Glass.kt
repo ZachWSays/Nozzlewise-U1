@@ -48,7 +48,7 @@ fun barFill() = MaterialTheme.colorScheme.surfaceContainer.let { if (LocalLook.c
 fun Modifier.shiny(on: Boolean, fill: Color, shape: Shape) = if (!on) this else background(fill, shape)
     .background(Brush.verticalGradient(0f to white(0.34f), 0.49f to white(Glass.GLOSS), 0.5f to white(0f), 1f to white(0.2f)), shape).border(1.dp, rim, shape)
 
-/** Streaks of light over deep blue. Every colour is at most as bright as [Glass.SHINE], so however they mix, text can stand on them. */
+/** Streaks of light over deep blue. Every color is at most as bright as [Glass.SHINE], so however they mix, text can stand on them. */
 fun DrawScope.glass(owl: Painter?) {
     val w = size.width; val h = size.height; val shine = rgb(Glass.SHINE); val teal = rgb(Glass.TEAL)
     drawRect(Brush.verticalGradient(listOf(rgb(Glass.DEEP), rgb(Glass.BLUE), rgb(Glass.SEA), rgb(Glass.DEEP))))
