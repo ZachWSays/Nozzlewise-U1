@@ -261,11 +261,11 @@ class PresetResolver(private val engine: EngineSettings, private val builtIn: (S
  * What the owner wants for supports with this model. Null means "as the process says", and a profile stays exactly as it was
  * until something here differs from it. [base] and [face] are the nozzles, from 0, for the supports and for their layers that touch the model;
  * null prints them with what the model is printed with. [only] leaves out all but what is painted, see [Marks], and [bore] is how holes that get
- * narrower further up are closed, by Orca's own name.
+ * narrower further up are closed, by Orca's own name. [gentle] prints a last layer of another filament the careful way, see [ease].
  */
-data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedOnly: Boolean? = null, val angle: Int? = null, val base: Int? = null, val face: Int? = null, val only: Boolean = false, val bore: String? = null) {
+data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedOnly: Boolean? = null, val angle: Int? = null, val base: Int? = null, val face: Int? = null, val only: Boolean = false, val bore: String? = null, val gentle: Boolean = true) {
     /** With the process's own values filled in. */
-    fun with(p: JSONObject): Supports = Supports(on ?: (p.optString("enable_support") == "1"), tree ?: p.optString("support_type").startsWith("tree"), bedOnly ?: (p.optString("support_on_build_plate_only") == "1"), angle ?: p.optString("support_threshold_angle").toDoubleOrNull()?.toInt() ?: 30, base, face, only, bore ?: p.optString(BORE).ifEmpty { "none" })
+    fun with(p: JSONObject): Supports = Supports(on ?: (p.optString("enable_support") == "1"), tree ?: p.optString("support_type").startsWith("tree"), bedOnly ?: (p.optString("support_on_build_plate_only") == "1"), angle ?: p.optString("support_threshold_angle").toDoubleOrNull()?.toInt() ?: 30, base, face, only, bore ?: p.optString(BORE).ifEmpty { "none" }, gentle)
     /** Where nothing is painted to be supported, "only what is painted" would leave out everything. */
     fun on(marks: List<Marks?>) = if (only && marks.none { it?.wanted == true }) copy(only = false) else this
     /** The nozzles that print supports, on a printer with [count] of them. */
@@ -276,7 +276,7 @@ data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedO
         o.put("enable_support", "1").put("support_on_build_plate_only", if (all.bedOnly == true) "1" else "0").put("support_threshold_angle", "${all.angle}")
         // 0 is whatever is being printed with, not the nozzle a process may name.
         val count = p.optJSONArray("nozzle_diameter")?.length() ?: 1; fun of(n: Int?) = if (n != null && count > 1 && n < count) "${n + 1}" else "0"
-        o.put("support_filament", of(base)).put("support_interface_filament", of(face))
+        o.put("support_filament", of(base)).put("support_interface_filament", of(face)); if (!gentle && face != null) o.put(PLAIN, "1")
         val type = (if (all.tree == true) "tree" else "normal") + if (only) "(manual)" else "(auto)"
         // A style belongs to its own type.
         if (p.optString("support_type") != type) { if (p.optString("support_type").startsWith("tree") != all.tree) o.put("support_style", "default"); o.put("support_type", type) }
@@ -284,6 +284,8 @@ data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedO
     }
     companion object {
         private const val BORE = "counterbore_hole_bridging"
+        /** A note from [into] to [close], which takes it out again. No slicer gets to see it. */
+        private const val PLAIN = "nozzlewise_plain_supports"
         val bores = listOf("none" to "Leave it as it is", "partiallybridge" to "Partly bridged", "sacrificiallayer" to "Sacrificial layer")
         /** The nozzles that this profile prints supports with, besides those of the model. */
         fun named(p: JSONObject) = if (p.optString("enable_support") != "1") emptySet() else listOf("support_filament", "support_interface_filament").mapNotNull { p.optString(it).toIntOrNull()?.minus(1)?.takeIf { n -> n >= 0 && n < (p.optJSONArray("nozzle_diameter")?.length() ?: 1) } }.toSet()
@@ -292,13 +294,33 @@ data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedO
         fun parts(face: String, model: String, made: Boolean = false): Boolean { val a = FilamentCheck.family(face); val b = FilamentCheck.family(model); return a != b && (made || a == "PLA" && b in PETG || a in PETG && b == "PLA") }
         /** Closes the gap under the model where the supports' last layers don't stick to it, for a smooth underside. [model] are the nozzles that print the model. */
         fun close(p: JSONObject, model: Set<Int>): Boolean {
-            if (p.optString("enable_support") != "1") return false; val n = (p.optString("support_interface_filament").toIntOrNull() ?: 0) - 1; if (n < 0 || n in model) return false
+            val gentle = p.remove(PLAIN) == null; if (p.optString("enable_support") != "1") return false; val n = (p.optString("support_interface_filament").toIntOrNull() ?: 0) - 1; if (n < 0 || n in model) return false
             fun of(k: String, i: Int): String = p.optJSONArray(k)?.let { a -> a.optString(if (i < a.length()) i else 0) } ?: p.optString(k)
             val made = of("filament_is_support", n) == "1" || of("filament_soluble", n) == "1"
             if (model.any { !parts(of("filament_type", n), of("filament_type", it), made) }) return false
             p.put("support_top_z_distance", "0").put("support_interface_spacing", "0").put("support_interface_pattern", "rectilinear_interlaced")
             if ((p.optString("support_interface_top_layers").toIntOrNull() ?: 0) < 2) p.put("support_interface_top_layers", "2")
+            if (gentle && p.optString("support_filament") != "${n + 1}") ease(p, n, made)
             return true
+        }
+        private const val SLOW = 30.0
+        private const val COOL = 40
+        /**
+         * What doesn't stick to the model doesn't stick well to the supports and the tower below it either, and then clumps on the nozzle.
+         * Printed slowly, somewhat hotter, with less wind it has a better chance. A third layer would not help: which filament goes first alternates, so it takes two more nozzle changes. Nozzle [n] prints nothing else, so the model stays as it was.
+         * A filament [made] for supports knows its own temperature and wind.
+         */
+        private fun ease(p: JSONObject, n: Int, made: Boolean) {
+            val count = p.optJSONArray("nozzle_diameter")?.length() ?: 1
+            fun at(k: String): Double? = (p.optJSONArray(k)?.let { a -> a.optString(if (n < a.length()) n else 0) } ?: p.optString(k)).toDoubleOrNull()
+            fun put(k: String, v: Double) { val a = p.optJSONArray(k); val was = a.strings().ifEmpty { listOf(p.optString(k)) }; p.put(k, JSONArray(List(maxOf(was.size, count)) { if (it == n) Inside.trim(v) else was.getOrElse(it) { was[0] } })) }
+            val speed = p.optString("support_interface_speed").toDoubleOrNull(); if (speed == null || speed <= 0 || speed > SLOW) p.put("support_interface_speed", Inside.trim(SLOW))
+            // The tower has no speed of its own for one filament, but keeps to how much of it may flow. Its lines are 1.25 nozzles wide.
+            val flow = SLOW * 1.25 * (at("nozzle_diameter") ?: 0.4) * (p.optString("layer_height").toDoubleOrNull() ?: 0.2); at("filament_max_volumetric_speed").let { if (it == null || it <= 0 || it > flow) put("filament_max_volumetric_speed", flow) }
+            if (made) return
+            val now = at("nozzle_temperature"); val low = at("nozzle_temperature_range_low") ?: 0.0; val high = at("nozzle_temperature_range_high") ?: 0.0
+            if (now != null && now > 0 && high > low && low > 0) put("nozzle_temperature", minOf(now + 10, high - 5).coerceAtLeast(low).coerceAtLeast(now))
+            if (FilamentCheck.family(p.optJSONArray("filament_type").strings().getOrNull(n).orEmpty()) in PETG) for (k in listOf("fan_min_speed", "fan_max_speed")) at(k)?.let { if (it > COOL) put(k, COOL.toDouble()) }
         }
     }
 }

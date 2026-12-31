@@ -41,4 +41,12 @@ class ArrangeTest {
         assertEquals(listOf("camera", "job", "buttons", "heads", "heat heater_bed", "filament", "filter output_pin filter", "light led cavity", "tune", "watching"), Arrange.parts(Arrange.PRINT, four).ids()); assertFalse("a bed alone takes the row", Arrange.parts(Arrange.PRINT, four)[4].half)
         assertEquals(listOf("heads", "heat heater_bed", "move"), Arrange.parts(Arrange.CONTROL, four).ids())
     }
+
+    @Test fun `the slice tab keeps its order on every printer`() {
+        val usual = Arrange.slice(4, null).map { it.id }; assertEquals(listOf("bed", "place", "order", "supports", "tower", "basic", "finer"), usual); assertTrue(Arrange.slice(4, null).none { it.fits })
+        assertEquals(listOf("bed", "place", "supports", "basic", "finer"), Arrange.slice(1, null).map { it.id })
+        // Put in order for one nozzle, the boxes that only several nozzles have keep a place.
+        val mine = Arrange.words(null, Arrange.move(Arrange.slice(1, null), 2, 0)); assertEquals(listOf("supports", "bed", "place", "basic", "finer"), mine); assertEquals(usual.toSet(), Arrange.slice(4, mine).map { it.id }.toSet()); assertEquals("supports", Arrange.slice(4, mine).first().id)
+        val four = Arrange.words(null, Arrange.move(Arrange.slice(4, null), 4, 0)); assertEquals("tower", four.first()); assertEquals(four, Arrange.words(four, Arrange.slice(1, four)))
+    }
 }

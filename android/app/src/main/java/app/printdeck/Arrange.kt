@@ -8,7 +8,7 @@ data class Cell(val row: Int, val col: Int, val half: Boolean)
 
 /** The boxes on a printer's page, in the order and size the owner likes. */
 object Arrange {
-    const val PRINT = "print"; const val CONTROL = "control"
+    const val PRINT = "print"; const val CONTROL = "control"; const val SLICE = "slice"
     private const val HALF = "|half"
     /** How a box is written down: "camera", or "camera|half". */
     private fun Section.word() = if (half) id + HALF else id
@@ -39,6 +39,10 @@ object Arrange {
 
     /** The boxes this printer can show on [page]. */
     fun parts(page: String, s: PrinterState): List<Section> = order(normal(page, s), s.printer.layout[page])
+
+    /** The boxes of the Slice tab that can be moved. What it prints with stays above them. */
+    fun slice(nozzles: Int, mine: List<String>?): List<Section> = order(listOfNotNull(Section("bed", "Models on the bed", fits = false), Section("place", "Size and place", fits = false), Section("order", "Order", "With several models", false).takeIf { nozzles > 1 }, Section("supports", "Supports", fits = false),
+        Section("tower", "Prime tower", "With several nozzles in one print", false).takeIf { nozzles > 1 }, Section("basic", "Basic settings", fits = false), Section("finer", "Advanced settings", fits = false)), mine)
 
     private fun normal(page: String, s: PrinterState): List<Section> {
         val n = s.snap ?: return emptyList(); val tools = n.heaters.count { it.tool != null }; val heat = n.heaters.filter { tools < 2 || it.tool == null }

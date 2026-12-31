@@ -8,18 +8,19 @@ import java.io.File
 import kotlin.math.abs
 
 /** A small print with some settings of its own, for either engine, and what must come of it. [than] is the same print as the presets say. */
-class Tuned(val inside: Inside, val holed: Boolean = true, val cut: Boolean = false, val turn: Turn = Turn(), val supports: Supports = Supports(on = false), val check: (Print, Print, JSONObject) -> Unit) {
+class Tuned(val inside: Inside, val holed: Boolean = true, val cut: Boolean = false, val turn: Turn = Turn(), val supports: Supports = Supports(on = false), val arm: Boolean = false, val check: (Print, Print, JSONObject) -> Unit) {
     /** What the file does, read back. [lines] has kind, layer height, speed in mm/s, and from where to where. */
     class Print(f: File) {
-        class Line(val kind: String, val z: Double, val speed: Double, val x0: Double, val y0: Double, val x: Double, val y: Double, val climbs: Boolean)
-        val lines = ArrayList<Line>(); val heat = HashSet<String>(); val names = HashSet<String>()
+        class Line(val kind: String, val z: Double, val speed: Double, val x0: Double, val y0: Double, val x: Double, val y: Double, val climbs: Boolean, val tool: Int = 0, val fan: Double = 0.0)
+        val lines = ArrayList<Line>(); val heat = HashSet<String>(); val names = HashSet<String>(); val order = ArrayList<String>()
         init {
-            var kind = ""; var x = 0.0; var y = 0.0; var z = 0.0; var f1 = 0.0; val num = Regex("([XYZEF])(-?\\d*\\.?\\d+)"); var on = false
+            var kind = ""; var x = 0.0; var y = 0.0; var z = 0.0; var f1 = 0.0; val num = Regex("([XYZEF])(-?\\d*\\.?\\d+)"); var on = false; var tool = 0; var fan = 0.0; var begun = false
             f.forEachLine { l ->
+                if (Regex("^T\\d").containsMatchIn(l)) tool = l[1].digitToInt(); if (l.startsWith("M106 S")) fan = l.substring(6).substringBefore(' ').toDouble() / 2.55; if (l.startsWith(";LAYER_CHANGE")) begun = true; if (begun && Regex("^(T\\d|M109|MOVE_TO)").containsMatchIn(l)) order += l.substringBefore(';').trim()
                 if (l.startsWith(";TYPE:")) { kind = l.substring(6); on = kind != "Custom" } else if (Regex("^(M10[49]|M1[49]0|SET_HEATER|START_PRINT|PRINT_START)").containsMatchIn(l)) heat += l.substringBefore(';').trim() else if (l.startsWith("EXCLUDE_OBJECT_START")) names += l.substringAfter("NAME=")
                 if (l.length > 2 && l[0] == 'G' && l[1] in '0'..'3' && l[2] == ' ') { var a = x; var b = y; var c = z; var e = false
                     num.findAll(l.substringBefore(';')).forEach { m -> val v = m.groupValues[2].toDouble(); when (m.groupValues[1]) { "X" -> a = v; "Y" -> b = v; "Z" -> c = v; "F" -> f1 = v; else -> e = v > 0 } }
-                    if (on && e && (a != x || b != y)) lines += Line(kind, c, f1 / 60, x, y, a, b, c != z); x = a; y = b; z = c }
+                    if (on && e && (a != x || b != y)) lines += Line(kind, c, f1 / 60, x, y, a, b, c != z, tool, fan); x = a; y = b; z = c }
             }
         }
         val low = lines.filter { it.kind == "Outer wall" }.minOf { it.z }
@@ -33,8 +34,11 @@ class Tuned(val inside: Inside, val holed: Boolean = true, val cut: Boolean = fa
         fun starts(): List<Pair<Double, Double>> { val out = ArrayList<Pair<Double, Double>>(); var was: Line? = null; for (l in lines) { if (l.kind == "Outer wall" && (was?.kind != "Outer wall" || was.z != l.z)) out += l.x0 to l.y0; was = l }; return out }
     }
     fun prepare(dir: File, flat: JSONObject): Cut {
-        val whole = listOf(block(-20.0, -15.0, 0.0, 20.0, 15.0, 8.0)) + if (holed) listOf(block(-5.0, -5.0, -1.0, 5.0, 5.0, 9.0, Role.Cut)) else emptyList()
-        val make = Make(whole, listOf(1)); val v = whole[0]; val mesh = Mesh(Mesh.room(v.corners.size * 3).apply { v.corners.forEach { c -> v.point(c).toList().forEach { put(it.toFloat()) } }; rewind() }, make.takeIf { holed }); val t = Turned.of(mesh, turn); val p = inside.into(supports.into(flat))
+        val whole = (if (arm) listOf(block(-20.0, -15.0, 0.0, 20.0, 15.0, 8.0), block(19.0, -15.0, 5.0, 40.0, 15.0, 8.0)) else listOf(block(-20.0, -15.0, 0.0, 20.0, 15.0, 8.0))) + if (holed) listOf(block(-5.0, -5.0, -1.0, 5.0, 5.0, 9.0, Role.Cut)) else emptyList()
+        // For these, nozzle 2 has a PETG.
+        val petg = mapOf("filament_type" to "PETG", "nozzle_temperature" to "235", "nozzle_temperature_initial_layer" to "235", "nozzle_temperature_range_low" to "220", "nozzle_temperature_range_high" to "250", "fan_min_speed" to "80", "fan_max_speed" to "100", "filament_max_volumetric_speed" to "12") + PresetStore.PLATES.values.flatMap { listOf(it, "${it}_initial_layer") }.associateWith { "100" }
+        if (arm) for ((k, x) in petg) { if ("plate" in k && flat.optJSONArray(k)?.optString(0)?.toDoubleOrNull() == null) continue; val was = flat.optJSONArray(k)?.strings() ?: listOf(flat.optString(k)); flat.put(k, JSONArray(List(4) { if (it == 1) x else was.getOrElse(it) { was[0] } })) }
+        val make = Make(whole, listOf(1)); val solid = whole.filter { it.role == Role.Solid }; val mesh = Mesh(Mesh.room(solid.sumOf { it.corners.size } * 3).apply { solid.forEach { v -> v.corners.forEach { c -> v.point(c).toList().forEach { put(it.toFloat()) } } }; rewind() }, make.takeIf { holed || arm }); val t = Turned.of(mesh, turn); val p = inside.into(supports.into(flat))
         if (!cut) return Slicer.prepare(dir, Model("Block.stl", mesh), t, Pose(turn = turn), p, "", emptyList(), null, 0)
         val pin = Pinning(mesh, t, 200.0, Slash(0, 40.0), 6.0, 8.0, 0.15, true); val at = pin.best(2); assertEquals(2, at.size); val pins = Pins(at, 6.0, 8.0, 0.15, true); val (a, b) = Cutter.cut(mesh, null, t, 0, 20.0, pins = pins, percent = 200.0); val one = pins.one()
         val items = listOf(a!!, b!!).mapIndexed { i, m -> Item(Model("Block part ${i + 1}.stl", m), null, Turned.of(m, turn), Pose(turn = turn, percent = 200.0)) } + Item(Model("Block pin.stl", one), null, Turned.of(one, Turn()), Pose(copies = 2))
@@ -45,6 +49,16 @@ class Tuned(val inside: Inside, val holed: Boolean = true, val cut: Boolean = fa
         fun block(x: Double, y: Double, z: Double, a: Double, b: Double, c: Double, role: Role = Role.Solid) = MarksTest.block(1, listOf(x, y, z).map { it.toFloat() }, listOf(a, b, c).map { it.toFloat() }).let { Piece(role, 1, it.xyz, it.corners, null, Piece.HERE) }
         private fun with(f: Finer) = Inside(more = f); private fun first(o: JSONObject, k: String) = o.optJSONArray(k)?.optString(0) ?: o.optString(k)
         const val PLAIN = "as it is"
+        private fun other(help: Boolean) = Tuned(Inside(), holed = false, supports = Supports(on = true, tree = false, face = 1, gentle = help), arm = true) { p, _, o ->
+            val face = p.kind("Support interface").filter { it.tool == 1 }; val tower = p.kind("Prime tower").filter { it.tool == 1 }; val now = p.heat.joinToString(" "); val own = o.getJSONArray("nozzle_temperature").optInt(0)
+            println("OTHER $help face ${face.map { it.z }.distinct()} ${face.maxOf { it.speed }} mm/s fan ${face.maxOf { it.fan }}, tower ${tower.maxOf { it.speed }} mm/s fan ${tower.maxOf { it.fan }}; ${p.order}")
+            assertTrue(face.map { it.z }.distinct().size in 1..2) // OrcaSlicer makes the lower one of the supports' own filament
+           ; assertTrue("$now", "M109 S${if (help) 245 else 235} T1" in now); assertTrue("${p.order}", p.order.filter { it.startsWith("M109") && it.endsWith("T0") }.let { l -> l.isNotEmpty() && l.all { it == "M109 S$own T0" } })
+            assertTrue(now, p.heat.any { it.startsWith("M190") } && p.heat.none { Regex("^M1[49]0 S100").containsMatchIn(it) }) // the bed is for the model
+            if (help) { assertTrue("speed", face.maxOf { it.speed } < 31 && tower.maxOf { it.speed } < 35); assertTrue("fan", face.maxOf { it.fan } < 41 && tower.maxOf { it.fan } < 41) } else assertTrue(face.maxOf { it.speed } > 60)
+            // OrcaSlicer says the temperature once more after the change, when there is nothing left to wait for.
+            val waits = p.order.indices.filter { p.order[it].startsWith("M109") && p.order.getOrNull(it - 1) != p.order[it].takeLast(2) }; assertTrue(waits.size >= 2); assertTrue(waits.isNotEmpty()); for (i in waits) assertEquals(listOf("MOVE_TO_DISCARD_FILAMENT_POSITION", "MOVE_TO_XY_IDLE_POSITION_EXTRUDER", p.order[i].takeLast(2)), listOf(p.order[i - 1], p.order[i + 1], p.order[i + 2]))
+        }
         val cases = linkedMapOf(
             PLAIN to Tuned(Inside()) { p, _, _ -> assertTrue(p.fast("Inner wall") > 60); assertEquals(0, p.kind("Ironing").size) },
             "slow" to Tuned(with(Finer(speed = 50))) { p, was, o -> var less = 0 // the filament's own limit may hold the first print back already
@@ -61,6 +75,7 @@ class Tuned(val inside: Inside, val holed: Boolean = true, val cut: Boolean = fa
             "foot" to Tuned(with(Finer(foot = 0.3))) { p, was, o -> val by = 0.6 - 2 * (o.optString("elefant_foot_compensation").toDoubleOrNull() ?: 0.0); assertEquals(-by, p.wide(0.0..p.low + 0.01, false) - was.wide(0.0..was.low + 0.01, false), 0.08); assertEquals(0.0, p.wide(3.0..5.0, false) - was.wide(3.0..5.0, false), 0.03) },
             "seam" to Tuned(Inside(seam = "back"), holed = false) { p, _, _ -> val y = p.kind("Outer wall").maxOf { it.y }; val s = p.starts().drop(1); assertTrue("${s.count { y - it.second < 1.5 }} of ${s.size}", s.count { y - it.second < 1.5 } >= s.size * 0.9) },
             "stretched" to Tuned(Inside(), turn = Turn.stretch(-1.5, 1.0, 2.0)) { p, was, _ -> assertEquals(16.0, p.lines.maxOf { it.z }, 0.25); assertEquals(20.0, p.wide(3.0..5.0, false) - was.wide(3.0..5.0, false), 0.1) },
+            "other filament" to other(true), "other filament as it is" to other(false),
             "halves" to Tuned(Inside(), cut = true) { p, _, _ -> assertEquals(4, p.names.size); assertEquals(16.0, p.lines.maxOf { it.z }, 0.25) },
         )
     }
@@ -106,7 +121,7 @@ class FinerTest {
     @Test fun `the engine does what was chosen`() {
         val dir = File(System.getenv("TUNED") ?: return); val by = System.getenv("TUNED_BY") ?: "U1"; val presets = if (BuildConfig.U1) PresetBundle(JSONArray(asset("ready.json")).getJSONObject(0)) else File(System.getenv("PRESETS")!!, "$by.orca_printer").inputStream().use(PresetBundle::read)
         val resolver = PresetResolver(EngineSettings(asset("settings.txt"))) { JSONObject(asset("$it.json")) }; val pla = presets.filamentNames.firstOrNull { it == "Generic PLA" } ?: presets.filamentNames.first { resolver.flatten(presets, presets.processNames[0], it).json.optJSONArray("filament_type")?.optString(0) == "PLA" }; var plain: Tuned.Print? = null; val bad = ArrayList<String>()
-        for ((name, m) in Tuned.cases) {
+        for ((name, m) in Tuned.cases) { if (m.arm && by != "U1") continue
             val d = File(dir, name.replace(' ', '-')); val made = File(d, "output.gcode"); val flat = resolver.flatten(presets, presets.processNames[0], List(if (by == "U1") 4 else 1) { pla }).json; val again = File(d, "again").takeIf { made.exists() } ?: d; again.mkdirs(); m.prepare(again, JSONObject(flat.toString()))
             val p = SliceProfile(File(again, "profile.json").readText()); val place = JSONObject(File(again, "place.json").readText())
             if (!made.exists()) {

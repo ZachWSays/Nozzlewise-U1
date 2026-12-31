@@ -75,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -137,6 +138,7 @@ import app.printdeck.Marks
 import app.printdeck.Spot
 import app.printdeck.matrix
 import app.printdeck.Apart
+import app.printdeck.Arrange
 import app.printdeck.Arranged
 import app.printdeck.Foot
 import app.printdeck.Layout
@@ -255,7 +257,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val painted = if (held2 == null) coats.map { it.second } else coats.map { (i, k) -> if (i != held2.item) k else Coat(k.look, k.copies.mapIndexed { c, m -> if (c != held2.copy) m else m.copyOf().also { it[12] += held2.x.toFloat(); it[13] += held2.y.toFloat() } }) }
 
     var tidied by remember { mutableIntStateOf(0) }; var arranging by remember { mutableStateOf(false) }; val undoable by slicer.undoable.collectAsStateWithLifecycle(false)
-    var holding by rememberSaveable { mutableStateOf(false) }
+    var holding by rememberSaveable { mutableStateOf(false) }; var moving by rememberSaveable { mutableStateOf(false) }; val boxes by slicer.boxes.collectAsStateWithLifecycle()
     var finger by rememberSaveable { mutableStateOf(Finger.Look) }
     var layers by rememberSaveable { mutableStateOf(true) }
     val shown = path.takeIf { layers }
@@ -427,6 +429,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
         topBar = {
             TopAppBar({ Text(model?.name?.substringBeforeLast('.') ?: "Slice", style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }, actions = {
                 if (aside) return@TopAppBar
+                if (model != null) ArrangeButton(moving) { moving = it }
                 if (model != null && recent.isNotEmpty()) IconButton({ shelf = true }, enabled = !working && !opening) { Icon(Icons.Outlined.History, "Recent models") }
                 if (model != null) IconButton({ pick.launch(arrayOf("*/*")) }, enabled = !working && !opening) { Icon(Icons.Outlined.FolderOpen, "Choose another model") }
             }, colors = barColors())
@@ -458,7 +461,8 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
         } }
         val controls: @Composable (Modifier) -> Unit = { mod ->
             Column(mod) {
-                Column(Modifier.weight(1f).verticalScroll(list).padding(16.dp, 8.dp, 16.dp, 16.dp), Arrangement.spacedBy(14.dp)) {
+                if (moving && m != null) key(nozzles) { Arranging(Arrange.slice(nozzles, boxes), Modifier.weight(1f), { slicer.order(Arrange.words(boxes, it)) }, { slicer.order(null) }.takeIf { boxes != null }) { moving = false } }
+                else Column(Modifier.weight(1f).verticalScroll(list).padding(16.dp, 8.dp, 16.dp, 16.dp), Arrangement.spacedBy(14.dp)) {
                     trouble?.let { Panel { Text(it, color = MaterialTheme.colorScheme.error) } }
                     if (waiting.isNotEmpty() && !working && !opening) Panel { HaulBar(waiting.size) { choosing = true } }
                     if (m == null && !opening) Panel {
@@ -475,26 +479,12 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                         if (shown != null) LayersPanel(shown, layer, spoolTints, byNozzle && mixing, { byNozzle = it }) { layer = it } else {
                             if (finger != Finger.Look && !working) Quiet(if (finger == Finger.Move) "Drag ${if (stand.sumOf { it.size } > 1) "a model" else "to move the model"}${if (tower != null) (if (stand.sumOf { it.size } > 1) " or the tower" else ", or the tower") else ""}${if (stand.sumOf { it.size } > 1) " to move it, or beside them to turn the view" else ""}. Two fingers zoom and slide the view." else "Tap the side of the model that should lie on the bed.")
                             pathTrouble?.let { Quiet(it) }
-                            if (m != null) PlatePanel(slicer.items().orEmpty().ifEmpty { plate?.items.orEmpty() }, seat, if (rest.none { (it.model.mesh.make?.filaments?.size ?: 1) > 1 } && (m.mesh.make?.filaments?.size ?: 1) < 2) null else if (nozzles > 1) "A model with several colors of its own prints in one here." else "Everything prints in one color.", !working && !opening, slicer::turnTo, slicer::takeOff) { adding = true }
-                            if (own != null) PlacePanel(pose, own, !working && !shaping && !opening && turned?.turn === pose.turn, slicer::change, slicer::reshape, { slicer.reshape({ if (!it) scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar("It already lies the best way.") } }) { mesh, turn -> LayFlat.of(mesh, turn)?.let(turn::then) } }, { cutting = true }) { if (pose.copies > 1) removing = true else slicer.takeOff(seat) }
                         }
                     }
-                    if (m != null && full && able) Panel {
-                        PanelTitle("Order")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(!byPart, { slicer.oneByOne(false) }, { Text("Layer by layer") }, enabled = !working); FilterChip(byPart, { slicer.oneByOne(true) }, { Text("One after another") }, enabled = !working)
-                        }
-                        Quiet(if (byPart) "Each model is finished before the next is started, so there's one nozzle change for each color and no tower. The print head needs room, so they stand further apart, and tall ones may not fit. Try not to pause it: when the head moves away to park, it could hit a finished model." else "Everything grows together. With several colors, every layer changes nozzles${if (wish.on) " and a tower is printed beside the models" else ""}.")
-                    }
+                    // What it prints with comes before everything else about the print.
                     if (m != null && !full && nozzles == 1 && wants.size > 1) Panel { PanelTitle("Colors"); Quiet("This model has ${wants.size} colors. This printer has one nozzle, so it's printed in one.") }
                     if (m != null && several && c != null) ColoursPanel(make!!, plan, spools, if (spools == null) "The app doesn't know yet what's loaded in the ${real?.printer?.name ?: "printer"}. " + (if (real == null && possible.size > 1) "Choose the printer at \"Send to\" below." else "Turn it on, then press Sync below. You can also choose the filaments yourself.") else if (real?.fresh() == false) "As last seen in the ${real.printer.name}. It isn't connected now." else null, nozzles, brands, materials, !working, plate?.items?.map { it.model.name.substringBeforeLast('.') }, byPart, { slicer.colour(chosen.copy(one = it)) },
                         pots, { suggestion(make.colour(it).takeIf { !full }) }, { f, x -> if (x == null) mixingFor = f else mix(f, x) }, { f, n -> slicer.colour(chosen.copy(nozzles = plan!!.nozzles + (f to n), mixes = chosen.mixes - f)) }) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
-                    ready?.flat?.takeIf { m != null }?.let { Box(Modifier.bringIntoViewRequester(toSupports)) { SupportsPanel(supports, it.json, !working, holding, { holding = it }, slicer::support, marks, rest.any { it.marks != null }, marks != null && marks === m?.mesh?.painted, if (full) m?.name?.substringBeforeLast('.') else null, { painting = true }) {
-                        if (nozzles > 1 && byPart && full) Quiet("Supports of another material need the models printed layer by layer.")
-                        else if (nozzles > 1 && c != null) SupportMaterials(supports, it.json, (plan?.model ?: whole?.nozzles ?: setOf(nozzle ?: 0)), now?.flat?.json, spools, nozzles, team, brands, materials, !working, slicer::support) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
-                    } } }
-                    if (m != null && count > 1 && !(byPart && full)) now?.flat?.let { TowerPanel(wish, it.json, tower, busy.sorted(), spools, !working, slicer::block) }
-                    ready?.flat?.takeIf { m != null }?.let { InsidePanel(inside, it.json, !working, slicer::fill); FinerPanel(inside.more, now?.flat?.json ?: it.json, busy.sorted(), nozzles, !working) { f -> slicer.fill(inside.copy(more = f)) } }
                     val b = bundles.find { it.name == c?.printer }
                     if (c == null || b == null) Panel {
                         PanelTitle("Bring in your Orca presets")
@@ -502,9 +492,6 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                         Primary("Import a printer", Modifier.fillMaxWidth()) { import.launch(arrayOf("*/*")) }
                     } else Panel {
                         PanelTitle("Print with")
-                        Choose("Printer", c.printer, bundles.map { it.name }, !working) { n -> presets.last(n)?.let(::choose) }
-                        if (possible.size > 1 && sure.size != 1) Choose("Send to", real?.printer?.name ?: "Not chosen", possible.map { it.printer.name }, !working) { n -> possible.find { it.printer.name == n }?.let { presets.link(c.printer, it.printer.id); pointed = it.printer.id } }
-                        Choose("Process", c.process, b.processNames, !working) { choose(c.copy(process = it)) }
                         if (nozzles > 1 && real != null) Nozzles(real, spools, team?.filaments?.keys ?: setOfNotNull(nozzle), plan != null, !working, syncing, fresh, { i, slot -> if (whole != null) mix(Mix.WHOLE, null); slicer.useNozzle(i); use(i, slot) }) {
                             syncing = true; fresh = false
                             scope.launch { val why = try { sync(real.printer.id) } finally { syncing = false }; fresh = why == null; if (why != null) { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(why) } }
@@ -529,6 +516,9 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                         if (plan == null && whole == null && loaded != null && loaded.type.isNotEmpty() && type.isNotEmpty() && !SpoolMatch.suits(loaded, type)) Text(
                             (if (nozzles > 1) "Nozzle ${nozzle!! + 1} has ${loaded.words}" else "The ${real?.printer?.name} has ${loaded.words} loaded") + ", but this preset is for $type." + (if (materials.values.none { SpoolMatch.suits(loaded, it) }) " None of your presets for this printer is for ${loaded.type}." else ""),
                             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        Choose("Printer", c.printer, bundles.map { it.name }, !working) { n -> presets.last(n)?.let(::choose) }
+                        if (possible.size > 1 && sure.size != 1) Choose("Send to", real?.printer?.name ?: "Not chosen", possible.map { it.printer.name }, !working) { n -> possible.find { it.printer.name == n }?.let { presets.link(c.printer, it.printer.id); pointed = it.printer.id } }
+                        Choose("Process", c.process, b.processNames, !working) { choose(c.copy(process = it)) }
                         now?.flat?.let { f ->
                             val plates = PresetStore.plates(f.json).associateBy { "${it.removeSuffix(" Plate")}, ${PresetStore.plateTemp(f.json, it)}°" }; val on = f.json.getString("curr_bed_type")
                             if (plates.isNotEmpty()) Choose("Plate", plates.entries.first { it.value == on }.key, plates.keys.toList(), !working) { choose(c.copy(plate = plates[it])) }
@@ -538,6 +528,24 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                         }
                         Secondary("Import a printer", Modifier.fillMaxWidth(), enabled = !working) { import.launch(arrayOf("*/*")) }
                     }
+                    Arrange.slice(nozzles, boxes).forEach { box -> key(box.id) { when (box.id) {
+                        "bed" -> if (bed != null && shown == null) if (m != null) PlatePanel(slicer.items().orEmpty().ifEmpty { plate?.items.orEmpty() }, seat, if (rest.none { (it.model.mesh.make?.filaments?.size ?: 1) > 1 } && (m.mesh.make?.filaments?.size ?: 1) < 2) null else if (nozzles > 1) "A model with several colors of its own prints in one here." else "Everything prints in one color.", !working && !opening, slicer::turnTo, slicer::takeOff) { adding = true }
+                        "place" -> if (m != null && bed != null && shown == null) if (own != null) PlacePanel(pose, own, !working && !shaping && !opening && turned?.turn === pose.turn, slicer::change, slicer::reshape, { slicer.reshape({ if (!it) scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar("It already lies the best way.") } }) { mesh, turn -> LayFlat.of(mesh, turn)?.let(turn::then) } }, { cutting = true }) { if (pose.copies > 1) removing = true else slicer.takeOff(seat) }
+                        "order" -> if (m != null && full && able) Panel {
+                            PanelTitle("Order")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(!byPart, { slicer.oneByOne(false) }, { Text("Layer by layer") }, enabled = !working); FilterChip(byPart, { slicer.oneByOne(true) }, { Text("One after another") }, enabled = !working)
+                            }
+                            Quiet(if (byPart) "Each model is finished before the next is started, so there's one nozzle change for each color and no tower. The print head needs room, so they stand further apart, and tall ones may not fit. Try not to pause it: when the head moves away to park, it could hit a finished model." else "Everything grows together. With several colors, every layer changes nozzles${if (wish.on) " and a tower is printed beside the models" else ""}.")
+                        }
+                        "supports" -> ready?.flat?.takeIf { m != null }?.let { Box(Modifier.bringIntoViewRequester(toSupports)) { SupportsPanel(supports, it.json, !working, holding, { holding = it }, slicer::support, marks, rest.any { it.marks != null }, marks != null && marks === m?.mesh?.painted, if (full) m?.name?.substringBeforeLast('.') else null, { painting = true }) {
+                            if (nozzles > 1 && byPart && full) Quiet("Supports of another material need the models printed layer by layer.")
+                            else if (nozzles > 1 && c != null) SupportMaterials(supports, it.json, (plan?.model ?: whole?.nozzles ?: setOf(nozzle ?: 0)), now?.flat?.json, spools, nozzles, team, brands, materials, !working, slicer::support) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
+                        } } }
+                        "tower" -> if (m != null && count > 1 && !(byPart && full)) now?.flat?.let { TowerPanel(wish, it.json, tower, busy.sorted(), spools, !working, slicer::block) }
+                        "basic" -> ready?.flat?.takeIf { m != null }?.let { InsidePanel(inside, it.json, !working, slicer::fill) }
+                        "finer" -> ready?.flat?.takeIf { m != null }?.let { FinerPanel(inside.more, now?.flat?.json ?: it.json, busy.sorted(), nozzles, !working) { f -> slicer.fill(inside.copy(more = f)) } }
+                    } } }
                 }
                 // Always in reach, whatever the list above is scrolled to.
                 Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
@@ -555,8 +563,8 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                             val mine = parcel?.takeIf { it.cut === s.result.cut }; val to = real?.printer?.name
                             val keep = @Composable { mod: Modifier -> Secondary("Save G-code", mod) { save.launch((plate?.title ?: m.name.substringBeforeLast('.')) + ".gcode") } }
                             hanging?.takeIf { mine == null || mine is Parcel.Lost }?.let { h ->
-                                Hint("From layer ${h.layer + 1}, %.1f mm up, part of this seems to print on nothing. Supports may help.".format(h.height), { layers = true; layer = h.layer; scope.launch { list.animateScrollTo(0) } }) {
-                                    slicer.support(supports.copy(on = true)); holding = true; scope.launch { toSupports.bringIntoView() }
+                                Hint("From layer ${h.layer + 1}, %.1f mm up, part of this seems to print on nothing. Supports may help.".format(h.height), { moving = false; layers = true; layer = h.layer; scope.launch { list.animateScrollTo(0) } }) {
+                                    slicer.support(supports.copy(on = true)); moving = false; holding = true; scope.launch { toSupports.bringIntoView() }
                                 }
                             }
                             when {
@@ -732,7 +740,13 @@ private fun SupportMaterials(s: Supports, profile: JSONObject, model: Set<Int>, 
     (s.nozzles(profile, nozzles) - model).sorted().forEach { n -> NozzleFilament(n, team?.filaments?.get(n).orEmpty(), spools?.slots?.getOrNull(n), brands, materials, enabled, use) }
     val face = s.face?.takeIf { it < nozzles && it !in model }
     if (face == null) { if (s.base == null) Quiet("For supports that come off cleanly, print the layer touching the model with something that doesn't stick to it, such as PLA under PETG.") }
-    else Quiet(if (now != null && Supports.close(s.into(now), model)) "These don't stick to each other, so the supports go right up against the model. That makes the underside smoother." else "These may stick to each other, so the usual gap under the model stays.")
+    else if (now != null && Supports.close(s.into(now), model)) {
+        Quiet("These don't stick to each other, so the supports go right up against the model. That makes the underside smoother.")
+        if (s.base != s.face) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text("Help it stick"); Quiet(if (s.gentle) "Prints this filament slower, a little hotter and with less fan where that helps, so it doesn't clump on the nozzle." else "Off. It prints as fast and as hot as its presets say.") }
+            Switch(s.gentle, { set(s.copy(gentle = it)) }, Modifier.semantics { contentDescription = "Help it stick" }, enabled = enabled)
+        }
+    } else Quiet("These may stick to each other, so the usual gap under the model stays.")
 }
 
 /** A suggestion, never a reason to stop: what is below it works as ever. */

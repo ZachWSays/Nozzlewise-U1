@@ -53,6 +53,7 @@ The same list is in the app under **Settings**, then **Tips**.
 | Turn the 3D view | Drag with **one finger**, with **Look** on |
 | Zoom or slide the 3D view | Use **two fingers** |
 | Move a model, one of its copies or the prime tower | Tap **Move**, then drag it |
+| Put the Slice tab's boxes in your own order | The grid button at the top of the **Slice** tab, then drag them. The filament always stays on top |
 | Space everything neatly on the bed | Tap **Arrange** on the 3D view. **Undo** beside it goes back |
 | Change the prime tower or switch it off | **Prime tower** in the **Slice** tab, with a model that needs one |
 | Print supports with another filament | **Supports** in the **Slice** tab, then **Supports printed with** or **Layer touching the model** |
@@ -129,6 +130,10 @@ The same list is in the app under **Settings**, then **Tips**.
 <td width="50%"><img src="docs/screenshots/support-materials.jpg" alt="The support layer touching the model printed with another nozzle, and how it looks in the layers"></td>
 </tr>
 <tr>
+<td width="50%"><img src="docs/screenshots/slice-order.jpg" alt="Tap the grid button in the Slice tab and drag its boxes into your own order"></td>
+<td width="50%"><img src="docs/screenshots/help-it-stick.jpg" alt="Help it stick: a support layer in another filament prints slower, a little hotter and with less fan"></td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/screenshots/paint-supports.jpg" alt="Painting blue where supports go and red where they mustn't, and the supports that come out of it"></td>
 <td width="50%"><img src="docs/screenshots/counterbore-holes.jpg" alt="Counterbore holes: a sacrificial layer closes the step inside a screw hole"></td>
 </tr>
@@ -161,7 +166,8 @@ The same list is in the app under **Settings**, then **Tips**.
 - Remembers what was loaded in each nozzle, so you can match colors and filaments with the printer off.
 - Mix a color you have no spool of: two or three loaded spools of the same kind take turns layer by layer, and from a distance the eye blends them. It takes about twice as long and more filament, so try a small print first.
 - A prime tower you can drag where you want it. Choose a rectangle, cone or ribbed one and which nozzle prints its outside, or switch it off.
-- Normal and tree supports. Another nozzle can print all of them, or only the layer that touches the model. PLA under PETG, for example, doesn't stick, so the app then leaves no gap and the underside comes out smoother.
+- Normal and tree supports. Another nozzle can print all of them, or only the layer that touches the model. PLA under PETG, for example, doesn't stick, so the app then leaves no gap and the underside comes out smoother. That layer also prints slower, a little hotter and with less fan so it doesn't clump on the nozzle, unless you switch "Help it stick" off.
+- During a nozzle change, the nozzle waits over the waste chute at the back, so it doesn't drip on the prime tower.
 - Drag each model and copy to its own place, or tap **Arrange** to space them all neatly, with **Undo** to go back. What stands too close turns red.
 - Paint supports on the model with a brush or a bucket: blue where they should go, red where they mustn't. Use them with the automatic ones, or only where you painted. Supports already painted into a downloaded 3MF come along.
 - Screw holes with a step inside (counterbore holes) can get a sacrificial layer that you push or drill out, or be bridged bit by bit, so they need no supports.

@@ -134,6 +134,17 @@ class PresetsTest {
         // The same family, or the model's own nozzle: the gap stays.
         for (x in listOf(s.into(p("PLA", "PLA Silk")) to setOf(0), s.into(p("PETG", "PLA")) to setOf(0, 1), s.into(p("ABS", "PLA")) to setOf(0))) { assertFalse(Supports.close(x.first, x.second)); assertEquals("0.2", x.first.getString("support_top_z_distance")) }
         assertTrue("made for supports", Supports.close(s.into(p("ABS", "PLA").put("filament_is_support", JSONArray(listOf("0", "1")))), setOf(0)))
+        // What clings to neither the model nor its own supports is printed with care, and the model is left alone.
+        fun full(face: String, t: Int, low: Int, high: Int, fan: Int) = p("PLA", face).put("nozzle_temperature", JSONArray(listOf("220", "$t"))).put("nozzle_temperature_range_low", JSONArray(listOf("190", "$low"))).put("nozzle_temperature_range_high", JSONArray(listOf("240", "$high"))).put("fan_min_speed", JSONArray(listOf("80", "$fan"))).put("filament_max_volumetric_speed", JSONArray(listOf("20", "12"))).put("support_interface_speed", "80").put("support_interface_top_layers", "2").put("layer_height", "0.2")
+        fun JSONObject.at(k: String) = getJSONArray(k).strings()
+        for ((made, want) in listOf(full("PETG", 235, 220, 250, 80) to ("245" to "40"), full("PCTG", 240, 250, 260, 25) to ("250" to "25"), full("PCTG", 255, 250, 260, 25) to ("255" to "25"), full("PETG", 248, 220, 250, 40) to ("248" to "40"))) {
+            val x = s.into(made); assertTrue(Supports.close(x, setOf(0))); assertEquals(listOf("220", want.first), x.at("nozzle_temperature")); assertEquals(listOf("80", want.second), x.at("fan_min_speed")); assertEquals(listOf("20", "3"), x.at("filament_max_volumetric_speed")); assertEquals("30", x.getString("support_interface_speed")); assertEquals("2", x.getString("support_interface_top_layers"))
+            val off = s.copy(gentle = false).into(made); assertTrue(Supports.close(off, setOf(0))); assertEquals(made.at("nozzle_temperature"), off.at("nozzle_temperature")); assertEquals("80", off.getString("support_interface_speed")); assertEquals("2", off.getString("support_interface_top_layers")); assertTrue(off.keys().asSequence().none { "nozzlewise" in it })
+        }
+        full("PETG", 235, 220, 250, 80).put("support_interface_speed", "20").put("support_interface_top_layers", "5").let { val x = s.into(it); Supports.close(x, setOf(0)); assertEquals("20", x.getString("support_interface_speed")); assertEquals("5", x.getString("support_interface_top_layers")) }
+        full("PLA", 220, 190, 240, 80).put("filament_is_support", JSONArray(listOf("0", "1"))).let { val x = s.into(it.put("filament_type", JSONArray(listOf("ABS", "PLA")))); assertTrue(Supports.close(x, setOf(0))); assertEquals(listOf("220", "220"), x.at("nozzle_temperature")); assertEquals("30", x.getString("support_interface_speed")) }
+        s.copy(base = 1).into(full("PETG", 235, 220, 250, 80)).let { assertTrue(Supports.close(it, setOf(0))); assertEquals(listOf("220", "235"), it.at("nozzle_temperature")) } // it stands on its own kind then
+        s.into(p("PLA", "PLA Silk")).let { val was = it.toString(); assertFalse(Supports.close(it, setOf(0))); assertEquals(was, it.toString()) }
         assertEquals("one nozzle", "0", s.into(p("PETG")).getString("support_interface_filament")); assertEquals(emptySet<Int>(), Supports.named(s.copy(on = false).into(p("PETG", "PLA")))); assertEquals(emptySet<Int>(), s.nozzles(p("PETG"), 1))
     }
     @Test fun `files that aren't a printer export are refused with a reason`() {
@@ -199,5 +210,15 @@ class PresetsTest {
         val o = Inside(top = 2).into(p); assertEquals("2", o.getString("top_shell_layers")); assertEquals("0", o.getString("top_shell_thickness")); assertEquals(2, Inside().with(o).top); assertEquals("3", o.getString("bottom_shell_layers"))
         p.put("top_shell_layers", "0"); assertEquals(0, Inside().with(p).top)
         val vase = JSONObject("""{"spiral_mode":"1","top_shell_layers":"0","bottom_shell_layers":"3"}"""); Inside(top = 4, bottom = 6).into(vase).let { assertEquals("0", it.getString("top_shell_layers")); assertEquals("6", it.getString("bottom_shell_layers")) }
+    }
+
+    @Test fun `a nozzle waits over the chute, and only where that is safe`() {
+        fun made(change: String, sequence: String, nozzles: Int = 4): List<String> {
+            val p = SliceProfile(JSONObject(resolver.flatten(bundle, "Fast", "Spool").json.toString()).put("nozzle_diameter", JSONArray(List(nozzles) { "0.4" })).put("change_filament_gcode", change).put("print_sequence", sequence).toString())
+            val a = File.createTempFile("chute", ".gcode"); val b = File.createTempFile("chute", ".gcode"); a.writeText(listOf("M109 S220 T0", "T0", ";LAYER_CHANGE", "G1 X100 Y100 E1", "M109 S220 T0", "M109 S245 T1", "M400", "T1", "M109 S245 T1", "G1 X100 Y100 E1", "M109 S245").joinToString("\n")); p.putBack(a, b); return b.readLines().filter { it.startsWith("M") || it.startsWith("T") }
+        }
+        val plain = listOf("M109 S220 T0", "T0", "M109 S220 T0", "M109 S245 T1", "M400", "T1", "M109 S245 T1", "M109 S245"); val u1 = "T[next_extruder]\nSM_PRINT_PREEXTRUDE_FILAMENT INDEX=[next_extruder]"
+        assertEquals(plain.take(3) + "MOVE_TO_DISCARD_FILAMENT_POSITION" + plain[3] + "MOVE_TO_XY_IDLE_POSITION_EXTRUDER" + plain.drop(4), made(u1, "by layer"))
+        assertEquals("finished models may be in the way", plain, made(u1, "by object")); assertEquals("not a U1", plain, made("T[next_extruder]", "by layer")); assertEquals("one nozzle", plain, made(u1, "by layer", 1))
     }
 }

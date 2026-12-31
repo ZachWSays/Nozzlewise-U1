@@ -63,6 +63,8 @@ class SliceProfile(json: String) {
     var clash = false; private set
     /** What made the walls in that file rough, if they are. */
     private var rough: Rough? = null; val rougher get() = rough?.let { it.seconds to it.fed / 1000 } ?: (0.0 to 0.0)
+    /** Whether this is a U1, which has a chute at the back to drip into, and moves of its own to get there and back. Not when models are printed one after another: finished ones may stand in the way there. */
+    private val chute = nozzles.size > 1 && "SM_PRINT_" in all.optString("change_filament_gcode") && all.optString("print_sequence") != "by object"
     private val start = own("machine_start_gcode"); private val end = own("machine_end_gcode")
 
     /** What stops this printer from being used, or null. */
@@ -122,17 +124,20 @@ class SliceProfile(json: String) {
             else { stood[0] = min(stood[0], x); stood[1] = min(stood[1], y); stood[2] = max(stood[2], x); stood[3] = max(stood[3], y); fed += FED.find(l)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0 }
         }
         val area = corners.joinToString(",") { "${num(it.first)}x${num(it.second)}" }
-        var own = false; val seen = HashSet<Int>()
+        var own = false; val seen = HashSet<Int>(); var last = -1; var begun = false
         to.bufferedWriter().use { w ->
             val labels = if (copies.isEmpty()) null else Labels(copies) { w.write(it); w.write("\n") }
             fun write(l: String) { if (!own) { check(l); sweep?.line(l) }; if (labels == null || own) { w.write(l); w.write("\n") } else labels.line(l) }
             from.bufferedReader().useLines { lines ->
                 for (l in Rough.of(all).also { rough = it }?.lines(lines) ?: lines) {
-                    if (l.length > 1 && l[0] == 'T' && l[1] in '0'..'9') TOOL.find(l)?.let { seen += it.groupValues[1].toInt() }
+                    if (l.length > 1 && l[0] == 'T' && l[1] in '0'..'9') TOOL.find(l)?.let { last = it.groupValues[1].toInt(); seen += last }
+                    if (l.startsWith(";LAYER_CHANGE")) begun = true
                     if (l.startsWith(";TYPE:")) kind = l.substring(6).trim()
                     if (l.startsWith(GRAMS)) grams = l.substring(GRAMS.length).split(',').map { it.trim().toDoubleOrNull() ?: 0.0 }
                     if (l == OWN) { labels?.finish(); own = true; continue }
                     if (l == NOT_OWN) { own = false; continue }
+                    // Snapmaker's code waits for the next nozzle with this one still above the tower, or the model, where it drips. Over the chute it may.
+                    if (chute && begun && !own && l.startsWith("M109 ")) WAIT.find(l)?.let { if (it.groupValues[1].toInt() != last) { write("MOVE_TO_DISCARD_FILAMENT_POSITION"); write(l); write("MOVE_TO_XY_IDLE_POSITION_EXTRUDER"); continue } }
                     write(when {
                         own -> l
                         moved && l.startsWith("G") && MOVE.containsMatchIn(l) -> l.substringBefore(';').let { XY.replace(it) { m -> m.groupValues[1] + num(m.groupValues[2].toDouble() - if (m.groupValues[1] == "X") moveX else moveY) } + l.substring(it.length) }
@@ -160,6 +165,7 @@ class SliceProfile(json: String) {
     companion object {
         private const val COLOURS = "; filament_colour = "
         private const val GRAMS = "; filament used [g] ="
+        private val WAIT = Regex("^M109 S\\d+ T(\\d+)\\s*(;.*)?$")
         private val TOOL = Regex("^T(\\d+)\\s*(;.*)?$")
         private val PRINTS = Regex(" [XY][^;]* E\\d*\\.?\\d")
         private val FED = Regex(" E(\\d*\\.?\\d+)")
@@ -245,6 +251,9 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     val tower = MutableStateFlow(towers())
     fun block(now: TowerWish) { if (now == tower.value) return; cancel(); tower.value = now; if (now.kind != null) prefs.edit().putString("tower kind", now.kind).apply() }
     private fun towers() = TowerWish(kind = prefs.getString("tower kind", null)?.takeIf { k -> Tower.KINDS.any { it.first == k } })
+    /** The Slice tab's boxes in the owner's order, or null for the usual one. */
+    val boxes = MutableStateFlow(prefs.getString("boxes", null)?.split(','))
+    fun order(l: List<String>?) { boxes.value = l; prefs.edit().apply { if (l == null) remove("boxes") else putString("boxes", l.joinToString(",")) }.apply() }
     /** Supports and tower the way this model had them. */
     private fun set(s: Setup) { supports.value = supports.value.copy(on = s.supports, base = s.base, face = s.face, only = s.only, bore = s.bore); tower.value = s.tower.copy(kind = tower.value.kind) }
     private fun <T> SharedPreferences.kept(name: String, f: SharedPreferences.(String) -> T): T? = "supports $name".let { if (contains(it)) f(it) else null }
@@ -397,7 +406,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     }
     /** After a backup was put back. */
     fun reload() { supports.value = kinds().let { val s = supports.value; it.copy(on = s.on, base = s.base, face = s.face, only = s.only, bore = s.bore) }; tower.value = tower.value.copy(kind = towers().kind) }
-    private fun kinds() = Supports(null, prefs.kept("tree") { getBoolean(it, false) }, prefs.kept("bed only") { getBoolean(it, false) }, prefs.kept("angle") { getInt(it, 30) })
+    private fun kinds() = Supports(null, prefs.kept("tree") { getBoolean(it, false) }, prefs.kept("bed only") { getBoolean(it, false) }, prefs.kept("angle") { getInt(it, 30) }, gentle = prefs.kept("gentle") { getBoolean(it, true) } ?: true)
 
     /** Puts the model in this file on the bench, asks through [offers] which one is meant, or says in [trouble] why it can't. */
     fun open(uri: Uri, with: Boolean = rest.value.isNotEmpty()) = work(with) {
@@ -542,7 +551,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     fun support(now: Supports) {
         if (now == supports.value) return
         cancel(); supports.value = now
-        prefs.edit().apply { now.tree?.let { putBoolean("supports tree", it) }; now.bedOnly?.let { putBoolean("supports bed only", it) }; now.angle?.let { putInt("supports angle", it) } }.apply()
+        prefs.edit().apply { now.tree?.let { putBoolean("supports tree", it) }; now.bedOnly?.let { putBoolean("supports bed only", it) }; now.angle?.let { putInt("supports angle", it) }; putBoolean("supports gentle", now.gentle) }.apply()
     }
     fun fill(now: Inside) { if (now != inside.value) { cancel(); inside.value = now } }
     /** Which nozzles were high flow for the slice there is now. */
