@@ -51,7 +51,8 @@ for b in ready:
     rows = [{"name": n, "inherits": p, "set": "snapmaker"} for n, p in have.items()]
     for f in b["filament"]:
         if f["name"] in have or not whole(theirs, f["inherits"]): continue
-        rows.append({"name": f["name"], "inherits": f["inherits"], "set": "more"}); n = f["inherits"]
+        if re.match(r"Elegoo |Overture ", f["name"]): continue # on Snapmaker's presets instead, below
+        rows.append({**{k: v for k, v in f.items() if k != "filament_settings_id"}, "set": "more"}); n = f["inherits"]
         while n: kept[n] = theirs[n]; n = theirs[n].get("inherits")
     brands = list(branded(have, size)); rows += brands; print(len(brands), "from Elegoo and Overture")
     lists[printer] = sorted(rows, key=lambda r: r["name"]); print(printer, len(have), "from Snapmaker,", len(rows) - len(have) - len(brands), "from OrcaSlicer, unfinished:", left)

@@ -120,8 +120,8 @@ class FinerTest {
     /** Runs only here, twice, as the one in MakeTest: TUNED is a folder, and the engine leaves an "output.gcode" in each folder in between. */
     @Test fun `the engine does what was chosen`() {
         val dir = File(System.getenv("TUNED") ?: return); val by = System.getenv("TUNED_BY") ?: "U1"; val presets = if (BuildConfig.U1) PresetBundle(JSONArray(asset("ready.json")).getJSONObject(0)) else File(System.getenv("PRESETS")!!, "$by.orca_printer").inputStream().use(PresetBundle::read)
-        val resolver = PresetResolver(EngineSettings(asset("settings.txt"))) { JSONObject(asset("$it.json")) }; val pla = presets.filamentNames.firstOrNull { it == "Generic PLA" } ?: presets.filamentNames.first { resolver.flatten(presets, presets.processNames[0], it).json.optJSONArray("filament_type")?.optString(0) == "PLA" }; var plain: Tuned.Print? = null; val bad = ArrayList<String>()
-        for ((name, m) in Tuned.cases) { if (m.arm && by != "U1") continue
+        val resolver = PresetResolver(EngineSettings(asset("settings.txt"))) { JSONObject(asset("$it.json")) }; val pla = System.getenv("TUNED_WITH") ?: presets.filamentNames.firstOrNull { it == "Generic PLA" } ?: presets.filamentNames.first { resolver.flatten(presets, presets.processNames[0], it).json.optJSONArray("filament_type")?.optString(0) == "PLA" }; var plain: Tuned.Print? = null; val bad = ArrayList<String>()
+        for ((name, m) in Tuned.cases) { if (System.getenv("TUNED_WITH") != null && name != "as it is") continue; if (m.arm && by != "U1") continue
             val d = File(dir, name.replace(' ', '-')); val made = File(d, "output.gcode"); val flat = resolver.flatten(presets, presets.processNames[0], List(if (by == "U1") 4 else 1) { pla }).json; val again = File(d, "again").takeIf { made.exists() } ?: d; again.mkdirs(); m.prepare(again, JSONObject(flat.toString()))
             val p = SliceProfile(File(again, "profile.json").readText()); val place = JSONObject(File(again, "place.json").readText())
             if (!made.exists()) {

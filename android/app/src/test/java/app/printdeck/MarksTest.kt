@@ -64,7 +64,7 @@ class MarksTest {
         val u = DoubleArray(3) { p(1, it) - p(0, it) }; val v = DoubleArray(3) { p(2, it) - p(0, it) }
         val x = u[1] * v[2] - u[2] * v[1]; val y = u[2] * v[0] - u[0] * v[2]; val z = u[0] * v[1] - u[1] * v[0]; sqrt(x * x + y * y + z * z) / 2 }
     private val slab = Mesh(Make(listOf(block(1, listOf(0f, 0f, 0f), listOf(100f, 60f, 2f))), emptyList()).drawn.xyz)
-    private fun ball(rows: Int): Mesh {
+    fun ball(rows: Int): Mesh {
         fun p(i: Int, j: Int): List<Double> { val a = PI * i / rows; val b = 2 * PI * (j % (2 * rows)) / (2 * rows); return listOf(50 * Math.sin(a) * Math.cos(b), 50 * Math.sin(a) * Math.sin(b), 50 * Math.cos(a)) }
         val v = ArrayList<Double>(); for (i in 0 until rows) for (j in 0 until 2 * rows) { if (i > 0) v += p(i, j) + p(i + 1, j) + p(i, j + 1); if (i < rows - 1) v += p(i, j + 1) + p(i + 1, j) + p(i + 1, j + 1) }
         return Mesh(Mesh.room(v.size).apply { v.forEach { put(it.toFloat()) }; rewind() })

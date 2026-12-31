@@ -157,9 +157,10 @@ object SpoolMatch {
         val fit = presets.filterValues { suits(slot, it) }.keys
         if (before in fit) return before
         val known = words(slot.type) + words(slot.kind) + words(slot.vendor)
-        val best = fit.maxOfOrNull { n -> words(n).count { it in known } } ?: return null
-        val level = fit.filter { n -> words(n).count { it in known } == best }; val top = level.maxOf { colour(it, slot.color) }
-        return level.filter { colour(it, slot.color) == top }.let { l -> l.find { it == now } ?: l.minByOrNull { words(it).size } }
+        fun says(n: String) = words(n).count { it in known || it.trimEnd('+') in known } // "PLA+" is a PLA
+        val best = fit.maxOfOrNull(::says) ?: return null
+        val level = fit.filter { says(it) == best }; val top = level.maxOf { colour(it, slot.color) }
+        return level.filter { colour(it, slot.color) == top }.let { l -> l.find { it == now } ?: l.minWithOrNull(compareBy({ words(it).size }, { !it.startsWith("Generic ") })) }
     }
 
     /** As above, but the person's own presets, [mine], go before those that come with the app, unless one of these was used with this spool before. */

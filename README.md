@@ -57,6 +57,7 @@ The same list is in the app under **Settings**, then **Tips**.
 | Space everything neatly on the bed | Tap **Arrange** on the 3D view. **Undo** beside it goes back |
 | Change the prime tower or switch it off | **Prime tower** in the **Slice** tab, with a model that needs one |
 | Print supports with another filament | **Supports** in the **Slice** tab, then **Supports printed with** or **Layer touching the model** |
+| Paint colors on a model | **Paint colors** under **Print with** in the **Slice** tab |
 | Paint supports, or keep them away | **Supports** in the **Slice** tab, then **Paint supports** |
 | Print screw holes with a step inside | **Supports** in the **Slice** tab, then **Counterbore holes** |
 | Lay a model on another side | Tap **Lay on a face**, then tap that side |
@@ -112,7 +113,7 @@ The same list is in the app under **Settings**, then **Tips**.
 - Temperatures, homing and moving, the light and its brightness, and the printer's macros. It asks before it runs a macro.
 - Load and unload each nozzle with the U1's own feeders, when no print is running.
 - All of the U1's own calibrations: bed leveling, flow, vibration, home, motor vibration, toolhead offsets and manual leveling. They are sorted by how much they need you, and the app leads you through the ones that do.
-- Set the filament and color on each toolhead. Filaments are sorted by brand, with a search: Generic, Snapmaker, Polymaker and more. The choice is saved on the printer, so its screen shows it too. Spools the U1 read by their tag can't be changed.
+- Set the filament and color on each toolhead. Filaments are sorted by brand, with a search: Generic, Snapmaker, Polymaker, Elegoo, Overture, SUNLU, eSUN, Bambu Lab, Prusament, Creality and many more. PCTG is there too. The choice is saved on the printer, so its screen shows it too. Spools the U1 read by their tag can't be changed.
 - Set each nozzle to standard or high flow, and mark hardened ones.
 - The printer's files, a console for G-code, and its web interface inside the app.
 - Print history with "print again", and maintenance reminders that count printing hours.
@@ -132,6 +133,10 @@ The same list is in the app under **Settings**, then **Tips**.
 <tr>
 <td width="50%"><img src="docs/screenshots/slice-order.jpg" alt="Tap the grid button in the Slice tab and drag its boxes into your own order"></td>
 <td width="50%"><img src="docs/screenshots/help-it-stick.jpg" alt="Help it stick: a support layer in another filament prints slower, a little hotter and with less fan"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/paint-colors.jpg" alt="Paint colors: pick one of the loaded spools, then tap a side of the model or brush it on"></td>
+<td width="50%"><img src="docs/screenshots/painted-model.jpg" alt="The painted model, with a nozzle for each of its colors"></td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/paint-supports.jpg" alt="Painting blue where supports go and red where they mustn't, and the supports that come out of it"></td>
@@ -164,6 +169,7 @@ The same list is in the app under **Settings**, then **Tips**.
 - Move, turn, resize, copy, lay on a face, and put several different models on one plate.
 - Several colors, matched to the spools that are loaded. Or print models one after another, which needs no tower.
 - Remembers what was loaded in each nozzle, so you can match colors and filaments with the printer off.
+- Paint colors on a model with the spools you have loaded, by brush or a whole face at a time. Models that already have colors can be touched up. The paint is kept with the model.
 - Mix a color you have no spool of: two or three loaded spools of the same kind take turns layer by layer, and from a distance the eye blends them. It takes about twice as long and more filament, so try a small print first.
 - A prime tower you can drag where you want it. Choose a rectangle, cone or ribbed one and which nozzle prints its outside, or switch it off.
 - Normal and tree supports. Another nozzle can print all of them, or only the layer that touches the model. PLA under PETG, for example, doesn't stick, so the app then leaves no gap and the underside comes out smoother. That layer also prints slower, a little hotter and with less fan so it doesn't clump on the nozzle, unless you switch "Help it stick" off.

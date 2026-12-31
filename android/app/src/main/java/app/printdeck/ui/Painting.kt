@@ -34,7 +34,10 @@ import app.printdeck.Drawn
 import app.printdeck.Eye
 import app.printdeck.Marks
 import app.printdeck.Mesh
+import app.printdeck.Paints
 import app.printdeck.Scene
+import app.printdeck.Shaders
+import app.printdeck.Tint
 import app.printdeck.Spot
 import app.printdeck.Surface as Skin
 import app.printdeck.Turned
@@ -51,12 +54,15 @@ import kotlin.math.roundToInt
 enum class Tool(val label: String) { Brush("Brush"), Fill("Bucket fill"), Erase("Erase") }
 
 /**
- * Painting supports on one model. The view tells it where fingers go and it works out the rest away from the screen's own thread: a big model
+ * Painting on one model: supports, or colors with a [palette]. The view tells it where fingers go and it works out the rest away from the screen's own thread: a big model
  * takes a moment for each stroke, and the picture must keep moving. [done] gets the marks after every stroke.
+ * With a palette and no [start], it goes on from the model's own colors.
  */
-class Painter(val mesh: Mesh, val turned: Turned, val percent: Double, private val spot: Spot, start: Marks?, private val done: (Marks) -> Unit) {
+class Painter(val mesh: Mesh, val turned: Turned, val percent: Double, private val spot: Spot, start: Marks?, val palette: Paints? = null, private val done: (Marks) -> Unit) {
     private val scope = MainScope()
-    var tool by mutableStateOf(Tool.Brush); var mark by mutableIntStateOf(Marks.WANTED)
+    var tool by mutableStateOf(Tool.Brush); var mark by mutableIntStateOf(palette?.let { p -> (p.inks.firstOrNull { it.offered && it.number != p.base } ?: p.inks[0]).number } ?: Marks.WANTED)
+    /** The colors that [look] is drawn in. */
+    val dyes = palette?.inks?.map { Shaders.lit(it.colour) } ?: COLOURS
     /** Across, in millimetres on the bed. */
     var wide by mutableFloatStateOf(8f)
     /** A bucket stops at edges sharper than this. */
@@ -79,12 +85,14 @@ class Painter(val mesh: Mesh, val turned: Turned, val percent: Double, private v
     init {
         scope.launch {
             try {
-                withContext(Dispatchers.Default) { look = start?.drawn(mesh); Skin(mesh).let { it to it.Hand(start) } }.let { (s, h) -> skin = s; hand = h; ready = true }
-                withContext(Dispatchers.Default) { for (f in work) { f(); while (true) (work.tryReceive().getOrNull() ?: break)(); val d = hand!!.marks().drawn(mesh); withContext(Dispatchers.Main) { look = d } } }
+                val from = if (palette == null || start != null) start else withContext(Dispatchers.Default) { palette.before() }; now = from; settled = from
+                withContext(Dispatchers.Default) { look = from?.let(::drawn); Skin(mesh).let { it to it.Hand(from) } }.let { (s, h) -> skin = s; hand = h; ready = true }
+                withContext(Dispatchers.Default) { for (f in work) { f(); while (true) (work.tryReceive().getOrNull() ?: break)(); val d = drawn(hand!!.marks()); withContext(Dispatchers.Main) { look = d } } }
             } catch (e: OutOfMemoryError) { ready = false; skin = null; hand = null; trouble = "This model is too detailed to paint on here." }
         }
     }
 
+    private fun drawn(m: Marks) = if (palette == null) m.drawn(mesh) else m.drawn(mesh, palette::tone)
     private fun line(eye: Eye, x: Double, y: Double, w: Int, h: Int) = eye.ray(x, y, w, h).let { (o, d) -> turned.sight(percent, spot, o, d) }
     /** Whether the model is under this place on the picture. */
     fun over(eye: Eye, x: Double, y: Double, w: Int, h: Int): Boolean { val (o, d) = line(eye, x, y, w, h); return skin?.hit(o, d) != null }
@@ -138,7 +146,8 @@ fun BrushRing(p: Painter, modifier: Modifier) = Canvas(modifier) { p.ring?.let {
 fun PaintPanel(p: Painter, modifier: Modifier, note: String, close: () -> Unit) = Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp, 12.dp), Arrangement.spacedBy(12.dp)) {
     p.trouble?.let { Text(it, color = onPage(MaterialTheme.colorScheme.error)); Primary("Done", Modifier.fillMaxWidth(), onClick = close); return@Column }
     val erase = p.tool == Tool.Erase
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+    if (p.palette != null) Inks(p.palette, if (erase) null else p.mark) { p.mark = it; if (erase) p.tool = Tool.Brush }
+    else SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         listOf(Marks.WANTED to "Support here", Marks.BLOCKED to "Block here").forEachIndexed { i, (m, words) ->
             SegmentedButton(!erase && p.mark == m, { p.mark = m; if (erase) p.tool = Tool.Brush }, SegmentedButtonDefaults.itemShape(i, 2), Modifier.fillMaxHeight(), icon = {}) { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Box(Modifier.size(14.dp).background(rgb(Painter.COLOURS[i]), CircleShape)); Text(words, Modifier.weight(1f, false), maxLines = 2, textAlign = TextAlign.Center) } }
         }
@@ -160,6 +169,22 @@ fun PaintPanel(p: Painter, modifier: Modifier, note: String, close: () -> Unit) 
     }
     Quiet(if (!p.ready) "Getting the model ready to paint on." else if (fill) "Tap a face to paint all of it, up to its edges. Dragging turns the view." else note, Modifier.heightIn(min = with(LocalDensity.current) { (MaterialTheme.typography.bodyMedium.lineHeight * 2).toDp() }))
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { Secondary("Clear all", Modifier.weight(1f), p.now?.none == false, onClick = p::clear); Primary("Done", Modifier.weight(1.3f), onClick = close) }
+}
+
+/** The filaments to paint with, each with the number of its nozzle. */
+@Composable
+private fun Inks(all: Paints, chosen: Int?, choose: (Int) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val ink = MaterialTheme.colorScheme; val shape = corner(0.6f)
+    Text("Paint with", style = MaterialTheme.typography.titleSmall)
+    all.inks.filter { it.offered }.sortedBy { it.nozzle ?: 99 }.chunked(4).forEach { row -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
+        row.forEach { k -> val on = k.number == chosen; val name = k.mix?.name ?: "Nozzle ${k.nozzle!! + 1}"
+            Column(Modifier.weight(1f).fillMaxHeight().clip(shape).background(if (on) ink.secondaryContainer else ink.surfaceContainerHigh).border(1.5.dp, if (on) ink.primary else Color.Transparent, shape)
+                .selectable(on, true, Role.RadioButton) { choose(k.number) }.semantics { contentDescription = name }.padding(4.dp, 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+                Box(Modifier.size(32.dp).background(rgb(k.colour), CircleShape).border(1.dp, ink.outline, CircleShape), Alignment.Center) { if (k.nozzle != null) Text("${k.nozzle + 1}", color = if (Tint.luminance(k.colour) > 0.3) Color.Black else Color.White, style = MaterialTheme.typography.labelLarge) }
+                Text(k.words.ifEmpty { name }, color = if (on) ink.onSecondaryContainer else ink.onSurface, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+            } }
+        repeat(if (all.inks.count { it.offered } > 4) 4 - row.size else 0) { Spacer(Modifier.weight(1f)) }
+    } }
 }
 
 /** A button with a picture over its name. */

@@ -218,8 +218,16 @@ data class Colouring(val nozzles: Map<Int, Int> = emptyMap(), val filaments: Map
     val model: Set<Int> get() = if (one) mixes[Mix.WHOLE]?.nozzles.orEmpty() else nozzles.flatMap { (f, n) -> mixes[f]?.nozzles ?: setOf(n) }.toSet()
 }
 
-/** The model on the bench. */
-class Model(val name: String, val mesh: Mesh)
+/** The model on the bench. One the owner painted colors on has them as its [dye], and [file] is what it was before. */
+class Model(val name: String, val mesh: Mesh, val dye: Dye? = null, private val file: Model? = null) {
+    val bare: Model get() = file ?: this
+    /** This model in other colors. */
+    fun painted(d: Dye) = if (d.marks.none && bare.mesh.make?.pieces.orEmpty().none { it.paint != null }) bare else Model(name, mesh.dyed(d), d, bare)
+    /** The filament it is printed in where nothing is painted. */
+    val filament get() = bare.mesh.make?.pieces?.firstOrNull { it.role == Role.Solid }?.filament ?: 1
+    /** Whether it is the same shape, whatever its colors. */
+    fun like(o: Model?) = o != null && o.mesh.xyz === mesh.xyz
+}
 
 /** Holds the model being prepared, and runs one slice at a time in [SliceService]'s own process. */
 class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainScope()) {
@@ -245,6 +253,29 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     /** What is painted on the model on the bench for its supports. The others on the plate have theirs with them. */
     val marks = MutableStateFlow<Marks?>(null)
     fun mark(now: Marks?) { val m = now?.takeIf { !it.none }; if (m !== marks.value) { cancel(); marks.value = m } }
+    /** Colors as they are being painted on [on], with how they are to be printed. The model gets them once the page for it is closed: that takes a moment. */
+    class Wet(val on: Model, val dye: Dye, val colours: Colouring)
+    val wet = MutableStateFlow<Wet?>(null)
+    fun paint(now: Wet) { if (model.value?.like(now.on) == true && rest.value.isEmpty()) { cancel(); wet.value = now } }
+    /** Gives the model the colors that were painted. */
+    fun dry() {
+        if (wet.value == null || shaping.value) return
+        shaping.value = true; trouble.value = null
+        scope.launch { try { trouble.value = saying { dried(); null } } finally { shaping.value = false } }
+    }
+    private suspend fun dried() {
+        while (true) {
+            val w = wet.value ?: return; val m = model.value; if (m == null || !m.like(w.on) || rest.value.isNotEmpty()) { wet.value = null; return }
+            val new = try { withContext(Dispatchers.Default) { m.painted(w.dye) } } catch (e: OutOfMemoryError) { wet.value = null; throw e }
+            // More may have been painted meanwhile.
+            if (wet.value !== w || model.value !== m) continue
+            cancel(); moving(); wet.value = null; model.value = new; if (turned.value?.turn !== pose.value.turn) turn()
+            val used = new.mesh.make?.filaments ?: listOf(new.filament); val c = w.colours
+            colouring.value = if (used.size > 1) c.copy(nozzles = c.nozzles.filterKeys { it in used }, mixes = c.mixes.filterKeys { it in used }, one = false)
+            else Colouring(filaments = c.filaments, mixes = c.mixes[used[0]]?.let { mapOf(Mix.WHOLE to it) }.orEmpty()).also { c.nozzles[used[0]]?.let { n -> nozzle.value = n } }
+            remember()
+        }
+    }
     /** Whether to use supports is chosen for each model. The kind, once chosen, stays. */
     val supports = MutableStateFlow(kinds())
     /** The tower beside a model printed with several nozzles. Its kind, once chosen, stays; the rest is for each model. */
@@ -287,7 +318,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
         val now = items() ?: return; before.value = before.value.dropLast(1)
         if (w.items.size == now.size && w.items.indices.all { w.items[it].model === now[it].model }) return lay(w.items.map { it.turned }, w.items.map { it.pose }, w.x, w.y, w.towerX, w.towerY)
         // What was painted since stays.
-        remember(); seats(w.items.map { x -> now.find { it.model === x.model }?.let { x.copy(marks = it.marks) } ?: x }, w.seat, w.x, w.y); tower.value = tower.value.copy(x = w.towerX, y = w.towerY); colouring.value = w.colouring
+        remember(); seats(w.items.map { x -> now.find { it.model.like(x.model) }?.let { x.copy(marks = it.marks) } ?: x }, w.seat, w.x, w.y); tower.value = tower.value.copy(x = w.towerX, y = w.towerY); colouring.value = w.colouring
     }
     /** Fills the plate anew. */
     private fun seats(all: List<Item>, at: Int, x: Double, y: Double) {
@@ -340,7 +371,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     }
     /** Takes the last model off, so the bed is empty. It is still under the recent ones. */
     private fun clear() {
-        remember(); cancel(); turning?.cancel(); here = null; before.value = emptyList(); model.value = null; turned.value = null; marks.value = null; seat.value = 0; pose.value = Pose(); again.value = false; trouble.value = null
+        remember(); cancel(); turning?.cancel(); here = null; before.value = emptyList(); model.value = null; wet.value = null; turned.value = null; marks.value = null; seat.value = 0; pose.value = Pose(); again.value = false; trouble.value = null
         byPart.value = false; colouring.value = Colouring(); set(Setup()); inside.value = Inside()
     }
     private fun lay(t: List<Turned>, p: List<Pose>, x: Double, y: Double, towerX: Double?, towerY: Double?) {
@@ -382,12 +413,13 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
 
     init {
         scope.launch { recent.value = withContext(Dispatchers.IO) { shelf.all() } }
-        scope.launch { combine(listOf(pose, supports, inside, colouring, tower, marks)) { }.collectLatest { delay(700); remember() } }
+        scope.launch { combine(listOf(pose, supports, inside, colouring, tower, marks, model, wet)) { }.collectLatest { delay(700); remember() } }
     }
     /** Writes down how the model on the bench is set up, for the next time it is opened. */
     private fun remember() {
-        val k = here ?: return; val s = Setup(if (rest.value.isEmpty()) pose.value else pose.value.copy(x = 0.0, y = 0.0, by = null), supports.value.on, inside.value, if (rest.value.isEmpty()) colouring.value.one else k.setup?.optBoolean("one") == true,
-            supports.value.base, supports.value.face, tower.value.copy(kind = null).let { if (rest.value.isEmpty()) it else it.copy(x = null, y = null) }, supports.value.only, supports.value.bore, marks.value.let { now -> val file = model.value?.mesh?.painted; if (now === file) null else now?.kept ?: Setup.CLEARED }); val o = if (s.plain) null else s.toJson(); if (o?.toString() == k.setup?.toString()) return
+        val k = here ?: return; val dye = wet.value?.takeIf { model.value?.like(it.on) == true }?.dye ?: model.value?.dye; val s = Setup(if (rest.value.isEmpty()) pose.value else pose.value.copy(x = 0.0, y = 0.0, by = null), supports.value.on, inside.value, if (rest.value.isEmpty()) colouring.value.one else k.setup?.optBoolean("one") == true,
+            supports.value.base, supports.value.face, tower.value.copy(kind = null).let { if (rest.value.isEmpty()) it else it.copy(x = null, y = null) }, supports.value.only, supports.value.bore, marks.value.let { now -> val file = model.value?.mesh?.painted; if (now === file) null else now?.kept ?: Setup.CLEARED },
+            dye?.marks?.let { if (it.none) Setup.CLEARED else it.kept }, dye?.inks.orEmpty()); val o = if (s.plain) null else s.toJson(); if (o?.toString() == k.setup?.toString()) return
         here = k.copy(setup = o); scope.launch { recent.value = withContext(Dispatchers.IO) { shelf.set(k.id, o); shelf.all() } }
     }
     /** [with] puts it beside what is there. */
@@ -398,7 +430,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
         (all.getOrNull(k.index) ?: throw NoModel("This model can't be found in its file any more.")).let(::bench)
     }
     fun forget(k: Kept) { if (here?.id == k.id) here = null; scope.launch { recent.value = withContext(Dispatchers.IO) { shelf.remove(k.id); shelf.all() } } }
-    fun startFresh() { change { Pose() }; mark(model.value?.mesh?.painted); again.value = false; if (rest.value.isNotEmpty()) return; support(supports.value.copy(on = null, base = null, face = null, only = false, bore = null)); block(TowerWish(kind = tower.value.kind)); fill(Inside()); colour(Colouring()) }
+    fun startFresh() { if (model.value?.dye != null) { cancel(); before.value = emptyList(); wet.value = null; model.value = model.value?.bare }; change { Pose() }; mark(model.value?.mesh?.painted); again.value = false; if (rest.value.isNotEmpty()) return; support(supports.value.copy(on = null, base = null, face = null, only = false, bore = null)); block(TowerWish(kind = tower.value.kind)); fill(Inside()); colour(Colouring()) }
     /** Reads this model and puts it on the shelf. Not being able to keep it is no reason not to print it. */
     private fun bench(o: Offer): Pair<Model, Kept?> {
         val m = Model(o.name, o.read()); val (f, name, all) = arrived ?: return m to null
@@ -525,10 +557,12 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
         opening.value = true; trouble.value = null; beside = with
         scope.launch {
             trouble.value = saying {
-                withContext(Dispatchers.IO) { f()?.let { (m, k) -> Triple(m, k, k?.setup?.let(Setup::from)?.marks.let { if (it == null) m.mesh.painted else if (it == Setup.CLEARED) null else Marks.of(it, m.mesh.triangles) }) } }?.let { (m, k, painted) ->
+                withContext(Dispatchers.IO) { f()?.let { (file, k) -> val s = k?.setup?.let(Setup::from); val m = s?.dyed(file.mesh.triangles)?.let(file::painted) ?: file; Triple(m, k, s?.marks.let { if (it == null) m.mesh.painted else if (it == Setup.CLEARED) null else Marks.of(it, m.mesh.triangles) }) } }?.let { (m, k, painted) ->
+                    // What is still being painted belongs to the model that was there.
+                    if (with) dried()
                     val before = if (with) items() else emptyList(); if (before == null && model.value != null) throw NoModel("The model before this one was still being measured. Try again.")
                     remember(); this@Slicer.before.value = emptyList(); val was = k?.setup?.let(Setup::from) ?: Setup(); val more = !before.isNullOrEmpty(); val there = pose.value
-                    cancel(); rest.value = before.orEmpty(); seat.value = rest.value.size; here = k; turned.value = null; model.value = m; marks.value = painted; pose.value = if (more) was.pose.copy(x = there.x, y = there.y, by = null) else was.pose; again.value = if (more) was.pose.copy(by = null) != Pose(turn = was.pose.turn) || !was.pose.turn.none || was.marks != null else !was.plain
+                    cancel(); wet.value = null; rest.value = before.orEmpty(); seat.value = rest.value.size; here = k; turned.value = null; model.value = m; marks.value = painted; pose.value = if (more) was.pose.copy(x = there.x, y = there.y, by = null) else was.pose; again.value = if (more) was.pose.copy(by = null) != Pose(turn = was.pose.turn) || !was.pose.turn.none || was.marks != null || was.dye != null else !was.plain
                     // On a plate, supports and print settings are for all of it and stay.
                     if (more && rest.value.size == 1) colouring.value = Colouring(one = !byPart.value)
                     if (!more) { byPart.value = false; colouring.value = Colouring(one = was.one); set(was); inside.value = was.inside }

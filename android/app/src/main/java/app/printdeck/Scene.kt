@@ -103,10 +103,10 @@ class Knife(val axis: Int, val at: Double, val low: Boolean, val high: Boolean)
 /**
  * Everything in one picture. Colors are 0xRRGGBB. [tints] are those of the model's filaments, or none to draw it all in [body]. With [spools], by nozzle,
  * the layers are in the colors they print in. [tower] is the room kept for the tower, drawn in [ground] with an edge in [edge].
- * [coats] are what is painted on the model for its supports, in the colors [dyes]. [parts], if there are any, are drawn instead of the [copies], the wrong ones in
+ * [coats] are what is painted on the model, for its supports or in color, in the colors [dyes], which are [glow] times as bright as the model's own. [parts], if there are any, are drawn instead of the [copies], the wrong ones in
  * [alarm]. [ring] goes around what is being moved, as a strip of points. The [knife] shows as a line around the model.
  */
-class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList(), val parts: List<Chunk> = emptyList(), val alarm: Int = body, val ring: FloatArray? = null, val knife: Knife? = null)
+class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList(), val glow: Float = 1.4f, val parts: List<Chunk> = emptyList(), val alarm: Int = body, val ring: FloatArray? = null, val knife: Knife? = null)
 
 object Shaders {
     const val MODEL = """#version 300 es
@@ -297,9 +297,9 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
         }
         coats.keys.filter { k -> s.coats.none { it.look === k } }.forEach { k -> coats.remove(k)?.let { (a, b) -> drop(a); drop(b) } }
         if (s.coats.isNotEmpty() && model != 0) {
-            // It lies in the model's own surface, so it is drawn a touch nearer, and brighter, as it is mostly underneath.
+            // It lies in the model's own surface, so it is drawn a touch nearer. What is painted for supports is brighter too, as it is mostly underneath.
             GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL); GLES30.glPolygonOffset(-1f, -2f)
-            GLES30.glUseProgram(model); set(model, "uEye", eye); GLES30.glUniform3fv(at(model, "uKnife"), 1, FloatArray(3), 0); GLES30.glUniform3fv(at(model, "uBack"), 1, back, 0); s.dyes.flatMap { Shaders.rgb(it).map { v -> v * 1.4f } }.toFloatArray().let { GLES30.glUniform3fv(at(model, "uTints"), it.size / 3, it, 0) }
+            GLES30.glUseProgram(model); set(model, "uEye", eye); GLES30.glUniform3fv(at(model, "uKnife"), 1, FloatArray(3), 0); GLES30.glUniform3fv(at(model, "uBack"), 1, back, 0); s.dyes.flatMap { Shaders.rgb(it).map { v -> v * s.glow } }.toFloatArray().let { GLES30.glUniform3fv(at(model, "uTints"), it.size / 3, it, 0) }
             for (c in s.coats) {
                 val (xyz, tone) = coats.getOrPut(c.look) { buffer(c.look.xyz) to tones(c.look) }; points(xyz)
                 GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, tone); GLES30.glEnableVertexAttribArray(1); GLES30.glVertexAttribPointer(1, 1, GLES30.GL_UNSIGNED_BYTE, false, 0, 0)

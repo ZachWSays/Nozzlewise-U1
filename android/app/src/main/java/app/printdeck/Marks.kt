@@ -20,7 +20,7 @@ import kotlin.math.sqrt
 class Twig private constructor(val mark: Int, val from: Int, val kids: List<Twig>) {
     val whole get() = kids.isEmpty()
     /** The same paint as the engines read it, see [Paint]. */
-    fun text(): String { val s = StringBuilder(); fun go(t: Twig) { if (t.whole) s.append(DIGITS[t.mark shl 2]) else { s.append(DIGITS[t.kids.size - 1 or (t.from shl 2)]); for (i in t.kids.indices.reversed()) go(t.kids[i]) } }; go(this); return s.reverse().toString() }
+    fun text(): String { val s = StringBuilder(); fun go(t: Twig) { if (t.whole) leaf(t.mark, s) else { s.append(DIGITS[t.kids.size - 1 or (t.from shl 2)]); for (i in t.kids.indices.reversed()) go(t.kids[i]) } }; go(this); return s.reverse().toString() }
     /** The same places, for the triangle with its corners listed in another order: corner i was corner [was] i. */
     fun relisted(was: List<Int>): Twig {
         if (whole || was == PLAIN) return this
@@ -36,7 +36,9 @@ class Twig private constructor(val mark: Int, val from: Int, val kids: List<Twig
     companion object {
         private const val DIGITS = "0123456789ABCDEF"
         private val PLAIN = listOf(0, 1, 2); private val OVER = listOf(0, 2, 1)
-        private val leaves = List(3) { Twig(it, 0, emptyList()) }
+        private val leaves = List(Dye.MOST + 1) { Twig(it, 0, emptyList()) }
+        /** Filaments past the second take another digit or two. The text is written from its end here. */
+        private fun leaf(m: Int, to: StringBuilder) { if (m < 3) to.append(DIGITS[m shl 2]) else { to.append('C'); if (m < 18) to.append(DIGITS[m - 3]) else to.append('F').append(DIGITS[m - 18]) } }
         fun leaf(mark: Int) = leaves[mark]
         fun half(from: Int, a: Twig, b: Twig) = if (a.whole && b.whole && a.mark == b.mark) a else Twig(0, from, listOf(a, b))
         private fun four(k: List<Twig>) = if (k.all { it.whole && it.mark == k[0].mark }) k[0] else Twig(0, 0, k)
@@ -49,12 +51,16 @@ class Twig private constructor(val mark: Int, val from: Int, val kids: List<Twig
         }
         private fun names(n: Int, from: Int, c: List<Int>) = cut(n, from, c) { x, y -> 6 - x - y }
 
-        /** Null for paint that isn't for supports, or is damaged. */
-        fun of(s: String): Twig? {
+        /** Null for paint that is damaged or has marks over [most], which supports don't have. */
+        fun of(s: String, most: Int = 2): Twig? {
             var i = s.length
             fun go(deep: Int): Twig? {
                 if (i == 0 || deep > 60) return null; val c = Character.digit(s[--i], 16); if (c < 0) return null; val sides = c and 3; val from = c shr 2
-                if (sides == 0) return if (from < 3) leaf(from) else null; if (sides < 3 && from > 2) return null
+                if (sides == 0) {
+                    var m = from; if (from == 3) { if (most < 3 || i == 0) return null; m = Character.digit(s[--i], 16); if (m == 15) { if (i == 0) return null; m += Character.digit(s[--i], 16) }; m += 3 }
+                    return if (m in 0..most) leaf(m) else null
+                }
+                if (sides < 3 && from > 2) return null
                 val k = arrayOfNulls<Twig>(sides + 1); for (n in sides downTo 0) k[n] = go(deep + 1) ?: return null
                 return when (sides) {
                     1 -> half(from, k[0]!!, k[1]!!)
@@ -71,57 +77,58 @@ class Twig private constructor(val mark: Int, val from: Int, val kids: List<Twig
 }
 
 /**
- * Where the owner wants supports under a model and where not, painted on the triangles of its [Mesh], in that order. [whole] has the mark of each one,
- * or [PARTS] for those in [parts]. It never changes: every stroke makes a new one.
+ * Where the owner wants supports under a model and where not, or the colors in a [Dye], painted on the triangles of its [Mesh], in that order. [whole] has the
+ * mark of each one, or [PARTS] for those in [parts]. It never changes: every stroke makes a new one.
  */
 class Marks(val whole: ByteArray, val parts: Map<Int, Twig>) {
     val none by lazy { parts.isEmpty() && whole.all { it == 0.toByte() } }
-    private fun any(m: Int) = whole.any { it == m.toByte() } || parts.values.any { it.has(m) }
-    val wanted by lazy { any(WANTED) }; val blocked by lazy { any(BLOCKED) }
+    fun has(m: Int) = whole.any { it == m.toByte() } || parts.values.any { it.has(m) }
+    val wanted by lazy { has(WANTED) }; val blocked by lazy { has(BLOCKED) }
     /** For the engines, or null where nothing is painted. [mirrored] when they get the corners of this triangle the other way around. */
     fun text(n: Int, mirrored: Boolean): String? = when (val w = whole[n].toInt()) { 0 -> null; PARTS -> parts.getValue(n).let { if (mirrored) it.turnedOver() else it }.text(); else -> Twig.leaf(w).text() }
 
-    /** Short enough to keep with the model. */
+    /** Short enough to keep with the model. A 3 stands for [PARTS], and higher marks are one more than they are. */
     val kept: String by lazy {
         val b = ByteArrayOutputStream()
         DataOutputStream(DeflaterOutputStream(b)).use { o ->
-            o.writeInt(whole.size); var i = 0; while (i < whole.size) { var j = i; while (j < whole.size && whole[j] == whole[i]) j++; o.writeByte(whole[i].toInt()); o.writeInt(j - i); i = j }
+            o.writeInt(whole.size); var i = 0; while (i < whole.size) { var j = i; while (j < whole.size && whole[j] == whole[i]) j++; o.writeByte(whole[i].toInt().let { if (it == PARTS) 3 else if (it >= 3) it + 1 else it }); o.writeInt(j - i); i = j }
             for (n in parts.keys.sorted()) { val s = parts.getValue(n).text(); o.writeInt(n); o.writeInt(s.length); o.writeBytes(s) }
         }
         Base64.getEncoder().encodeToString(b.toByteArray())
     }
 
-    /** What is painted, to draw over the model: the places to support in tone 0 and those to keep free in tone 1. */
-    fun drawn(m: Mesh): Drawn? {
-        var n = 0; fun count(t: Twig): Int = if (t.whole) (if (t.mark == 0) 0 else 1) else t.kids.sumOf(::count)
-        for (w in whole) if (w.toInt() == WANTED || w.toInt() == BLOCKED) n++; for (t in parts.values) n += count(t); if (n == 0) return null
+    /** What is painted, to draw over the model. [to] gives the tone for a triangle and its mark, or less than 0 for nothing. For supports that is 0 for the places to support and 1 for those to keep free. */
+    fun drawn(m: Mesh, to: (Int, Int) -> Int = { _, mark -> mark - 1 }): Drawn? {
+        var n = 0; fun count(i: Int, t: Twig): Int = if (t.whole) (if (to(i, t.mark) < 0) 0 else 1) else t.kids.sumOf { count(i, it) }
+        for (i in whole.indices) { val w = whole[i].toInt(); if (w != PARTS && to(i, w) >= 0) n++ }; for ((i, t) in parts) n += count(i, t); if (n == 0) return null
         val xyz = Mesh.room(n * 9); val tone = ByteArray(n); var at = 0; val v = m.xyz
-        fun put(q: DoubleArray, mark: Int) { for (c in q) xyz.put(c.toFloat()); tone[at++] = (mark - 1).toByte() }
-        for (i in whole.indices) { val w = whole[i].toInt(); if (w == WANTED || w == BLOCKED) { for (k in 0..8) xyz.put(v.get(9 * i + k)); tone[at++] = (w - 1).toByte() } }
-        fun go(t: Twig, p: DoubleArray) { if (t.whole) { if (t.mark != 0) put(p, t.mark) } else Twig.parts(p, t).forEachIndexed { i, q -> go(t.kids[i], q) } }
-        for ((i, t) in parts) go(t, DoubleArray(9) { v.get(9 * i + it).toDouble() })
+        for (i in whole.indices) { val w = whole[i].toInt(); if (w == PARTS) continue; val c = to(i, w); if (c >= 0) { for (k in 0..8) xyz.put(v.get(9 * i + k)); tone[at++] = c.toByte() } }
+        fun go(n: Int, t: Twig, p: DoubleArray) { if (t.whole) { val c = to(n, t.mark); if (c >= 0) { for (x in p) xyz.put(x.toFloat()); tone[at++] = c.toByte() } } else Twig.parts(p, t).forEachIndexed { i, q -> go(n, t.kids[i], q) } }
+        for ((i, t) in parts) go(i, t, DoubleArray(9) { v.get(9 * i + it).toDouble() })
         return Drawn(xyz.apply { rewind() }, tone)
     }
 
     companion object {
-        const val WANTED = 1; const val BLOCKED = 2; const val PARTS = 3
+        const val WANTED = 1; const val BLOCKED = 2; const val PARTS = -1
         fun blank(triangles: Int) = Marks(ByteArray(triangles), emptyMap())
 
         /** What a file says of each triangle, in the order and with the corners of the mesh. */
-        fun of(said: List<Twig?>): Marks? {
+        fun of(said: List<Twig?>): Marks? = made(said).takeIf { !it.none }
+        /** The same, even when nothing is painted. */
+        fun made(said: List<Twig?>): Marks {
             val whole = ByteArray(said.size); val parts = HashMap<Int, Twig>()
             said.forEachIndexed { i, t -> if (t != null) if (t.whole) whole[i] = t.mark.toByte() else { whole[i] = PARTS.toByte(); parts[i] = t } }
-            return Marks(whole, parts).takeIf { !it.none }
+            return Marks(whole, parts)
         }
 
         /** What [kept] wrote, or null when it isn't for a model with this many triangles. */
-        fun of(kept: String, triangles: Int): Marks? = try {
+        fun of(kept: String, triangles: Int, most: Int = 2): Marks? = try {
             DataInputStream(InflaterInputStream(ByteArrayInputStream(Base64.getDecoder().decode(kept)))).use { d ->
                 if (d.readInt() != triangles) return null
                 val whole = ByteArray(triangles); var i = 0; var split = 0
-                while (i < triangles) { val m = d.readByte(); val n = d.readInt(); if (m !in 0..PARTS || n <= 0 || n > triangles - i) return null; whole.fill(m, i, i + n); i += n; if (m.toInt() == PARTS) split += n }
+                while (i < triangles) { val m = d.readByte().toInt().let { if (it == 3) PARTS else if (it > 3) it - 1 else if (it < 0) return null else it }; val n = d.readInt(); if (m > most || n <= 0 || n > triangles - i) return null; whole.fill(m.toByte(), i, i + n); i += n; if (m == PARTS) split += n }
                 val parts = HashMap<Int, Twig>()
-                repeat(split) { val n = d.readInt(); val s = d.readInt(); if (n !in 0 until triangles || whole[n].toInt() != PARTS || s !in 1..4_000_000) return null; parts[n] = Twig.of(String(ByteArray(s).also(d::readFully), Charsets.ISO_8859_1))?.takeIf { !it.whole } ?: return null }
+                repeat(split) { val n = d.readInt(); val s = d.readInt(); if (n !in 0 until triangles || whole[n].toInt() != PARTS || s !in 1..4_000_000) return null; parts[n] = Twig.of(String(ByteArray(s).also(d::readFully), Charsets.ISO_8859_1), most)?.takeIf { !it.whole } ?: return null }
                 if (parts.size != split) null else Marks(whole, parts).takeIf { !it.none }
             }
         } catch (e: java.io.IOException) { null } catch (e: IllegalArgumentException) { null }

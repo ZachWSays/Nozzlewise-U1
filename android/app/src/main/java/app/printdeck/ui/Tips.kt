@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FormatColorFill
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Palette
@@ -63,6 +64,7 @@ private val TIPS = listOf(
         Tip(Icons.Outlined.ContentCut, "Cut a model in two", "Tap Cut under the model's size. It can add pins and holes, so the halves line up when you put them back together."),
         Tip(Icons.Outlined.Tune, "Speed, temperature and surface", "They are under Advanced settings in the Slice tab, with ironing, fuzzy skin and vase mode. Your presets stay as they are."),
         Tip(Icons.Outlined.Brush, "Paint supports", "Open Supports in the Slice tab with Normal or Tree on. Blue gets a support, red never does. Fill a whole face with one tap."),
+        Tip(Icons.Outlined.FormatColorFill, "Paint colors", "On a U1, under Print with in the Slice tab. Paint the model with your loaded spools, by brush or a whole face at a time."),
         Tip(Icons.Outlined.Palette, "Mix a color", "On a U1, open a color's nozzle list in the Slice tab. Two or three spools take turns layer by layer to look like a new color."),
         Tip(Icons.Outlined.Share, "Share a model to Nozzlewise", "From your files or another app, and it opens in the Slice tab."),
     ),

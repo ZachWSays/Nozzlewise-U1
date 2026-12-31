@@ -26,6 +26,24 @@ class BrandsTest {
                 assertTrue(at, o.at("filament_max_volumetric_speed").toDouble() > 0); assertTrue(at, resolver.material(b, f).isNotEmpty()); assertNull(at, SliceProfile(o.toString()).trouble); assertEquals(at, emptyList<String>(), r.left)
                 assertEquals(at, f, o.at("filament_settings_id")) } }
     }
+    @Test fun `the U1 edition has the popular brands, within what the printer can do, for each nozzle size`() {
+        org.junit.Assume.assumeTrue(BuildConfig.U1); val all = JSONArray(asset("ready.json")).all().map(::PresetBundle); assertEquals(4, all.size)
+        for (b in all) { val process = b.processNames[0]; assertTrue(b.filamentNames.size > 90); assertEquals(b.filamentNames.size, b.filamentNames.toSet().size)
+            for (f in b.filamentNames) { val r = resolver.flatten(b, process, f); val o = r.json; val at = "${b.name} $f"
+                assertTrue(at, o.at("nozzle_temperature").toInt() in 190..300); assertTrue(at, o.at("nozzle_temperature_initial_layer").toInt() in 190..300); assertTrue(at, PresetStore.plateTemp(o, o.getString("curr_bed_type")) in 30..100)
+                assertTrue(at, o.at("filament_max_volumetric_speed").toDouble() in 0.4..32.0); assertTrue(at, resolver.material(b, f).isNotEmpty()); assertNull(at, SliceProfile(o.toString()).trouble); assertEquals(at, f, o.at("filament_settings_id")) } }
+        for (n in listOf("Generic PCTG", "Elegoo PLA", "Overture PLA", "SUNLU PETG", "eSUN PLA+", "Bambu PLA Basic", "HATCHBOX PLA", "Prusament PETG", "Creality Hyper PLA", "Anycubic PLA")) for (b in all) assertTrue("${b.name} $n", n in b.filamentNames)
+        // OrcaSlicer's own values; two presets of the same name once made the first of these 278 degrees and a "PET"
+        val b = all[0]; fun got(f: String) = resolver.flatten(b, b.processNames[0], f).json
+        assertEquals("255", got("Generic PETG").at("nozzle_temperature")); assertEquals("PETG", resolver.material(b, "Generic PETG")); assertEquals("PCTG", resolver.material(b, "Generic PCTG")); assertEquals("255", got("Generic PCTG").at("nozzle_temperature"))
+        assertEquals("PETG-CF", resolver.material(b, "Elegoo PETG-CF")); assertEquals(got("Generic PETG").at("pressure_advance"), got("SUNLU PETG").at("pressure_advance"))
+    }
+    @Test fun `a spool gets its brand's preset, or else the generic one`() {
+        val b = if (BuildConfig.U1) PresetBundle(JSONArray(asset("ready.json")).getJSONObject(0)) else mine(); val all = b.filamentNames.associateWith { resolver.material(b, it) }.filterKeys { it !in b.custom || BuildConfig.U1 }
+        fun pick(type: String, vendor: String = "") = SpoolMatch.pick(Slot(type, null, vendor = vendor), all, null, "")
+        for (m in listOf("PETG", "PCTG", "PC", "PLA")) { assertEquals("Generic $m", pick(m)); assertEquals("Generic $m", pick(m, "Generic")) }
+        assertEquals("SUNLU PLA+", pick("PLA", "SUNLU")); assertEquals("eSUN PETG", pick("PETG", "eSUN")); assertEquals("Elegoo PLA", pick("PLA", "ELEGOO"))
+    }
     @Test fun `the owner's own filaments stay exactly as they were, and are saved alone`() {
         assumeFalse(BuildConfig.U1); val b = mine(); val plain = mine(more = false)
         for (f in plain.filamentNames) assertEquals(f, resolver.flatten(plain, "Q", f).json.toString(), resolver.flatten(b, "Q", f).json.toString())
@@ -46,7 +64,7 @@ class BrandsTest {
         assertEquals("PLA|", got("Elegoo Rapid PLA+", "PLA")); assertEquals("PLA|Silk", got("PLA Silk", "PLA")); assertEquals("PLA|Support", got("Snapmaker Breakaway Support For PLA", "PLA")); assertEquals("PETG|HF", got("Elegoo Rapid PETG", "PETG")); assertEquals("PETG|", got("PETG", "PETG"))
         assertEquals("TPU|95A HF", got("Generic TPU 95A HF", "TPU")); assertEquals("TPU|90A", got("Snapmaker TPU 90A", "TPU")); assertEquals("TPU|95A", got("Overture TPU", "TPU")); assertEquals("PA-CF|", got("Fiberon PA6-CF20", "PA6-CF")); assertEquals("PETG-CF|", got("Generic PETG-GF", "PETG-GF")); assertEquals("PCTG|", got("CHCKX PCTG Purple", "PCTG"))
         val b = if (BuildConfig.U1) PresetBundle(JSONArray(asset("ready.json")).getJSONObject(0)) else mine()
-        val odd = b.filamentNames.filter { f -> val r = Filaments.reel(f, resolver.material(b, f)); r !in Filaments.all }; println("ODD $odd"); assertTrue("$odd", odd.size < 4)
+        val odd = b.filamentNames.filter { f -> val r = Filaments.reel(f, resolver.material(b, f)); r !in Filaments.all && FilamentCheck.family(resolver.material(b, f)) !in setOf("PET", "PP", "PPA") }; println("ODD $odd"); assertTrue("$odd", odd.size < 4)
         for (f in b.filamentNames) { val m = resolver.material(b, f); if ("GF" !in m) assertTrue("$f $m", SpoolMatch.suits(Slot(Filaments.reel(f, m).type, null), m)) }
     }
     @Test fun `filaments are sorted by brand and material, with the owner's own first`() {

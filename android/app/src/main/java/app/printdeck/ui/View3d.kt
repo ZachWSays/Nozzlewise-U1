@@ -76,7 +76,7 @@ private object Smooth : GLSurfaceView.EGLConfigChooser {
     }
 }
 
-/** What one finger does, except while supports are painted: then it paints, or turns the view beside the model, and two turn it and zoom. Two always zoom and slide. */
+/** What one finger does, except while something is painted: then it paints, or turns the view beside the model, and two turn it and zoom. Two always zoom and slide. */
 enum class Finger(val label: String) { Look("Look"), Move("Move"), Face("Lay on a face") }
 
 /** Moves what stands on the bed. [take] gets the line of sight under the finger and where that meets the bed, and says whether there is something to move. Without that, the view turns. */
@@ -110,9 +110,9 @@ fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Dou
     }
     LaunchedEffect(about, bed, placed != null, size != IntSize.Zero) { fit() }
 
-    // Overhangs are seen from below, so that is where painting starts. Afterwards the view is as it was.
+    // Overhangs are seen from below, so that is where painting supports starts. Afterwards the view is as it was.
     var first by remember { mutableStateOf<Eye?>(null) }
-    LaunchedEffect(painter != null, size != IntSize.Zero) { if (size.height == 0) return@LaunchedEffect; if (painter != null) { if (first == null) first = eye; fit(); eye = eye?.copy(pitch = -25.0) } else first?.let { first = null; eye = it } }
+    LaunchedEffect(painter != null, size != IntSize.Zero) { if (size.height == 0) return@LaunchedEffect; if (painter != null) { if (first == null) first = eye; fit(); if (painter.palette == null) eye = eye?.copy(pitch = -25.0) } else first?.let { first = null; eye = it } }
 
     val ink = MaterialTheme.colorScheme
     val e = eye
@@ -121,7 +121,7 @@ fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Dou
     val scene = e?.let {
         Scene(it, bed, mesh.takeIf { path == null && turned != null && placed != null }, if (turned != null && placed != null) placed.spots.map { s -> turned.matrix(percent, s) } else emptyList(), path, layer.coerceIn(0, (path?.layers ?: 1) - 1),
             ink.background.toArgb(), ink.surfaceContainer.toArgb(), ink.outlineVariant.toArgb(), if (bad) ink.error.toArgb() else plain?.let { app.printdeck.Shaders.lit(it) } ?: ink.primary.toArgb(), if (bad) emptyList() else tints, spools, tower, (if (wrong) ink.error else ink.primary).toArgb(), (if (wrong) ink.errorContainer else ink.secondaryContainer).toArgb(),
-            if (path != null || turned == null || placed == null) emptyList() else if (painter != null) painter.look?.let { l -> listOf(Coat(l, placed.spots.map { s -> turned.matrix(percent, s) })) }.orEmpty() else coats, Painter.COLOURS, if (path != null || turned == null || placed == null) emptyList() else parts, ink.error.toArgb(), ring, knife)
+            if (path != null || turned == null || placed == null) emptyList() else if (painter != null) painter.look?.let { l -> listOf(Coat(l, placed.spots.map { s -> turned.matrix(percent, s) })) }.orEmpty() else coats, painter?.dyes ?: Painter.COLOURS, if (painter?.palette != null) 1f else 1.4f, if (path != null || turned == null || placed == null) emptyList() else parts, ink.error.toArgb(), ring, knife)
     }
     val context = LocalContext.current
     val drawer = remember { SceneDrawer { Handler(Looper.getMainLooper()).post { broken = true } } }

@@ -108,6 +108,8 @@ import app.printdeck.doubles
 import app.printdeck.repo
 import app.printdeck.Make
 import app.printdeck.Mix
+import app.printdeck.Dye
+import app.printdeck.Paints
 import app.printdeck.Link
 import app.printdeck.haul
 import app.printdeck.Parcel
@@ -226,15 +228,22 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val marks by slicer.marks.collectAsStateWithLifecycle(); var painting by rememberSaveable { mutableStateOf(false) }
     val held = remember(supports, ready) { ready?.flat?.json?.let { supports.with(it).on == true } == true }
     LaunchedEffect(model, held, working) { if (model == null || working || ready != null && !held) painting = false }
-    var cutting by remember(model) { mutableStateOf(false) }; val shaping by slicer.shaping.collectAsStateWithLifecycle(); LaunchedEffect(working) { if (working) cutting = false }
-    val easel = if ((painting || cutting) && own != null) turned?.takeIf { it.turn === pose.turn }?.let { t -> remember(t, bed, pose.percent) { Placed.of(t, pose.copy(copies = 1, x = 0.0, y = 0.0, by = null), bed!!) } } else null
+    var cutting by remember(model) { mutableStateOf(false) }; var dyeing by rememberSaveable { mutableStateOf(false) }; val wet by slicer.wet.collectAsStateWithLifecycle(); val shaping by slicer.shaping.collectAsStateWithLifecycle(); LaunchedEffect(working) { if (working) cutting = false }
+    val easel = if ((painting || dyeing || cutting) && own != null) turned?.takeIf { it.turn === pose.turn }?.let { t -> remember(t, bed, pose.percent) { Placed.of(t, pose.copy(copies = 1, x = 0.0, y = 0.0, by = null), bed!!) } } else null
     // The brush is round on the bed. On a stretched model it only is when the model is painted the way it stands.
-    val canvas by produceState<Mesh?>(null, model, turned, pose.percent, painting) { val m = model; val t = turned; val k = pose.percent; value = null; if (painting && m != null && t != null) value = if (t.turn.rigid) m.mesh else withContext(Dispatchers.Default) { try { m.mesh.standing(t, k) } catch (e: OutOfMemoryError) { m.mesh } } }
+    val canvas by produceState<Mesh?>(null, model, turned, pose.percent, painting || dyeing) { val m = model; val t = turned; val k = pose.percent; value = null; if ((painting || dyeing) && m != null && t != null) value = if (t.turn.rigid) m.mesh else withContext(Dispatchers.Default) { try { m.mesh.standing(t, k) } catch (e: OutOfMemoryError) { m.mesh } } }
     val painter = easel?.takeIf { painting }?.let { at -> val m = model!!; val on = canvas; if (on == null || (on === m.mesh) != turned!!.turn.rigid) null else remember(m, at, on) { val same = on === m.mesh; Painter(on, if (same) turned!! else Turned.of(on, Turn()), if (same) pose.percent else 100.0, at.spots[0], slicer.marks.value) { if (slicer.model.value === m) slicer.mark(it) } } }
-    val blade = easel?.takeIf { cutting && !painting }?.let { at -> remember(model, at) { Cutting(model!!.mesh, turned!!, pose.percent, at) } }; val aside = painter != null || blade != null
+    // Colors are painted in the same way. What each is printed with is settled when the page opens, and the model gets them when it closes.
+    LaunchedEffect(model == null, working, full) { if (model == null || working || full) dyeing = false }; LaunchedEffect(dyeing, wet, shaping) { if (!dyeing && wet != null && !shaping) slicer.dry() }
+    var inks by remember(model) { mutableStateOf<Pair<Paints, Colouring>?>(null) }; LaunchedEffect(dyeing) { if (!dyeing) inks = null }
+    val dyer = easel?.takeIf { dyeing && !painting }?.let { at -> val m = model!!; val on = canvas; val p = inks; if (p == null || on == null || (on === m.mesh) != turned!!.turn.rigid) null else remember(m, at, on, p) { val same = on === m.mesh
+        Painter(on, if (same) turned!! else Turned.of(on, Turn()), if (same) pose.percent else 100.0, at.spots[0], slicer.wet.value?.takeIf { it.on === m }?.dye?.marks, p.first) { now -> slicer.paint(Slicer.Wet(m, Dye(now, p.first.named(m.bare.mesh.make, now)), p.second)) } } }
+    val blade = easel?.takeIf { cutting && !painting && !dyeing }?.let { at -> remember(model, at) { Cutting(model!!.mesh, turned!!, pose.percent, at) } }; val aside = painter != null || dyer != null || blade != null
     BackHandler(blade != null) { cutting = false }
     if (painter != null) DisposableEffect(painter) { onDispose { painter.close() } }
     BackHandler(painter != null) { painting = false }
+    if (dyer != null) DisposableEffect(dyer) { onDispose { dyer.close() } }
+    BackHandler(dyer != null) { dyeing = false }
     val coats by produceState(emptyList<Pair<Int, Coat>>(), marks, rest, placed, plate, held, painting) {
         val p = placed; val t = turned; val all = slicer.items()
         value = if (!held || painting || p == null || t == null || all == null || all.all { it.marks == null }) emptyList() else withContext(Dispatchers.Default) { try {
@@ -360,6 +369,15 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     var mixingFor by remember(model) { mutableStateOf<Int?>(null) }
     fun suggestion(want: Int?) = want?.let { w -> pots.filter { it.words != null && it.colour != null }.associate { it.nozzle to it.colour!! }.let { c -> Mix.closest(w, c) { n -> pots[n].kind } } }
     fun mix(f: Int, x: Mix?) = slicer.colour(chosen.copy(mixes = if (x == null) chosen.mixes - f else chosen.mixes + (f to x)))
+    // The model's own colors go to the nozzles they'd be printed with, even while all of it is set to be printed in one.
+    val canDye = nozzles > 1 && !full && !working && !shaping && !opening && turned?.turn === pose.turn && model != null
+    fun dye() {
+        val m = model ?: return; val main = nozzle ?: 0; val c = make?.filaments?.takeIf { it.size > 1 }?.let { f -> val auto = ColourMatch.nozzles(f.map(make::colour), spools?.slots.orEmpty(), nozzles); plan ?: Colouring(f.withIndex().associate { (i, k) -> k to (chosen.nozzles[k] ?: auto[i]) }, mixes = chosen.mixes.filterKeys { it in f }) }
+        val p = Paints.of(m.mesh, c, main, whole, if (spools == null) emptyList() else List(nozzles, ::slot), nozzles)
+        inks = p to chosen.copy(nozzles = p.inks.associate { it.number to (it.nozzle ?: main) }, mixes = p.inks.mapNotNull { k -> k.mix?.let { k.number to it } }.toMap(), one = false); grip = null; moving = false; dyeing = true
+    }
+    // Android may have stopped the app on that page.
+    LaunchedEffect(dyeing, canDye, make) { if (dyeing && inks == null && canDye) dye() }
     mixingFor?.takeIf { pots.isNotEmpty() && !working }?.let { f -> MixSheet(pots, team?.mixes?.get(f) ?: suggestion(make?.colour(f).takeIf { f != Mix.WHOLE }), { mixingFor = null }) { mixingFor = null; mix(f, it) } }
     /** Where every copy's middle is, from the middle of the bed, with this one where the finger has it. */
     fun middles(h: Held?): List<List<Spot>> { val b = bed!!; val mx = (b.left + b.right) / 2; val my = (b.front + b.back) / 2; return stand.mapIndexed { i, l -> l.mapIndexed { c, s -> val k = i == h?.item && c == h.copy; Spot(s.x + (if (k) h!!.x else 0.0) + feet[i].wide / 2 - mx, s.y + (if (k) h!!.y else 0.0) + feet[i].deep / 2 - my) } } }
@@ -438,6 +456,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
         val m = model; val c = choice
         val picture: @Composable (Modifier) -> Unit = { outer -> Box(outer) { val mod = Modifier.fillMaxSize()
             if (m != null && bed != null && painter != null) View3d(bed, painter.mesh, painter.turned, easel, painter.percent, null, 0, Finger.Look, mod, plain = 0xBDB5CC, painter = painter, tap = { _, _ -> })
+            else if (m != null && bed != null && dyer != null) View3d(bed, dyer.mesh, dyer.turned, easel, dyer.percent, null, 0, Finger.Look, mod, plain = dyer.palette!!.colour(dyer.palette.base), painter = dyer, tap = { _, _ -> })
             else if (m != null && bed != null && blade != null) View3d(bed, m.mesh, turned, easel, pose.percent, null, 0, Finger.Look, mod, plain = 0xBDB5CC, ring = blade.frame(), knife = blade.knife(), tap = { _, _ -> })
             else if (m != null && bed != null) View3d(bed, if (full) plate?.mesh else m.mesh, if (full) plate?.turned else turned, placed, if (full) 100.0 else pose.percent, shown, layer, if (shown != null || working) Finger.Look else if (taking) Finger.Face else finger, mod, tints, if (plan != null) null else whole?.colour(spoolTints::get) ?: loaded?.color, if (mixing && byNozzle) spoolTints else emptyList(), tower?.room?.takeIf { shown == null }, tower?.trouble != null, painted, null, pieces, held2?.takeIf { it.down }?.let { h -> band(feet[h.item], moved!![h.item][h.copy]) }, hands, if (full) plate?.items?.map { listOf(it.model, it.pose.percent, it.pose.copies) } to tidied else m.mesh to tidied) { o, d ->
                 val t = turned; val p = placed
@@ -483,7 +502,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                     }
                     // What it prints with comes before everything else about the print.
                     if (m != null && !full && nozzles == 1 && wants.size > 1) Panel { PanelTitle("Colors"); Quiet("This model has ${wants.size} colors. This printer has one nozzle, so it's printed in one.") }
-                    if (m != null && several && c != null) ColoursPanel(make!!, plan, spools, if (spools == null) "The app doesn't know yet what's loaded in the ${real?.printer?.name ?: "printer"}. " + (if (real == null && possible.size > 1) "Choose the printer at \"Send to\" below." else "Turn it on, then press Sync below. You can also choose the filaments yourself.") else if (real?.fresh() == false) "As last seen in the ${real.printer.name}. It isn't connected now." else null, nozzles, brands, materials, !working, plate?.items?.map { it.model.name.substringBeforeLast('.') }, byPart, { slicer.colour(chosen.copy(one = it)) },
+                    if (m != null && several && c != null) ColoursPanel(make!!, plan, spools, if (spools == null) "The app doesn't know yet what's loaded in the ${real?.printer?.name ?: "printer"}. " + (if (real == null && possible.size > 1) "Choose the printer at \"Send to\" below." else "Turn it on, then press Sync below. You can also choose the filaments yourself.") else if (real?.fresh() == false) "As last seen in the ${real.printer.name}. It isn't connected now." else null, nozzles, brands, materials, !working, plate?.items?.map { it.model.name.substringBeforeLast('.') }, byPart, ::dye.takeIf { canDye }, { slicer.colour(chosen.copy(one = it)) },
                         pots, { suggestion(make.colour(it).takeIf { !full }) }, { f, x -> if (x == null) mixingFor = f else mix(f, x) }, { f, n -> slicer.colour(chosen.copy(nozzles = plan!!.nozzles + (f to n), mixes = chosen.mixes - f)) }) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
                     val b = bundles.find { it.name == c?.printer }
                     if (c == null || b == null) Panel {
@@ -509,7 +528,10 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                             MixRow(whole, { slot(it)?.color }, !working, { mixingFor = Mix.WHOLE }) { mix(Mix.WHOLE, null) }
                             whole.nozzles.sorted().forEach { n -> NozzleFilament(n, team.filaments[n].orEmpty(), spools?.slots?.getOrNull(n), brands, materials, !working) { i, name -> slot(i)?.let { keep(i, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (i to name))) } }
                             Unlike(whole, team, materials)
-                        } else if (plan == null && pots.isNotEmpty()) Secondary("Mix a color", Modifier.fillMaxWidth(), !working) { mixingFor = Mix.WHOLE }
+                        }
+                        if (plan == null && nozzles > 1 && !full) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                            Secondary("Paint colors", Modifier.weight(1f), canDye, onClick = ::dye); if (whole == null && pots.isNotEmpty()) Secondary("Mix a color", Modifier.weight(1f), !working) { mixingFor = Mix.WHOLE }
+                        } else if (plan == null && whole == null && pots.isNotEmpty()) Secondary("Mix a color", Modifier.fillMaxWidth(), !working) { mixingFor = Mix.WHOLE }
                         if (plan == null && whole == null) ChooseFilament("Filament", c.filament, brands, !working) { choose(c.copy(filament = it)); if (loaded != null) keep(nozzle ?: 0, loaded, it, c) }
                         if (real?.isU1 == true && now?.flat != null) NozzleNotes(real, now.flat.json, busy.sorted(), { n -> team?.filaments?.get(n) ?: c.filament }, materials) { all -> all.forEach { ctx.repo.setHardened(real.printer.id, it, true) } }
                         val type = materials[c.filament].orEmpty()
@@ -586,7 +608,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                         }
                         else -> {
                             (why ?: (s as? SliceState.Failed)?.why)?.let { Text(it, color = onPage(MaterialTheme.colorScheme.error)) }
-                            Primary("Slice", Modifier.fillMaxWidth(), enabled = why == null && now?.flat != null && turned?.turn === pose.turn && (!full || plate != null && plate.apart == apart)) { now?.flat?.let { slicer.fitted = heads?.high; slicer.slice(it.json, c?.printer.orEmpty(), if (plan != null || whole != null) spoolTints else if (nozzle == null) emptyList() else List(nozzles) { n -> slot(n)?.color }, team, plate) } }
+                            Primary("Slice", Modifier.fillMaxWidth(), enabled = why == null && wet == null && !shaping && now?.flat != null && turned?.turn === pose.turn && (!full || plate != null && plate.apart == apart)) { now?.flat?.let { slicer.fitted = heads?.high; slicer.slice(it.json, c?.printer.orEmpty(), if (plan != null || whole != null) spoolTints else if (nozzle == null) emptyList() else List(nozzles) { n -> slot(n)?.color }, team, plate) } }
                         }
                     }
                 }
@@ -595,7 +617,8 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
         BoxWithConstraints(Modifier.fillMaxSize().padding(pad)) {
             val high = maxHeight * 0.45f; val most = maxHeight * 0.6f
             if (aside) {
-                val tools: @Composable (Modifier) -> Unit = { mod -> if (painter != null) PaintPanel(painter, mod, "One finger paints. Two turn the view and zoom, and so does one beside the model.") { painting = false }
+                val tools: @Composable (Modifier) -> Unit = { mod -> val how = "One finger paints. Two turn the view and zoom, and so does one beside the model."
+                    if (painter != null) PaintPanel(painter, mod, how) { painting = false } else if (dyer != null) PaintPanel(dyer, mod, how) { dyeing = false }
                     else CutPanel(blade!!, mod, shaping, if (blade.keep == 0 && nozzles > 1 && (m?.mesh?.make?.filaments?.size ?: 1) > 1) "With both halves on the bed, each prints in one color. Keep one at a time to print it in all of its colors." else null, { cutting = false }) { slicer.divide(blade.slash, blade.keep != 2, blade.keep != 1, blade.pins()) } }
                 if (maxWidth > maxHeight) Row { picture(Modifier.weight(1f).fillMaxHeight()); tools(Modifier.width(400.dp).fillMaxHeight()) }
                 else Column { picture(Modifier.fillMaxWidth().weight(1f)); tools(Modifier.fillMaxWidth().heightIn(max = most)) }
@@ -661,14 +684,16 @@ private fun Dot(c: Int?) = Box(Modifier.size(16.dp).background(c?.let(::rgb) ?: 
 
 /** Which nozzle prints each color of the model. [plan] is null while it is to be printed in one. [mix] gets a mix for a color, or null to open the page that makes one. */
 @Composable
-private fun ColoursPanel(m: Make, plan: Colouring?, spools: Spools?, note: String?, nozzles: Int, brands: List<Brands.Brand>, materials: Map<String, String>, enabled: Boolean, models: List<String>?, byPart: Boolean, one: (Boolean) -> Unit, pots: List<Pot>, closest: (Int) -> Mix?, mix: (Int, Mix?) -> Unit, to: (Int, Int) -> Unit, use: (Int, String) -> Unit) = Panel {
+private fun ColoursPanel(m: Make, plan: Colouring?, spools: Spools?, note: String?, nozzles: Int, brands: List<Brands.Brand>, materials: Map<String, String>, enabled: Boolean, models: List<String>?, byPart: Boolean, paint: (() -> Unit)?, one: (Boolean) -> Unit, pots: List<Pot>, closest: (Int) -> Mix?, mix: (Int, Mix?) -> Unit, to: (Int, Int) -> Unit, use: (Int, String) -> Unit) = Panel {
     PanelTitle("Colors")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(plan != null, { one(false) }, { Text(if (models != null) "A color each" else "${m.filaments.size} colors") }, enabled = enabled)
         FilterChip(plan == null, { one(true) }, { Text("One color") }, enabled = enabled)
     }
     if (plan == null) { Quiet("Printed with the nozzle and filament chosen under \"Print with\"."); return@Panel }
+    if (models == null) Secondary("Paint colors", Modifier.fillMaxWidth(), paint != null) { paint?.invoke() }
     note?.let { Quiet(it) }
+    if (models != null && !byPart) Quiet("With several models, each is printed in one color. To paint colors on one, have it on the bed by itself.")
     fun slot(n: Int) = spools?.slots?.getOrNull(n)
     fun name(n: Int) = nozzleName(n, spools)
     m.filaments.forEachIndexed { i, f ->

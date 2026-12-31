@@ -331,9 +331,9 @@ object Regrow {
     }
     fun paint(old: String, part: DoubleArray, size: Double): String? {
         val all = ArrayList<Leaf>(); Paint.split(old, FULL) { t, f -> all += Leaf(flat(t), f) }; if (all.isEmpty()) return null
-        fun leaf(f: Int) = if (f < 3) "${DIGITS[f shl 2]}" else "${DIGITS[(f - 3).coerceAtMost(14)]}C"
+        fun leaf(f: Int) = if (f < 3) "${DIGITS[f shl 2]}" else if (f < 18) "${DIGITS[f - 3]}C" else "${DIGITS[(f - 18).coerceAtMost(15)]}FC"
         // A tree is written from its end, so the last of the smaller triangles is the nearest to it.
-        return grow(part, all, size, ::leaf) { from, a, b -> if (a == b && a.length <= 2) a else a.reversed().let { x -> ("${DIGITS[1 or (from shl 2)]}" + b.reversed() + x).reversed() } }.let { s -> if (s == leaf(0)) null else s }
+        return grow(part, all, size, ::leaf) { from, a, b -> if (a == b && a.length <= 3 && a.last() in "048C") a else a.reversed().let { x -> ("${DIGITS[1 or (from shl 2)]}" + b.reversed() + x).reversed() } }.let { s -> if (s == leaf(0)) null else s }
     }
     private const val DIGITS = "0123456789ABCDEF"
     private val FULL = doubleArrayOf(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)

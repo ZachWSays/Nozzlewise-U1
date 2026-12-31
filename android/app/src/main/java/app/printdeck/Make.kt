@@ -32,6 +32,8 @@ class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn?
     val filaments: List<Int> = if (given != null) (1..given.tone.max() + 1).toList() else pieces.filter { it.role != Role.Cut }.flatMap { p -> p.paint?.toSet()?.filterNotNull()?.flatMap(Paint::filaments)?.filter { it > 0 }.orEmpty() + p.filament }.distinct().sorted()
     /** The same colors for other shapes. */
     fun of(pieces: List<Piece>) = Make(pieces, named)
+    /** Other shapes, and colors for filaments that had none. */
+    fun of(pieces: List<Piece>, more: Map<Int, Int>) = Make(pieces, List(max(named.size, more.keys.maxOrNull() ?: 0)) { more[it + 1] ?: named.getOrNull(it) })
     fun colour(filament: Int) = named.getOrNull(filament - 1)
     /** The model to draw in its colors. */
     val drawn: Drawn by lazy { given ?: Drawn.of(this) }
