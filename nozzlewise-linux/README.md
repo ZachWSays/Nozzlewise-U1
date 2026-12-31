@@ -39,35 +39,35 @@ Then open a terminal in the folder you downloaded to.
 **Mint, Ubuntu, Debian:**
 
 ```bash
-sudo apt install ./nozzlewise-u1_0.2.29_amd64.deb
+sudo apt install ./nozzlewise-u1_0.2.30_amd64.deb
 ```
 
 **Fedora:**
 
 ```bash
-sudo dnf install ./nozzlewise-u1-0.2.29-1.x86_64.rpm
+sudo dnf install ./nozzlewise-u1-0.2.30-1.x86_64.rpm
 ```
 
 **openSUSE** (the file has no signature of its own, so zypper has to be told that's fine):
 
 ```bash
-sudo zypper install --allow-unsigned-rpm ./nozzlewise-u1-0.2.29-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./nozzlewise-u1-0.2.30-1.x86_64.rpm
 ```
 
 **Arch and its relatives:**
 
 ```bash
-sudo pacman -U ./nozzlewise-u1-0.2.29-1-x86_64.pkg.tar.zst
+sudo pacman -U ./nozzlewise-u1-0.2.30-1-x86_64.pkg.tar.zst
 ```
 
 **The AppImage** is one file that needs no installing. Put it where it can stay, allow it to run, and open it:
 
 ```bash
-chmod +x nozzlewise-u1-0.2.29-x86_64.AppImage
+chmod +x nozzlewise-u1-0.2.30-x86_64.AppImage
 ```
 
 ```bash
-./nozzlewise-u1-0.2.29-x86_64.AppImage
+./nozzlewise-u1-0.2.30-x86_64.AppImage
 ```
 
 **Settings**, **Check for updates** in the app can add it to your start menu. If it says "Cannot mount AppImage", install `fuse3`, or start it with `--appimage-extract-and-run`.

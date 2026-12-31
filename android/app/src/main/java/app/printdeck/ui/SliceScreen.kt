@@ -766,7 +766,7 @@ private fun SupportMaterials(s: Supports, profile: JSONObject, model: Set<Int>, 
     val face = s.face?.takeIf { it < nozzles && it !in model }
     if (face == null) { if (s.base == null) Quiet("For supports that come off cleanly, print the layer touching the model with something that doesn't stick to it, such as PLA under PETG.") }
     else if (now != null && Supports.close(s.into(now), model)) {
-        Quiet("These don't stick to each other, so the supports go right up against the model. That makes the underside smoother.")
+        Quiet("These don't stick to each other, so the supports go right up against the model. That makes the underside smoother. Under this layer the supports, and the tower, get a solid top first.")
         if (s.base != s.face) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text("Help it stick"); Quiet(if (s.gentle) "Prints this filament slower, a little hotter and with less fan where that helps, so it doesn't clump on the nozzle." else "Off. It prints as fast and as hot as its presets say.") }
             Switch(s.gentle, { set(s.copy(gentle = it)) }, Modifier.semantics { contentDescription = "Help it stick" }, enabled = enabled)

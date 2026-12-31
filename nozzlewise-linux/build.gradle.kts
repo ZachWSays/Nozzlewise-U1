@@ -7,7 +7,7 @@ plugins {
 }
 
 /** The Linux app's own number. It says nothing about the phone app's. */
-version = "0.2.29"
+version = "0.2.30"
 
 /** One code for two apps, as on the phone: the owner's own ("own") and the public one for the Snapmaker U1 ("u1"). Set in gradle.properties, or -Pedition=u1 for one build. They can be installed side by side. */
 val u1 = findProperty("edition") == "u1"; val edition = if (u1) "u1" else "own"; val app = if (u1) "nozzlewise-u1" else "nozzlewise"
@@ -69,7 +69,7 @@ dependencies {
 
 // The phone's own tests, those that need nothing of a phone.
 sourceSets.test { kotlin.srcDir(tasks.register<Copy>("phoneTests") {
-    from("../android/app/src/test/java") { include(listOf("Ads", "Alerts", "Arrange", "Arrivals", "Calibration", "Dye", "FilamentCheck", "Finer", "Shape", "FinishShot", "Hanging", "Haul", "Lan", "Live", "LiveVideo", "Look", "Make", "Marks", "Mix", "Moonraker", "Plate", "Power", "Presets", "Preview", "PrintWatcher", "PrintClock", "PrinterUpdates", "Remote", "Roll", "Route", "Scene", "Shelf", "Slicer", "Shared", "Skip").map { "**/${it}Test.kt" }) }
+    from("../android/app/src/test/java") { include(listOf("Ads", "Alerts", "Arrange", "Arrivals", "Calibration", "Dye", "FilamentCheck", "Finer", "Floors", "Shape", "FinishShot", "Hanging", "Haul", "Lan", "Live", "LiveVideo", "Look", "Make", "Marks", "Mix", "Moonraker", "Plate", "Power", "Presets", "Preview", "PrintWatcher", "PrintClock", "PrinterUpdates", "Remote", "Roll", "Route", "Scene", "Shelf", "Slicer", "Shared", "Skip").map { "**/${it}Test.kt" }) }
     // OrcaSlicer works out the softening temperature by itself, so here it stays in the printer's code.
     inputs.property("changed", 3) // a filter by itself isn't noticed
     filter { l -> l.replace("""got(setOf(1, 2)).startsWith("{if 90 <= 50}")""", """got(setOf(1, 2)).startsWith("{if min_vit")""").replace("\"{if 45 <= 50}cool", "\"{if min_vitrification_temperature <= 50}cool").replace("""startsWith("{if 45 ")""", """startsWith("{if min_vit")""").replace("assertFalse(f, \"min_vitri\" in", "assertTrue(f, \"\" in") }

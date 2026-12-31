@@ -301,6 +301,8 @@ data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedO
             val made = of("filament_is_support", n) == "1" || of("filament_soluble", n) == "1"
             if (model.any { !parts(of("filament_type", n), of("filament_type", it), made) }) return false
             p.put("support_top_z_distance", "0").put("support_interface_spacing", "0").put("support_interface_pattern", "rectilinear_interlaced")
+            // [Floors] go by whole layers.
+            p.put("independent_support_layer_height", "0")
             if ((p.optString("support_interface_top_layers").toIntOrNull() ?: 0) < 2) p.put("support_interface_top_layers", "2")
             if (gentle && p.optString("support_filament") != "${n + 1}") ease(p, n, made)
             return true
@@ -319,6 +321,9 @@ data class Supports(val on: Boolean? = null, val tree: Boolean? = null, val bedO
             val speed = p.optString("support_interface_speed").toDoubleOrNull(); if (speed == null || speed <= 0 || speed > SLOW) p.put("support_interface_speed", Inside.trim(SLOW))
             // The tower has no speed of its own for one filament, but keeps to how much of it may flow. Its lines are 1.25 nozzles wide.
             val flow = SLOW * 1.25 * (at("nozzle_diameter") ?: 0.4) * (p.optString("layer_height").toDoubleOrNull() ?: 0.2); at("filament_max_volumetric_speed").let { if (it == null || it <= 0 || it > flow) put("filament_max_volumetric_speed", flow) }
+            // What it presses out on the tower before the next nozzle has a flow of its own. The engine forgets that one after the first line, so it has to fit in there.
+            at("filament_multitool_ramming_flow")?.let { if (it > flow) put("filament_multitool_ramming_flow", flow) }
+            (20 * (p.optString("layer_height").toDoubleOrNull() ?: 0.2)).let { one -> at("filament_multitool_ramming_volume")?.let { if (it > one) put("filament_multitool_ramming_volume", one) } }
             if (made) return
             val now = at("nozzle_temperature"); val low = at("nozzle_temperature_range_low") ?: 0.0; val high = at("nozzle_temperature_range_high") ?: 0.0
             if (now != null && now > 0 && high > low && low > 0) put("nozzle_temperature", minOf(now + 10, high - 5).coerceAtLeast(low).coerceAtLeast(now))

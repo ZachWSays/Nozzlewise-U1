@@ -62,6 +62,9 @@ class SliceTest {
         }
         case("nozzle3") { ok(slice("nozzle3", listOf(cube to Pose()), u1, process, listOf(pla), null, picked = 2)) }
         case("colors") { ok(slice("colors", listOf(cube to Pose(), benchy to Pose()), u1, process, listOf(pla, petg, pla, pla), mapOf(1 to 0, 2 to 1))) }
+        // Supports in PLA with PETG on top, also standing on the model: what the floors in between do there.
+        case("floors") { for (tree in listOf(false, true)) for (two in listOf(false, true)) if (System.getenv("MIX") == null || "$tree $two" in System.getenv("MIX")) ok(slice("floors $tree $two", if (two) listOf(benchy to Pose(), cube to Pose()) else listOf(benchy to Pose(copies = 2)), u1, process, listOf(pla, petg, pla, petg), if (two) mapOf(1 to 0, 2 to 3) else null) {
+            val o = Supports(on = true, tree = tree, face = 1).into(this); for (k in o.keys()) put(k, o.get(k)) }) }
         case("moved") {
             ok(slice("moved plate", listOf(cube to Pose(by = listOf(Spot(-80.0, 70.0))), benchy to Pose(copies = 2, by = listOf(Spot(60.0, -70.0), Spot(-40.0, -90.0)))), u1, process, listOf(pla, petg, pla, pla), mapOf(1 to 0, 2 to 1)))
             ok(slice("moved copies", listOf(cube to Pose(copies = 3, by = listOf(Spot(-80.0, 70.0), Spot(80.0, 0.0), Spot(-20.0, -60.0)))), creator, "Fine", listOf("Mine"), null))

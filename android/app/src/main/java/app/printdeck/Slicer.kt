@@ -62,7 +62,11 @@ class SliceProfile(json: String) {
     /** Whether something in that file was printed where the tower stands, or the tower where it shouldn't. */
     var clash = false; private set
     /** What made the walls in that file rough, if they are. */
-    private var rough: Rough? = null; val rougher get() = rough?.let { it.seconds to it.fed / 1000 } ?: (0.0 to 0.0)
+    private var rough: Rough? = null
+    /** What gave the filaments in that file that don't stick to each other something solid to lie on, if there are any. */
+    private var floors: Floors? = null
+    /** How many seconds and metres of filament those two added. */
+    val more get() = (rough?.seconds ?: 0.0) + (floors?.seconds ?: 0.0) to ((rough?.fed ?: 0.0) + (floors?.fed ?: 0.0)) / 1000
     /** Whether this is a U1, which has a chute at the back to drip into, and moves of its own to get there and back. Not when models are printed one after another: finished ones may stand in the way there. */
     private val chute = nozzles.size > 1 && "SM_PRINT_" in all.optString("change_filament_gcode") && all.optString("print_sequence") != "by object"
     private val start = own("machine_start_gcode"); private val end = own("machine_end_gcode")
@@ -129,7 +133,7 @@ class SliceProfile(json: String) {
             val labels = if (copies.isEmpty()) null else Labels(copies) { w.write(it); w.write("\n") }
             fun write(l: String) { if (!own) { check(l); sweep?.line(l) }; if (labels == null || own) { w.write(l); w.write("\n") } else labels.line(l) }
             from.bufferedReader().useLines { lines ->
-                for (l in Rough.of(all).also { rough = it }?.lines(lines) ?: lines) {
+                for (l in (Rough.of(all).also { rough = it }?.lines(lines) ?: lines).let { r -> Floors.of(all).also { floors = it }?.lines(r) ?: r }) {
                     if (l.length > 1 && l[0] == 'T' && l[1] in '0'..'9') TOOL.find(l)?.let { last = it.groupValues[1].toInt(); seen += last }
                     if (l.startsWith(";LAYER_CHANGE")) begun = true
                     if (l.startsWith(";TYPE:")) kind = l.substring(6).trim()
@@ -152,7 +156,7 @@ class SliceProfile(json: String) {
                 }
             }
         }
-        block = fed / 1000
+        block = fed / 1000; floors?.let { f -> grams = grams.mapIndexed { i, g -> g + f.grams(i) } }
         if (stood[2] >= stood[0]) {
             fun cell(v: Double, from: Double) = ((v - from + 0.05) * 2).toInt()
             for (r in cell(stood[1] - 0.5, bed.front).coerceAtLeast(0)..cell(stood[3] + 0.5, bed.front)) { val a = r * row + cell(stood[0] - 0.5, bed.left).coerceAtLeast(0); val b = r * row + cell(stood[2] + 0.5, bed.left).coerceAtMost(row - 1); if (printed.nextSetBit(a) in a..b) clash = true }
@@ -771,7 +775,7 @@ class SliceService : Service() {
             if (p.nozzleCount > 1 && (p.tools.isEmpty() || !tools.containsAll(p.tools))) { finished.delete(); return fail("The slicer made a file for nozzle ${p.tools.sorted().joinToString { "${it + 1}" }.ifEmpty { "?" }} instead of nozzle ${tools.sorted().joinToString { "${it + 1}" }}, so it was thrown away.") }
             if (p.clash) { finished.delete(); return fail(if (sweep != null) CLOSE else Tower.TOUCH) }
             tell(DONE) {
-                val (longer, more) = p.rougher; val metres = r.estimatedFilamentMm / 1000.0; putDouble("seconds", r.estimatedTimeSeconds + longer); putDouble("grams", r.estimatedFilamentGrams * if (metres > 0) 1 + more / metres else 1.0); putDouble("metres", metres + more)
+                val (longer, more) = p.more; val metres = r.estimatedFilamentMm / 1000.0; putDouble("seconds", r.estimatedTimeSeconds + longer); putDouble("grams", r.estimatedFilamentGrams * if (metres > 0) 1 + more / metres else 1.0); putDouble("metres", metres + more)
                 putInt("layers", r.totalLayers); putIntArray("tools", (if (p.nozzleCount > 1) p.tools else tools).toIntArray()); putDoubleArray("each", p.grams.toDoubleArray()); putDouble("block", p.block); putDouble("took", (System.nanoTime() - began) / 1e9)
             }
         }.onFailure { fail("The slicer stopped: ${it.message ?: it.javaClass.simpleName}") }

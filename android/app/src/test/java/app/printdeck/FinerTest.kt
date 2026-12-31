@@ -49,7 +49,12 @@ class Tuned(val inside: Inside, val holed: Boolean = true, val cut: Boolean = fa
         fun block(x: Double, y: Double, z: Double, a: Double, b: Double, c: Double, role: Role = Role.Solid) = MarksTest.block(1, listOf(x, y, z).map { it.toFloat() }, listOf(a, b, c).map { it.toFloat() }).let { Piece(role, 1, it.xyz, it.corners, null, Piece.HERE) }
         private fun with(f: Finer) = Inside(more = f); private fun first(o: JSONObject, k: String) = o.optJSONArray(k)?.optString(0) ?: o.optString(k)
         const val PLAIN = "as it is"
-        private fun other(help: Boolean) = Tuned(Inside(), holed = false, supports = Supports(on = true, tree = false, face = 1, gentle = help), arm = true) { p, _, o ->
+        /** The most mm² of nozzle 2 in one layer that has nothing right below it, in the tower and on the supports. */
+        private fun air(p: Print): Pair<Double, Double> { val z = p.lines.map { Math.round(it.z * 1000) }.distinct().sorted(); val by = p.lines.groupBy { Math.round(it.z * 1000) }.mapValues { (_, l) -> l.map { FloorsTest.Line(it.z, it.tool, it.kind, it.x0, it.y0, it.x, it.y, 1.0, false) } }
+            fun most(k: String) = z.indices.drop(1).maxOf { i -> val top = by.getValue(z[i]).filter { it.kind == k && it.tool == 1 }; if (top.isEmpty()) 0.0 else FloorsTest.bare(top, by.getValue(z[i - 1])) }
+            return most("Prime tower") to most("Support interface") }
+        private fun other(help: Boolean, tree: Boolean = false) = Tuned(Inside(), holed = false, supports = Supports(on = true, tree = tree, face = 1, gentle = help), arm = true) { p, _, o ->
+            val (tall, held) = air(p); println("OTHER tree $tree: in the air %.1f mm2 in the tower, %.1f on the supports".format(tall, held)); assertTrue("tower $tall", tall < 5); assertTrue("supports $held", held < 25)
             val face = p.kind("Support interface").filter { it.tool == 1 }; val tower = p.kind("Prime tower").filter { it.tool == 1 }; val now = p.heat.joinToString(" "); val own = o.getJSONArray("nozzle_temperature").optInt(0)
             println("OTHER $help face ${face.map { it.z }.distinct()} ${face.maxOf { it.speed }} mm/s fan ${face.maxOf { it.fan }}, tower ${tower.maxOf { it.speed }} mm/s fan ${tower.maxOf { it.fan }}; ${p.order}")
             assertTrue(face.map { it.z }.distinct().size in 1..2) // OrcaSlicer makes the lower one of the supports' own filament
@@ -75,7 +80,7 @@ class Tuned(val inside: Inside, val holed: Boolean = true, val cut: Boolean = fa
             "foot" to Tuned(with(Finer(foot = 0.3))) { p, was, o -> val by = 0.6 - 2 * (o.optString("elefant_foot_compensation").toDoubleOrNull() ?: 0.0); assertEquals(-by, p.wide(0.0..p.low + 0.01, false) - was.wide(0.0..was.low + 0.01, false), 0.08); assertEquals(0.0, p.wide(3.0..5.0, false) - was.wide(3.0..5.0, false), 0.03) },
             "seam" to Tuned(Inside(seam = "back"), holed = false) { p, _, _ -> val y = p.kind("Outer wall").maxOf { it.y }; val s = p.starts().drop(1); assertTrue("${s.count { y - it.second < 1.5 }} of ${s.size}", s.count { y - it.second < 1.5 } >= s.size * 0.9) },
             "stretched" to Tuned(Inside(), turn = Turn.stretch(-1.5, 1.0, 2.0)) { p, was, _ -> assertEquals(16.0, p.lines.maxOf { it.z }, 0.25); assertEquals(20.0, p.wide(3.0..5.0, false) - was.wide(3.0..5.0, false), 0.1) },
-            "other filament" to other(true), "other filament as it is" to other(false),
+            "other filament" to other(true), "other filament as it is" to other(false), "other filament tree" to other(true, true),
             "halves" to Tuned(Inside(), cut = true) { p, _, _ -> assertEquals(4, p.names.size); assertEquals(16.0, p.lines.maxOf { it.z }, 0.25) },
         )
     }

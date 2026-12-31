@@ -79,6 +79,7 @@ class SliceService(private val dir: File) {
             // Without its tower, a nozzle that waited would start on the model itself. When supports of their own turn out not to be needed, there is only one and no tower.
             if (place.has("tower") && towers == 0 && p.tools.size > 1) return no("OrcaSlicer left out the tower that gets each nozzle flowing, so the file was thrown away.")
             if (p.clash) return no(if (sweep != null) CLOSE else Tower.TOUCH)
+            val (longer, more) = p.more; if (metres > 0) grams *= 1 + more / metres; seconds += longer; metres += more
             if (!stopped) tell(Said.Done(seconds, grams, metres, layers, (System.nanoTime() - began) / 1e9, if (p.nozzleCount > 1) p.tools else tools, p.grams.take(p.nozzleCount), p.block))
         } catch (e: Exception) { Log.w("PrintDeck", "Slicing", e); fail("The slicer stopped: ${e.message ?: e.javaClass.simpleName}") }
     }
