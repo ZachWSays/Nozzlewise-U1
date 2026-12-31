@@ -650,7 +650,7 @@ class Repo(private val ctx: Context) {
             var cameraAt = 0L
             var pictureAt = 0L
             var camsFor: Moonraker? = null
-            var camsAt = 0L; var weighed = emptySet<Int>(); var weighedAt = 0L
+            var timing: Job? = null; var camsAt = 0L; var weighed = emptySet<Int>(); var weighedAt = 0L
             var historyAt = 0L
             var hoursAt = 0L; var askedAt = 0L; var sharedAt = 0L; var sharedFor: Any? = null; var sharing: Job? = null
             var phase: Phase? = null
@@ -667,6 +667,7 @@ class Repo(private val ctx: Context) {
                         // With the app closed, one that was silent is first asked something short, and not for long.
                         state(id)?.let { s -> if (!visible.value && (s.link == Link.Offline || s.link == Link.Connecting) && !c.answers(if (s.link == Link.Offline || resting(s)) 5 else 8)) throw java.net.SocketTimeoutException("No answer") }
                         val snap = c.poll()
+                        if (timing?.isActive != true && c.wantsClock(snap)) timing = launch { c.readClock(metered.value) }
                         failures = 0; turned = false; noteGone(id, 0)
                         lan?.here?.value?.place?.let { at -> state(id)?.printer?.let { p -> if (way == Way.Home && at !in p.places) edit(p.copy(places = (listOf(at) + p.places).take(4))) } }
                         if (snap.nozzles.values.any { it.high != null }) { val high = snap.nozzles.filterValues { it.high == true }.keys; state(id)?.printer?.let { p -> if (p.highFlow != high) edit(p.copy(highFlow = high)) } } // to slice with while it is off

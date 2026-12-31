@@ -225,6 +225,8 @@ data class Snapshot(
     val prelude: Prelude.State? = null,
     /** The U1's calibrations. */
     val tuning: Tuning? = null,
+    /** How much of the file has been read, when [progress] goes by [PrintClock] instead. */
+    val through: Double? = null,
 ) {
     val busy get() = phase == Phase.Printing || phase == Phase.Paused
     /** Why toolhead [n] can't be loaded ([load]) or unloaded now, or null when it can. */
@@ -255,6 +257,8 @@ data class Snapshot(
     }
     /** Why the flow of nozzle [n] can't be tuned, or null when it can. */
     fun noFlow(n: Int): String? = spools?.slots?.getOrNull(n).let { if (it?.present != true) "Nothing is loaded in nozzle ${n + 1}." else if (it.type.isEmpty()) "Set the filament of nozzle ${n + 1} first." else null }
+    /** Tells whether the file is through, which the time can't. */
+    val fileProgress get() = through ?: progress
     /** Why nothing can be skipped, or null when something can. */
     val noSkipping get() = when {
         !canSkip -> "This printer isn't set up for it. Add a line saying [exclude_object] to printer.cfg, then restart Klipper once nothing is printing."

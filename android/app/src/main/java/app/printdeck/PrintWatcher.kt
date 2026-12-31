@@ -34,7 +34,7 @@ class PrintWatcher(private var lastPhase: Phase? = null, private var lastFile: S
     private var badFrames = 0
     private var cameraQuietUntil = 0L
     private var expectUntil = 0L
-    private var lastProgress: Double? = null
+    private var lastProgress: Double? = null; private var lastShown = 0.0
     private var lastSeconds = 0.0
     private var endReported = false
 
@@ -80,7 +80,7 @@ class PrintWatcher(private var lastPhase: Phase? = null, private var lastFile: S
             // Moonraker calls every such job cancelled, even one that had reached its last line.
             s.phase == Phase.Idle && active && (lastProgress ?: 0.0) >= 0.99 -> Event(Kind.Finished, "Print finished", job)
             s.phase == Phase.Idle && active && fresh != null -> ended(fresh)
-            s.phase == Phase.Idle && active -> lastProgress?.let { Event(Kind.Cancelled, "Print cancelled", "$job at ${(it * 100).toInt()}%") } ?: Event(Kind.Finished, "Print ended", job)
+            s.phase == Phase.Idle && active -> lastProgress?.let { Event(Kind.Cancelled, "Print cancelled", "$job at ${(lastShown * 100).toInt()}%") } ?: Event(Kind.Finished, "Print ended", job)
             // A print nobody saw: it started and ended while the phone was asleep, offline or between two checks.
             !active && fresh != null && lastJob != null && !endReported -> ended(fresh)
             else -> null
@@ -114,7 +114,7 @@ class PrintWatcher(private var lastPhase: Phase? = null, private var lastFile: S
             heaters.clear(); moveMark = null; badFrames = 0
         }
         lastPhase = s.phase
-        lastProgress = if (s.busy) s.progress else null
+        lastProgress = if (s.busy) s.fileProgress else null; lastShown = s.progress
         lastSeconds = if (s.busy) s.totalSeconds else 0.0
         if (s.filename.isNotEmpty()) lastFile = s.filename
         return out

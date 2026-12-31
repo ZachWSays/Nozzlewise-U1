@@ -47,7 +47,8 @@ data class ConsoleLine(val text: String, val command: Boolean, val time: Double)
 class Moonraker(private val p: Printer, private val stockCamera: Boolean = BuildConfig.U1, private val http: () -> OkHttpClient) {
     private var objects: List<String>? = null
     private var meta: Meta? = null
-    private var metaTried = ""
+    private var metaTried = ""; private var printing = false
+    private var clock: PrintClock? = null; private var clockFor = ""; private var clockTries = 0; private var clockAt = 0L
     var macros: List<String> = emptyList(); private set
     var isU1 = false; private set
     /** Lights that have only a white channel, such as the U1's chamber light. */
@@ -103,13 +104,44 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
             return down()
         }
         val file = s.optJSONObject("print_stats")?.str("filename").orEmpty()
-        if (file.isNotEmpty() && file != meta?.filename && metaTried != file) {
+        val busy = s.optJSONObject("print_stats")?.str("state").let { it == "printing" || it == "paused" }
+        val again = busy && !printing; printing = busy // a new print may be of a new file with an old name
+        if (file.isNotEmpty() && (again || file != meta?.filename && metaTried != file)) {
             metaTried = file
-            meta = runCatching { metadata(file) }.getOrNull()
+            meta = runCatching { metadata(file) }.getOrNull() ?: meta?.takeIf { it.filename == file }
         }
         val snap = Snapshot.parse(s, meta)
         if (snap.phase == Phase.Down) objects = null
-        return snap
+        return clock?.takeIf { clockFor == clockKey(meta) && file == meta?.filename }?.on(snap) ?: snap
+    }
+
+    private fun clockKey(m: Meta?) = "${m?.filename}|${m?.modified}|${m?.size}"
+    /** Whether the time in the file being printed is still to be read. */
+    fun wantsClock(s: Snapshot) = s.busy && meta?.let { it.filename == s.filename && it.size > 0 && (clockFor != clockKey(it) || clock == null && clockTries in 1..2 && System.nanoTime() / 1_000_000 - clockAt > 60_000) } == true
+
+    /** Reads the slicer's time out of the file being printed: all of it, or pieces of a large one. A file without it is asked once. */
+    suspend fun readClock(mobile: Boolean) {
+        val m = meta ?: return; val key = clockKey(m)
+        if (clockFor != key) { clockFor = key; clock = null; clockTries = 0 }
+        clockTries++; clockAt = System.nanoTime() / 1_000_000
+        val marks = try { withContext(Dispatchers.IO) {
+            val r = PrintClock.Reader(); val u = fileUrl(m.filename).toString()
+            if (m.size <= (if (mobile) PrintClock.WHOLE_MOBILE else PrintClock.WHOLE)) { piece(u, null) { r.read(it, 0, true) }; r.marks(m.estimated) }
+            else {
+                val n = PrintClock.PIECES; val step = (m.size - 3 * PrintClock.PIECE) / (n - 1)
+                for (i in 0 until n) { val at = i * step; piece(u, at until at + PrintClock.PIECE) { r.read(it, at, i == 0) } }
+                piece(u, m.size - 2 * PrintClock.PIECE until m.size) { r.read(it, m.size - 2 * PrintClock.PIECE, false) }
+                repeat(2) { r.marks(m.estimated, m.size)?.let(PrintClock::wide)?.forEach { at -> piece(u, at until at + PrintClock.PIECE) { r.read(it, at, whole = false, extra = true) } } }
+                r.marks(m.estimated, m.size)
+            }
+        } } catch (e: IOException) { return }
+        if (clockFor != key) return
+        clockTries = 9; clock = marks?.let { PrintClock(it, it.minutes * 60) }
+    }
+
+    private suspend fun piece(u: String, range: LongRange?, read: (java.io.InputStream) -> Unit) = kotlinx.coroutines.coroutineScope {
+        val call = open(u, range); val stop = launch(Dispatchers.Default) { try { awaitCancellation() } finally { call.cancel() } }
+        try { call.execute().use { r -> if (r.code != (if (range == null) 200 else 206)) throw IOException("No such piece (${r.code})"); r.body!!.byteStream().use(read) } } finally { stop.cancel() }
     }
 
     private suspend fun lightChannels(list: List<String>) {
@@ -455,8 +487,8 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     }
 
     /** A call for a live stream. Its read timeout only fires if the camera goes silent. */
-    fun open(u: String): okhttp3.Call {
-        val b = Request.Builder().url(u)
+    fun open(u: String, range: LongRange? = null): okhttp3.Call {
+        val b = Request.Builder().url(u); if (range != null) b.header("Range", "bytes=${range.first}-${range.last}")
         if (p.apiKey.isNotBlank() && u.startsWith(p.base)) b.header("X-Api-Key", p.apiKey)
         return http().newCall(b.build())
     }

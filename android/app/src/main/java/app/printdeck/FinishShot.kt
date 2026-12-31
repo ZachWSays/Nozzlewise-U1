@@ -17,7 +17,7 @@ class FinishShot {
     fun offer(jpeg: ByteArray, after: Snapshot, height: Double, now: Long): Boolean {
         if (after.phase != Phase.Printing) return false
         val z = after.pos.getOrElse(2) { 0.0 }
-        if (after.progress >= ENDING && z > limit(height, now)) return false
+        if (after.fileProgress >= ENDING && z > limit(height, now)) return false
         top = z
         shot = Shot(jpeg, now, z)
         return true
@@ -38,6 +38,6 @@ class FinishShot {
         private const val ENDING = 0.9
         private const val HOP = 3.0
         /** The last couple of minutes, when pictures are taken every few seconds. */
-        fun closing(s: Snapshot) = s.phase == Phase.Printing && s.progress > 0.5 && (s.progress >= 0.999 || (s.remaining ?: Double.MAX_VALUE) <= 120)
+        fun closing(s: Snapshot) = s.phase == Phase.Printing && s.progress > 0.5 && (s.fileProgress >= 0.999 || (s.remaining ?: Double.MAX_VALUE) <= 120)
     }
 }
