@@ -1,0 +1,521 @@
+What the Linux app does differently from the phone's source. buildSrc/src/main/kotlin/SharedSource.kt explains the signs.
+
+- App.kt
+- MainActivity.kt
+- WatchService.kt
+- UpdateJob.kt
+- Notifier.kt
+- Widget.kt
+- Updates.kt
+- BrowseScreen.kt
+- WebRest.kt
+- View3d.kt
+- GlPicture.kt
+- FullPage.kt
+
+@ Updater.kt
+[[[
+import android.app.PendingIntent
+===
+import okhttp3.OkHttpClient
+===
+]]]
+<<<
+.endsWith(".apk", true)
+===
+.endsWith((Pack.here ?: Pack.Deb).ending, true)
+>>>
+<<<
+removePrefix("v")
+===
+removePrefix("linux-")
+>>>
+<<<
+per_page=20
+===
+per_page=100
+>>>
+<<<
+"There is no release with an app on GitHub yet."
+===
+"There is no Linux version on GitHub yet."
+>>>
+[[[
+/** Looks for a newer Nozzlewise on GitHub and hands it to Android
+===
+===
+]]]
+
+@ Lan.kt
+[[[
+import android.content.Context
+===
+import kotlinx.coroutines.CoroutineScope
+===
+import android.content.Context
+import android.net.Network
+
+]]]
+[[[
+import kotlinx.coroutines.channels.Channel
+===
+import kotlinx.coroutines.coroutineScope
+===
+]]]
+<<<
+import kotlinx.coroutines.withTimeoutOrNull
+===
+>>>
+[[[
+/** The home network, for the edition
+===
+    companion object {
+        const val PORT = 7125
+===
+/** The home network, for the edition that talks to its printer without Tailscale. */
+class Lan(ctx: Context, private val changed: () -> Unit) {
+    /** The network this computer is on. [place] tells one from another: its router's address and the computer's range. */
+    data class Here(val network: Network, val place: String, val address: Inet4Address?, val prefix: Int)
+    val here = MutableStateFlow(Nets.now().firstOrNull())
+    @Volatile var http: OkHttpClient = client(null) { Dns.SYSTEM.lookup(it) }; private set
+    init { Nets.follow { n -> if (n.firstOrNull() != here.value) { http = client(null) { Dns.SYSTEM.lookup(it) }; here.value = n.firstOrNull(); changed() } } }
+
+    /** Looks for U1s at every address of an ordinary home network, by cable and by Wi-Fi. */
+    suspend fun find(): List<FoundU1> = coroutineScope {
+        val c = http.newBuilder().connectTimeout(1_200, TimeUnit.MILLISECONDS).build()
+        Nets.now().map { h -> async { h.address?.let { scan(c, neighbours(it.address, h.prefix), h.network.socketFactory) }.orEmpty() } }.awaitAll().flatten()
+            .distinctBy { it.serial.ifEmpty { it.host } }.sortedBy { it.host }
+    }
+
+]]]
+
+@ Welcome.kt
+<<<
+import android.content.Intent
+===
+>>>
+<<<
+import android.net.Uri
+===
+>>>
+<<<
+runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { ctx.repo.messages.tryEmit("Install a web browser to sign in") }
+===
+if (!app.printdeck.Desk.browse(url)) ctx.repo.messages.tryEmit("Install a web browser to sign in")
+>>>
+<<<
+from your phone."
+===
+from your computer."
+>>>
+
+@ Slicer.kt
+[[[
+import android.app.ActivityManager
+===
+import android.content.Context
+===
+]]]
+[[[
+import android.content.Intent
+===
+import android.content.SharedPreferences
+===
+]]]
+[[[
+import android.os.Build
+===
+import kotlinx.coroutines.CoroutineScope
+===
+]]]
+<<<
+import kotlin.math.abs
+===
+import kotlin.math.abs
+import com.u1.slicer.data.SliceConfig
+>>>
+<<<
+        val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Model.stl"
+===
+        val name = uri.file.name
+>>>
+<<<
+    private var link: ServiceConnection? = null
+===
+    private var link: SliceService? = null
+>>>
+[[[
+    /** The process of a slice that was just stopped
+===
+    companion object {
+===
+    private fun start() {
+        val s = SliceService(dir); link = s
+        fun hear(what: SliceService.Said) { scope.launch { if (link === s) when (what) {
+            is SliceService.Said.At -> state.value = SliceState.Working(what.percent, what.stage)
+            is SliceService.Said.Done -> { link = null; state.value = SliceState.Done(Sliced(what.seconds, what.grams, what.metres, what.layers, what.took, cut?.let { c -> Cut(c.title, c.preset, c.nozzles, c.with.filterKeys { it in what.tools }, c.room, c.colours, c.sizes) }, what.each, what.block)); show() }
+            is SliceService.Said.Failed -> { link = null; state.value = SliceState.Failed(what.why) }
+        } } }
+        Thread({ s.run(::hear) }, "slice").start()
+    }
+
+]]]
+<<<
+            val parts = make?.takeIf { it.cuts || tools.size > 1 } ?: if ((tools.size > 1 || painted.isNotEmpty()) && plate == null) Make(listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)), emptyList()) else null; val file = if (parts != null || plate != null) "model.3mf" else "model.stl"
+            if (plate != null) plate.write(File(dir, file), plate.items.indices.map { plan[it + 1] ?: tool }, painted) else if (parts != null) parts.write(File(dir, file), t, p.percent, plan.ifEmpty { mapOf(1 to tool) }, painted.firstOrNull()) else m.mesh.write(File(dir, file), t, p.percent)
+===
+            // OrcaSlicer gets a project of its own kind, with the whole profile in it.
+            val parts = make?.takeIf { it.cuts || tools.size > 1 }; val file = "model.3mf"; val spots = (if (plate != null) at.spots.take(1) else at.spots).let { f.place(it) }.toList().chunked(2) { (x, y) -> Spot(x.toDouble(), y.toDouble()) }
+            val puts = if (plate != null) plate.puts(plate.items.indices.map { plan[it + 1] ?: tool }, painted) else parts?.puts(t, p.percent, plan, painted.firstOrNull()) ?: listOf(Make.Put("model", listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)), t, p.percent / 100, listOf(Spot(0.0, 0.0)), painted.firstOrNull()) { tool })
+            Make.write(File(dir, file), puts, spots, SliceService.project(profile, f, mixed))
+>>>
+[[[
+    /** What Android says ended the slicing process. */
+===
+    fun cancel() {
+===
+]]]
+[[[
+    /** Letting go of the service
+===
+===
+    private fun stop() { link?.let { link = null; Thread({ it.stop() }, "stop slicing").start() } }
+}
+]]]
+
+@ Rough.kt
+<<<
+        const val NEEDED = true
+===
+        const val NEEDED = false // OrcaSlicer does it itself
+>>>
+
+@ Make.kt
+<<<
+    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = write(to, listOf(Put("model", pieces, t, percent / 100, listOf(Spot(0.0, 0.0)), marks) { nozzles[it] ?: 0 }))
+===
+    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = write(to, puts(t, percent, nozzles, marks))
+    fun puts(t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = listOf(Put("model", pieces, t, percent / 100, listOf(Spot(0.0, 0.0)), marks) { nozzles[it] ?: 0 })
+>>>
+<<<
+        fun write(to: File, puts: List<Put>) {
+===
+        fun write(to: File, all: List<Put>, at: List<Spot> = listOf(Spot(0.0, 0.0)), settings: String? = null) {
+        val puts = all.map { u -> Put(u.name, u.pieces, u.turned, u.scale, at.flatMap { a -> u.spots.map { Spot(it.x + a.x, it.y + a.y) } }, u.marks, u.tool) }
+>>>
+<<<
+                write("</plate></config>")
+            }
+===
+                write("</plate></config>")
+            }
+            if (settings != null) file("Metadata/project_settings.config") { write(settings) }
+>>>
+<<<
+                return (colours - 1) * each + 2 * line
+===
+                return colours * each + 2 * line // OrcaSlicer starts a layer with another nozzle than the last one ended with when that saves a change later, so a layer can have one change for every colour
+>>>
+<<<
+.let { if (it == "rib") "cone" else
+===
+.let { if (it == "rib" || it.isEmpty() /* what OrcaSlicer takes when nothing is said */) "cone" else
+>>>
+<<<
+(k == said || said.isEmpty())) return p
+===
+k == said) return p
+>>>
+<<<
+r + 2 - deep(wide, 2) / 2
+===
+r + 2 - deep(wide, 1) / 2
+>>>
+<<<
+max(side, d) + 2 * out, out, out)
+===
+max(side, d) + 2 * out, 0.0, 0.0) // OrcaSlicer measures from the ends of the ribs
+>>>
+<<<
+BambuStudio-01.10.00.00
+===
+OrcaSlicer-2.5.5
+>>>
+
+@ Plate.kt
+<<<
+    fun write(to: File, tools: List<Int>, marks: List<Marks?> = emptyList()) = Make.write(to, (if (apart == null) items.indices.toList() else order(tools)).map {
+===
+    fun write(to: File, tools: List<Int>, marks: List<Marks?> = emptyList()) = Make.write(to, puts(tools, marks))
+    fun puts(tools: List<Int>, marks: List<Marks?> = emptyList()) = ((if (apart == null) items.indices.toList() else order(tools)).map {
+>>>
+
+@ Theme.kt
+<<<
+import android.app.Activity
+===
+>>>
+<<<
+import androidx.compose.ui.platform.LocalView
+===
+>>>
+<<<
+import androidx.core.view.WindowCompat
+===
+>>>
+<<<
+import androidx.compose.ui.text.font.Font
+import 
+===
+import app.printdeck.DeskFont as Font
+import 
+>>>
+[[[
+    val view = LocalView.current
+===
+    MaterialTheme(colors, shapes, type) {
+===
+]]]
+<<<
+"Phone default"
+===
+"System default"
+>>>
+
+@ Zoom.kt
+<<<
+    .pointerInput(cam) { pinch(zoom, ready, touched) }
+===
+    .pointerInput(cam) { pinch(zoom, ready, touched) }.wheel(cam, zoom, ready, touched)
+>>>
+
+@ Picture.kt
+<<<
+import android.graphics.ImageDecoder
+===
+>>>
+[[[
+            if (Build.VERSION.SDK_INT >= 28) try { return ImageDecoder
+===
+            fun <T> open(use
+===
+]]]
+
+@ Appearance.kt
+<<<
+                PicturePanel(look, snack) { before
+===
+                app.printdeck.SizePanel()
+                PicturePanel(look, snack) { before
+>>>
+
+@ Arranging.kt
+<<<
+fun Boxes(parts: List<Section>, show: @Composable (String) -> Unit) {
+===
+fun PhoneBoxes(parts: List<Section>, show: @Composable (String) -> Unit) {
+>>>
+
+@ PrinterScreen.kt
+<<<
+navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "All printers") } }, actions = {
+===
+navigationIcon = { if (!LocalWide.current) IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "All printers") } }, actions = {
+                if (onTop && s.link == Link.Online) listOf("Print", "Control", "Files", "Console").forEachIndexed { i, n -> androidx.compose.material3.FilterChip(tab == i, { tab = i; if (i > 1) moving = false }, { Text(n) }, Modifier.padding(end = 8.dp)) }
+>>>
+<<<
+            if (s.link == Link.Online) NavigationBar(containerColor = barFill()) {
+===
+            if (s.link == Link.Online && !onTop) NavigationBar(containerColor = barFill()) {
+>>>
+<<<
+                    DropdownMenuItem({ Text("Open full web interface") }, { menu = false; web() })
+===
+>>>
+
+@ Home.kt
+<<<
+.combinedClickable(onLongClickLabel = "More options", onLongClick = hold, onClick = open)) {
+===
+.then(if (LocalChosen.current == s.printer.id) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, corner(1.1f)) else Modifier).onRight(s.printer.id, hold).combinedClickable(onLongClickLabel = "More options", onLongClick = hold, onClick = open)) {
+>>>
+<<<
+import androidx.compose.foundation.background
+===
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+>>>
+<<<
+            if (n.busy) Camera(s, cam, shape)
+===
+            // Its page beside the list has the video already, and one stream is enough for a printer.
+            if (LocalChosen.current == s.printer.id) StillCamera(s, cam, shape) else if (n.busy) Camera(s, cam, shape)
+>>>
+<<<
+        if (printers.isNotEmpty() && watching) item { BackgroundUse { c -> Panel { c() } } }
+===
+>>>
+
+<<<
+        TopAppBar({ Text("Printers", style = MaterialTheme.typography.headlineMedium) }, actions = {
+===
+        TopAppBar({ Text("Printers", style = MaterialTheme.typography.headlineMedium) }, navigationIcon = { LocalFold.current?.let { FoldButton("Fold the list of printers", true, it) } }, actions = {
+>>>
+<<<
+            IconButton(settings) { Icon(Icons.Outlined.Settings, "Settings") }
+===
+            if (LocalFold.current == null) IconButton(settings) { Icon(Icons.Outlined.Settings, "Settings") }
+>>>
+
+@ SettingsScreens.kt
+[[[
+/** Shown until Android is told not to put
+===
+@OptIn(ExperimentalLayoutApi::class)
+===
+]]]
+[[[
+/** Without a size of its own, Android tells
+===
+===
+]]]
+[[[
+import android.annotation.SuppressLint
+===
+import androidx.compose.foundation.layout.Arrangement
+===
+]]]
+<<<
+"Keeps checking when the app is closed"
+===
+"Keeps checking when the window is closed. Choose Quit, here or at the icon in the tray, to end Nozzlewise."
+>>>
+<<<
+            if (s.watch) BackgroundUse { it() }
+===
+>>>
+<<<
+            if (s.cameras) Quiet("On mobile data, a printer that isn't printing shows a new picture every minute instead of video.")
+===
+>>>
+
+[[[
+import androidx.webkit.ProxyConfig
+===
+import app.printdeck.BuildConfig
+===
+]]]
+
+@ Backups.kt
+<<<
+"Android wouldn't let Nozzlewise read this file"
+===
+"Nozzlewise isn't allowed to read this file"
+>>>
+
+@ Tips.kt
+<<<
+"Hold a printer in the list"
+===
+"Right-click or hold a printer in the list"
+>>>
+<<<
+"For the full screen button. Zoom with two fingers, or tap twice."
+===
+"For the full screen button. There, zoom with the mouse wheel or two fingers, or click twice. Escape closes it."
+>>>
+[[[
+    "Models and slicing" to listOf(
+===
+    "Around the app" to listOf(
+===
+]]]
+[[[
+        Tip(Icons.Outlined.Widgets, 
+===
+    ),
+===
+]]]
+<<<
+"Hold your printer for more"
+===
+"Right-click or hold your printer for more"
+>>>
+<<<
+"What to tap and what to hold"
+===
+"What to click, and what to right-click"
+>>>
+
+@ PrinterMenu.kt
+
+@ Fetcher.kt
+[[[
+import android.util.Base64
+===
+import kotlinx.coroutines.CoroutineScope
+===
+]]]
+[[[
+/** What the pages in the 3Drop tab run
+===
+===
+]]]
+
+@ SliceScreen.kt
+<<<
+import androidx.compose.ui.platform.LocalView
+===
+>>>
+<<<
+    val view = LocalView.current
+===
+>>>
+[[[
+    DisposableEffect(working, going) { view.keepScreenOn
+===
+    val recent by slicer.recent
+===
+]]]
+<<<
+                    trouble?.let { Panel { Text(it, color = MaterialTheme.colorScheme.error) } }
+                    if (waiting
+===
+                    OrcaPanel()
+                    trouble?.let { Panel { Text(it, color = MaterialTheme.colorScheme.error) } }
+                    if (waiting
+>>>
+<<<
+ You can also share one to Nozzlewise from another app. It's
+===
+ It's
+>>>
+<<<
+This slicer is older than your desktop one and doesn't know these settings of yours:
+===
+OrcaSlicer doesn't have these settings of yours, so they were left out:
+>>>
+<<<
+"One finger paints, or turns the view when it starts beside the model. Two slide and zoom."
+===
+"The left button or a finger paints. The right button turns the view and the wheel zooms. Two fingers slide and zoom."
+>>>
+<<<
+Two fingers zoom and slide the view.
+===
+The wheel zooms, the right button slides the view. Two fingers do both.
+>>>
+
+@ Presets.kt
+<<<
+g.replace(SOFT, "${soft.toInt()}").replace(FLOW)
+===
+g.replace(COOLING, SNAPMAKER).replace(FLOW)
+>>>
+<<<
+    private val SOFT = Regex("\\bmin_vitrification_temperature\\b");
+===
+    /** Only Snapmaker's Orca knows this one. It works it out from the softest filament in use, which OrcaSlicer knows by itself: 0 keeps the chamber warm, 1 cools a little, 2 cools. */
+    private val COOLING = Regex("\\bchamber_cooling_mode\\b"); private val SNAPMAKER = "(min_vitrification_temperature <= 50 ? 2 : (min_vitrification_temperature <= 70 ? 1 : 0))"
+   
+>>>

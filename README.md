@@ -1,6 +1,6 @@
 # Nozzlewise for U1
 
-An Android app to watch, control and print to a Snapmaker U1 from your phone. Search for a model, slice it and send it to the printer, all in the app and without a computer. It works at home over Wi-Fi without an account, on Snapmaker's own firmware and on [paxx12's extended firmware](#firmware-snapmakers-own-and-paxx12s). Snapmaker's [top cover](#top-cover) and the [DragonBreath](#dragonbreath-and-panda-breath) chamber heater are supported too.
+An Android app to watch, control and print to a Snapmaker U1 from your phone. There is also [a version for Linux computers](#on-linux). Search for a model, slice it and send it to the printer, all in the app and without a computer. It works at home over Wi-Fi without an account, on Snapmaker's own firmware and on [paxx12's extended firmware](#firmware-snapmakers-own-and-paxx12s). Snapmaker's [top cover](#top-cover) and the [DragonBreath](#dragonbreath-and-panda-breath) chamber heater are supported too.
 
 **Away from home too, if you want it.** The app can set up [Tailscale](https://tailscale.com), a free private connection, on your U1. Then you can watch the camera, get alerts, slice and start prints from anywhere, much like at home. It's optional, and the app walks you through it: see [Away from home](#away-from-home).
 
@@ -30,6 +30,17 @@ The print states and spools in the pictures on this page are examples. There are
 3. Open the app and tap **Find my printer**, then **Connect**.
 
 Nozzlewise tells you when there is a new version.
+
+### On Linux
+
+<table>
+<tr>
+<td width="50%"><img src="nozzlewise-linux/docs/printer.jpg" alt="The app in a window on Linux: camera, progress, temperatures and controls"></td>
+<td width="50%"><img src="nozzlewise-linux/docs/layers.jpg" alt="A sliced model on Linux, layer by layer, ready to send"></td>
+</tr>
+</table>
+
+The same app also runs in a window on Linux: Mint, Ubuntu, Debian, Fedora, openSUSE and Arch, and as an AppImage for others. **[Download and install on Linux](nozzlewise-linux/README.md)**
 
 ## From search to print, on your phone
 

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@ID@</id>
+  <name>@NAME@</name>
+  <summary>@WHAT@</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <developer id="io.github.zachwsays"><name>ZachWSays</name></developer>
+  <description>
+@OWN     <p>Nozzlewise watches and runs Klipper printers, such as the Snapmaker U1, from one window. It is the Linux edition of the Nozzlewise phone app.</p>
+@U1     <p>Nozzlewise watches and runs the Snapmaker U1 from one window. It is the Linux edition of the phone app Nozzlewise for U1. Not made by or connected with Snapmaker.</p>
+    <ul>
+@OWN       <li>Live cameras, progress, temperatures and alerts for every printer</li>
+@U1       <li>Live camera, progress, temperatures and alerts</li>
+      <li>Pause, cancel, skip a failed object, change filament and calibrate the U1</li>
+      <li>Find models in the 3Drop tab, slice them with OrcaSlicer and send them to a printer</li>
+@OWN       <li>Reaches the printers from anywhere over Tailscale, without a separate VPN</li>
+@U1       <li>Finds the printer on your home network. Remote access is optional</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">@APP@.desktop</launchable>
+  <icon type="stock">@APP@</icon>
+  <url type="homepage">@HOME@</url>
+  <categories><category>Utility</category></categories>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="@VERSION@" date="@DATE@"/></releases>
+</component>

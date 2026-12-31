@@ -137,8 +137,10 @@ class PresetResolver(private val engine: EngineSettings, private val builtIn: (S
         for (layer in chain(b, from, "filament", filament)) { spoolVariants.see(layer); layer.each { k, v -> pick(k, v, spoolVariants)?.let { spool[k] = it } } }
 
         val out = JSONObject()
-        fun add(all: Map<String, Any>, own: JSONObject?, copies: Int) = all.forEach { (k, v) ->
+        fun add(all: Map<String, Any>, own: JSONObject?, copies: Int) = all.forEach { (k, said) ->
             val s = engine[k]
+            // What was once on or off has become a choice in newer slicers.
+            val v = if (s != null && "disabled" in s.choices && "enabled" in s.choices) when (said) { "0" -> "disabled"; "1" -> "enabled"; else -> said } else said
             val changed = own != null && own.has(k) && own.optString("inherits").isNotEmpty()
             if (s == null) { if (changed && k !in ABOUT && v != "" && v != "0") left += k.words(); return@forEach }
             val values = v as? List<*>

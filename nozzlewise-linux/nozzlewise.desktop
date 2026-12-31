@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=@NAME@
+Comment=@WHAT@
+Exec=@APP@
+Icon=/usr/share/icons/hicolor/256x256/apps/@APP@.png
+Terminal=false
+Categories=Utility;
+Keywords=3D;printer;Klipper;
+StartupWMClass=@APP@
+Actions=quit;
+
+[Desktop Action quit]
+Name=Quit
+Exec=@APP@ --quit
