@@ -26,8 +26,8 @@ data class Eye(val yaw: Double, val pitch: Double, val far: Double, val x: Doubl
         return copy(far = (far / zoom).coerceIn(15.0, 1500.0), x = (x - (right[0] * dx - up[0] * dy) * s).coerceIn(-600.0, 600.0), y = (y - (right[1] * dx - up[1] * dy) * s).coerceIn(-600.0, 600.0), z = (z + up[2] * dy * s).coerceIn(-100.0, 500.0))
     }
 
-    /** Two fingers that turn the view instead of sliding it. What is between them stays there while they zoom. */
-    fun spin(zoom: Double, dx: Double, dy: Double, cx: Double, cy: Double, wide: Int, high: Int) = zoom(zoom, cx, cy, wide, high).orbit(dx, dy)
+    /** Two fingers with their middle at [cx], [cy] after moving by [dx], [dy]. What is between them stays there, also while they zoom. */
+    fun slide(zoom: Double, dx: Double, dy: Double, cx: Double, cy: Double, wide: Int, high: Int) = zoom(zoom, cx - dx, cy - dy, wide, high).pinch(1.0, dx, dy, high)
     fun zoom(zoom: Double, cx: Double, cy: Double, wide: Int, high: Int): Eye { val by = ((far / zoom).coerceIn(15.0, 1500.0)).let { far / it }; return pinch(by, (cx - wide / 2.0) * (1 - by) / by, (cy - high / 2.0) * (1 - by) / by, high) }
     /** How many pixels a millimetre takes at this distance from the eye, straight ahead. */
     fun pixels(away: Double, high: Int) = high / (2 * TAN * max(away, 0.1))

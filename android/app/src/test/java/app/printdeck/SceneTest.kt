@@ -33,6 +33,15 @@ class SceneTest {
         assertEquals(100.0, u * 500, 0.5); assertEquals(-60.0, v * 500, 0.5); assertEquals(150.0, e.pinch(2.0, 0.0, 0.0, 1000).far, 1e-9)
     }
 
+    @Test fun `what is between two fingers stays there while they slide and zoom`() {
+        val wide = 1000; val high = 800; val e = Eye(-25.0, 50.0, 300.0, 5.0, 8.0, 0.0)
+        for (zoom in listOf(1.0, 1.05, 0.95)) for ((dx, dy) in listOf(0.0 to 0.0, 12.0 to -9.0, -15.0 to 6.0)) {
+            val now = e.slide(zoom, dx, dy, 620.0, 300.0, wide, high); assertEquals(e.yaw, now.yaw, 0.0); assertEquals(e.pitch, now.pitch, 0.0)
+            val (x, y) = e.onBed(620.0 - dx, 300.0 - dy, wide, high)!!; val (u, v) = see(now.matrix(wide.toDouble() / high), x, y, 0.0)
+            assertEquals(620.0, (u + 1) / 2 * wide, 1.5); assertEquals(300.0, (1 - v) / 2 * high, 1.5)
+        }
+    }
+
     @Test fun `everything in the ball is in view`() {
         for (a in listOf(0.5, 1.0, 2.0)) { val m = Eye.seeing(10.0, 5.0, 20.0, 50.0, a).matrix(a)
             for (p in listOf(Triple(60.0, 5.0, 20.0), Triple(-40.0, 5.0, 20.0), Triple(10.0, 5.0, 70.0), Triple(10.0, 5.0, -30.0), Triple(10.0, -45.0, 20.0))) see(m, p.first, p.second, p.third).let { assertTrue(Math.abs(it.first) <= 1.001 && Math.abs(it.second) <= 1.001) } }

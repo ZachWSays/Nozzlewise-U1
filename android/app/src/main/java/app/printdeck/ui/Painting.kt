@@ -167,7 +167,7 @@ fun PaintPanel(p: Painter, modifier: Modifier, note: String, close: () -> Unit) 
         else Slider(p.wide, { p.wide = it.roundToInt().toFloat() }, Modifier.weight(1f).semantics { contentDescription = "Brush size" }, valueRange = 1f..40f)
         Text(if (fill) "${p.edge.roundToInt()}°" else "${p.wide.roundToInt()} mm", Modifier.widthIn(min = 48.dp), textAlign = TextAlign.End)
     }
-    Quiet(if (!p.ready) "Getting the model ready to paint on." else if (fill) "Tap a face to paint all of it, up to its edges. Dragging turns the view." else note, Modifier.heightIn(min = with(LocalDensity.current) { (MaterialTheme.typography.bodyMedium.lineHeight * 2).toDp() }))
+    Quiet(if (!p.ready) "Getting the model ready to paint on." else if (fill) "Tap a face to paint it up to its edges. Dragging turns the view, two fingers slide and zoom." else note, Modifier.heightIn(min = with(LocalDensity.current) { (MaterialTheme.typography.bodyMedium.lineHeight * 2).toDp() }))
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { Secondary("Clear all", Modifier.weight(1f), p.now?.none == false, onClick = p::clear); Primary("Done", Modifier.weight(1.3f), onClick = close) }
 }
 

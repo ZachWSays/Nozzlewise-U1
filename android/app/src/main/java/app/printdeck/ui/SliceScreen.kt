@@ -617,7 +617,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
         BoxWithConstraints(Modifier.fillMaxSize().padding(pad)) {
             val high = maxHeight * 0.45f; val most = maxHeight * 0.6f
             if (aside) {
-                val tools: @Composable (Modifier) -> Unit = { mod -> val how = "One finger paints. Two turn the view and zoom, and so does one beside the model."
+                val tools: @Composable (Modifier) -> Unit = { mod -> val how = "One finger paints, or turns the view when it starts beside the model. Two slide and zoom."
                     if (painter != null) PaintPanel(painter, mod, how) { painting = false } else if (dyer != null) PaintPanel(dyer, mod, how) { dyeing = false }
                     else CutPanel(blade!!, mod, shaping, if (blade.keep == 0 && nozzles > 1 && (m?.mesh?.make?.filaments?.size ?: 1) > 1) "With both halves on the bed, each prints in one color. Keep one at a time to print it in all of its colors." else null, { cutting = false }) { slicer.divide(blade.slash, blade.keep != 2, blade.keep != 1, blade.pins()) } }
                 if (maxWidth > maxHeight) Row { picture(Modifier.weight(1f).fillMaxHeight()); tools(Modifier.width(400.dp).fillMaxHeight()) }

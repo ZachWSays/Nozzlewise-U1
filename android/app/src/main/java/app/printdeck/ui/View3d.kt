@@ -76,7 +76,7 @@ private object Smooth : GLSurfaceView.EGLConfigChooser {
     }
 }
 
-/** What one finger does, except while something is painted: then it paints, or turns the view beside the model, and two turn it and zoom. Two always zoom and slide. */
+/** What one finger does, except while something is painted: then it paints, or turns the view beside the model. Two always zoom and slide. */
 enum class Finger(val label: String) { Look("Look"), Move("Move"), Face("Lay on a face") }
 
 /** Moves what stands on the bed. [take] gets the line of sight under the finger and where that meets the bed, and says whether there is something to move. Without that, the view turns. */
@@ -151,7 +151,7 @@ fun View3d(bed: Bed, mesh: Mesh?, turned: Turned?, placed: Placed?, percent: Dou
                         if (on.size > 1) {
                             // The first of two fingers may have painted a bit before the second came.
                             if (painting) { painting = false; b.lift(on[0].uptimeMillis - down.uptimeMillis > 300) }
-                            many = true; val d = ev.calculatePan(); val c = ev.calculateCentroid(); eye = eye?.spin(ev.calculateZoom().toDouble(), d.x.toDouble(), d.y.toDouble(), c.x.toDouble(), c.y.toDouble(), w, h)
+                            many = true; val d = ev.calculatePan(); val c = ev.calculateCentroid(); eye = eye?.slide(ev.calculateZoom().toDouble(), d.x.toDouble(), d.y.toDouble(), c.x.toDouble(), c.y.toDouble(), w, h)
                         } else if (on.size == 1 && !many) {
                             val p = on[0]; if (!moved && (p.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                             if (moved && strokes) { if (!painting) { painting = true; down.position.on(b::touch) }; p.position.on(b::drag) }
