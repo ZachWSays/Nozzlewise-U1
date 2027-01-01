@@ -95,7 +95,7 @@ function themes() {
   $('#themes').innerHTML = Object.entries(T).map(([n, t]) => `<button type="button" class="${n === theme ? 'on' : ''}" aria-pressed="${n === theme}" data-t="${n}"><span class="sw" style="background:${t[5] || t[1]};--t:${t[0]};--a:${t[3]}"><i style="background:${t[2]}"></i></span>${n}</button>`).join('');
   wear(phone, theme); wear($('#mini'), theme); look();
 }
-$('#themes').onclick = e => { const b = e.target.closest('button'); if (b) { theme = b.dataset.t; themes(); } };
+$('#themes').onclick = e => { const b = e.target.closest('button'); if (b) { theme = b.dataset.t; themes(); window.dressed?.(theme); } };
 $('#mini').innerHTML = bar('Snapmaker U1', 'Printing') + `<div class="body"><div class="box"><div class="big">${mainPic('planter')}<span><strong>62%</strong><br>Twisted planter</span></div><div class="prog"><i style="width:62%"></i></div><div class="trio"><span>Left<b>34 min</b></span><span>Done at<b>3:22 PM</b></span><span>Layer<b>124 of 200</b></span></div></div><div class="pair"><span class="p">Pause</span><span class="p w">Cancel</span></div>${headBox().replace(/<button/g, '<button tabindex="-1"').replace(' id="heads"', '').replace(/ id="t\d"/g, '')}</div>`;
 
 // ---------- will it work ----------
@@ -118,5 +118,8 @@ function setup() {
 }
 $('#dev').onclick = e => { if (e.target.dataset.i) { d = +e.target.dataset.i; setup(); } }; $('#fw').onclick = e => { if (e.target.dataset.i) { w = +e.target.dataset.i; setup(); } };
 
-D.set = fresh(); paint(); features(); themes(); setup(); requestAnimationFrame(tick);
+D.set = fresh(); features(); themes(); setup();
+// The phone drawn by this page is for browsers that can't run the app itself: see real.js.
+window.plain = { start() { paint(); requestAnimationFrame(tick); }, jumps: $('#poke').onclick, chips: $('#poke').innerHTML };
+window.wearing = n => { if (n) { theme = n; themes(); } return theme; };
 }
