@@ -1,0 +1,480 @@
+What the website's demo takes from the phone's source, and what it does differently. buildSrc/src/main/kotlin/SharedSource.kt explains the signs.
+
++ Live.kt LiveScene.kt Scene.kt Toolpath.kt Model3d.kt ui/LivePicture.kt
++ Slicer.kt Presets.kt Make.kt Mix.kt Marks.kt Dye.kt Shape.kt Layout.kt Plate.kt Floors.kt Rough.kt Hanging.kt Shelf.kt Arrivals.kt Haul.kt Preview.kt
++ ui/SliceScreen.kt ui/View3d.kt ui/Painting.kt ui/Mixing.kt ui/Haul.kt ui/Cutting.kt
++ Alerts.kt Picture.kt Repo.kt Power.kt Model.kt Look.kt Arrange.kt Filament.kt Brands.kt Roll.kt Route.kt Prelude.kt PrintWatcher.kt Care.kt Calibration.kt Feeder.kt Extra.kt ui/Extra.kt PrinterUpdates.kt PastPrint.kt
++ ui/PrinterScreen.kt ui/Home.kt ui/Pieces.kt ui/Toolheads.kt ui/Nozzle.kt ui/FilamentPick.kt ui/Extras.kt ui/Theme.kt ui/Glass.kt ui/Island.kt ui/Quest.kt ui/Seventies.kt ui/Vice.kt ui/Arcade.kt
++ ui/Spool.kt ui/SkipObjects.kt ui/Arranging.kt ui/PrinterMenu.kt ui/Zoom.kt ui/Routes.kt ui/Appearance.kt
+
+- import androidx.compose.material3.AlertDialog
+- import androidx.compose.material3.DropdownMenu
+- import androidx.compose.material3.ModalBottomSheet
+
+@ Repo.kt
+[[[
+import android.content.Context
+===
+data class TailState(
+===
+]]]
+[[[
+        /** Checks that [printer] can print this file
+===
+===
+    }
+}
+]]]
+
+@ Power.kt
+[[[
+import kotlinx.coroutines.CancellationException
+===
+import org.json.JSONObject
+===
+]]]
+[[[
+import java.io.IOException
+===
+data class Plug(
+===
+]]]
+[[[
+class GoveeError(
+===
+/** The rules for cutting power
+===
+]]]
+[[[
+    sealed interface Result
+===
+===
+}
+]]]
+
+@ Theme.kt
+<<<
+import android.app.Activity
+===
+>>>
+<<<
+import androidx.compose.ui.platform.LocalView
+===
+>>>
+<<<
+import androidx.core.view.WindowCompat
+===
+>>>
+<<<
+import androidx.compose.ui.text.font.Font
+import 
+===
+import app.printdeck.WebFont as Font
+import 
+>>>
+[[[
+    val view = LocalView.current
+===
+    MaterialTheme(colors, shapes, type) {
+===
+]]]
+
+@ Picture.kt
+[[[
+import android.content.Context
+===
+import org.json.JSONObject
+===
+]]]
+<<<
+import java.io.File
+import java.io.IOException
+===
+>>>
+[[[
+        fun file(ctx: Context
+===
+===
+    }
+}
+]]]
+
+@ Roll.kt
+<<<
+.toSortedMap().mapNotNull
+===
+.entries.sortedBy { it.key }.mapNotNull
+>>>
+
+@ Pieces.kt
+<<<
+import android.util.LruCache
+===
+import app.printdeck.LruCache
+>>>
+
+@ Toolpath.kt
+<<<
+import java.io.File
+===
+>>>
+<<<
+fun read(f: File)
+===
+fun read(f: ByteArray)
+>>>
+<<<
+            f.inputStream().use { from ->
+===
+            f.let { from ->
+>>>
+<<<
+String(l.toByteArray(Charsets.ISO_8859_1))
+===
+l
+>>>
+[[[
+        private class Lines(
+===
+        /** Reads "X1.5
+===
+        private class Lines(private val b: ByteArray) {
+            var at = 0L; private set
+            private var i = 0
+            fun next(): String? { if (i >= b.size) return null; val from = i; while (i < b.size && b[i] != NEW) i++; val s = b.decodeToString(from, i); i++; at = i.toLong(); return s }
+            private companion object { const val NEW: Byte = 10 }
+        }
+]]]
+
+@ LivePicture.kt
+<<<
+LiveFiles(File(context.cacheDir, "live")).get
+===
+LiveFiles().get
+>>>
+<<<
+import java.io.File
+===
+>>>
+
+@ Model3d.kt
+<<<
+import java.io.RandomAccessFile
+===
+>>>
+<<<
+import java.nio.channels.FileChannel
+===
+>>>
+[[[
+            RandomAccessFile(f, "r").use { r ->
+===
+            return Mesh(out.apply
+===
+            val b = ByteBuffer.of(f.readBytes()); for (t in 0 until n.toInt()) { val at = 84 + t * 50 + 12; for (k in 0 until 9) out.put(b.getFloat(at + 4 * k)) }
+
+]]]
+
+@ Slicer.kt
+[[[
+import android.app.ActivityManager
+===
+import android.content.Context
+===
+]]]
+[[[
+import android.content.Intent
+===
+import android.content.SharedPreferences
+===
+]]]
+[[[
+import android.os.Build
+===
+import kotlinx.coroutines.CoroutineScope
+===
+]]]
+[[[
+    fun config() = SliceConfig(
+===
+    /** The bed where the printer has it. */
+===
+]]]
+<<<
+        val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Model.stl"
+===
+        val name = uri.name
+>>>
+<<<
+        (ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("it isn't there any more")).use { Arrivals.copy(it, f, Arrivals.MOST_BYTES) }
+===
+        f.writeBytes(uri.bytes)
+>>>
+<<<
+    private var link: ServiceConnection? = null
+===
+    private var link: Pretended? = null
+>>>
+[[[
+    /** The process of a slice that was just stopped
+===
+    companion object {
+===
+    private fun start() {
+        val s = plan ?: return; link = s
+        job = scope.launch {
+            try {
+                val d = s.run { percent, stage -> if (link === s) state.value = SliceState.Working(percent, stage) }; if (link !== s) return@launch
+                link = null; d.path?.let { made = it }; state.value = SliceState.Done(Sliced(d.seconds, d.grams, d.metres, d.layers, d.took, cut?.let { c -> Cut(c.title, c.preset, c.nozzles, c.with.filterKeys { it in d.tools }, c.room, c.colours, c.sizes) }, d.each, d.block)); show()
+            } catch (e: NoModel) { link = null; state.value = SliceState.Failed(e.message!!) }
+        }
+    }
+    private var plan: Pretended? = null
+    /** What the pretend slicer drew. There is no file. */
+    var made: Toolpath? = null; private set
+    val copies get() = plan?.copies.orEmpty()
+    val picture get() = File(dir, SliceService.PICTURE).takeIf { it.exists() }?.readText()
+
+]]]
+<<<
+                    cut = prepare(
+===
+                    cut = prepare({ plan = it }, 
+>>>
+<<<
+        fun prepare(dir: File,
+===
+        fun prepare(told: (Pretended) -> Unit, dir: File,
+>>>
+[[[
+            if (plate != null) plate.write(File(dir, file)
+===
+            // A print without its picture
+===
+            val puts = if (plate != null) plate.puts(plate.items.indices.map { plan[it + 1] ?: tool }, marks) else parts?.puts(t, p.percent, plan.ifEmpty { mapOf(1 to tool) }, marks.firstOrNull()) ?: listOf(Make.Put("model", listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)), t, p.percent / 100, listOf(Spot(0.0, 0.0)), marks.firstOrNull()) { tool })
+            told(Pretended(puts, if (plate != null) at.spots.take(1) else at.spots, profile, count, mixed, tower, copies, f.bed))
+]]]
+<<<
+            try { path.value = withContext(Dispatchers.IO) { Toolpath.read(gcode) } } catch
+===
+            try { path.value = made } catch
+>>>
+[[[
+    /** What Android says ended the slicing process. */
+===
+    fun cancel() {
+===
+]]]
+[[[
+    /** Letting go of the service
+===
+===
+    private fun stop() { link = null }
+}
+object SliceService { const val PICTURE = "picture.txt"; const val FINISHED = "finished.gcode" }
+]]]
+
+@ Make.kt
+<<<
+import java.io.BufferedWriter
+===
+>>>
+<<<
+import java.io.File
+===
+>>>
+<<<
+import java.io.OutputStreamWriter
+===
+>>>
+[[[
+import java.util.zip.Deflater
+===
+import kotlin.math.ceil
+===
+]]]
+<<<
+    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = write(to, listOf(
+===
+    fun puts(t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = listOf(
+>>>
+<<<
+{ nozzles[it] ?: 0 }))
+===
+{ nozzles[it] ?: 0 })
+>>>
+[[[
+    companion object {
+        fun write(to: File, puts
+===
+}
+
+fun Piece.point(
+===
+]]]
+
+@ Plate.kt
+<<<
+import java.io.File
+===
+>>>
+<<<
+    fun write(to: File, tools: List<Int>, marks: List<Marks?> = emptyList()) = Make.write(to, (if
+===
+    fun puts(tools: List<Int>, marks: List<Marks?> = emptyList()) = (if
+>>>
+<<<
+marks.getOrNull(i)) { tools[i] }
+    })
+===
+marks.getOrNull(i)) { tools[i] }
+    }
+>>>
+
+@ Presets.kt
+[[[
+    /** For the owner's own app: the filaments offered
+===
+    val bundles = MutableStateFlow(load())
+===
+    private val more = emptyMap<String, List<JSONObject>>()
+
+]]]
+[[[
+    private fun own() = dir.listFiles
+===
+
+    /** Reads an export
+===
+    private fun own() = dir.listFiles().orEmpty().filter { it.name.endsWith(".json") }.mapNotNull { f -> runCatching { PresetBundle(JSONObject(f.readText())) }.getOrNull() }
+]]]
+[[[
+    fun saved(): Pair<
+===
+    fun last(printer
+===
+]]]
+
+@ View3d.kt
+<<<
+import android.opengl.GLSurfaceView
+===
+>>>
+<<<
+import android.os.Handler
+===
+>>>
+<<<
+import android.os.Looper
+===
+>>>
+<<<
+import androidx.compose.ui.viewinterop.AndroidView
+===
+>>>
+<<<
+import androidx.lifecycle.Lifecycle
+import
+===
+import
+>>>
+<<<
+import androidx.lifecycle.LifecycleEventObserver
+===
+>>>
+<<<
+import androidx.lifecycle.compose.LocalLifecycleOwner
+===
+>>>
+<<<
+import androidx.compose.ui.platform.LocalContext
+===
+>>>
+<<<
+import javax.microedition.khronos.egl.EGL10
+===
+>>>
+<<<
+import javax.microedition.khronos.egl.EGLConfig
+===
+>>>
+<<<
+import javax.microedition.khronos.egl.EGLDisplay
+===
+>>>
+[[[
+/** Four samples for each point
+===
+/** What one finger does
+===
+]]]
+[[[
+    val context = LocalContext.current
+===
+    val doing by rememberUpdatedState
+===
+]]]
+[[[
+        AndroidView({ surface }
+===
+        Box(Modifier.fillMaxSize().semantics
+===
+        BenchPicture(scene, Modifier.fillMaxSize()) { broken = true }
+
+]]]
+<<<
+This phone couldn't draw
+===
+This browser couldn't draw
+>>>
+
+@ SliceScreen.kt
+<<<
+"Slice on this phone"
+===
+"Slice a model"
+>>>
+<<<
+"Choose an STL, 3MF or ZIP, or find a model on the 3Drop tab. You can also share one to Nozzlewise from another app. It's sliced with your own Orca presets, never with the settings in the file."
+===
+"The 3Drop tab has a few sample models. You can also choose an STL or 3MF of your own, which stays on this page and isn't sent anywhere. Slicing is simplified here. The app itself has a full Orca engine."
+>>>
+<<<
+Keep Nozzlewise open.", Modifier.weight(1f)); Secondary("Stop") { slicer.cancel() }
+===
+This is a simple one for the demo.", Modifier.weight(1f)); Secondary("Stop") { slicer.cancel() }
+>>>
+<<<
+                            if (s.result.tower >= 0.05)
+===
+                            Quiet("A demo guess. The app has a full Orca engine.")
+                            if (s.result.tower >= 0.05)
+>>>
+<<<
+Text("→", Modifier
+===
+Text("→", fontFamily = androidx.compose.ui.text.font.FontFamily(app.printdeck.WebFont(app.printdeck.R.font.jetbrains_mono)), modifier = Modifier
+>>>
+<<<
+import androidx.compose.ui.platform.LocalView
+===
+>>>
+<<<
+    val view = LocalView.current
+===
+>>>
+[[[
+    DisposableEffect(working, going) { view.keepScreenOn
+===
+    val recent by slicer.recent
+===
+]]]
+[[[
+            val saved = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openOutputStream
+===
+        }
+    }
+    fun choose(
+===
+            snack.showSnackbar("The demo has no real G-code to save. The app does.")
+]]]

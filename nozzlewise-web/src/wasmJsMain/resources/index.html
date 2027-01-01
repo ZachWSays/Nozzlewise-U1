@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nozzlewise for U1, demo</title>
+<meta name="claude:search" content="A working demo of the Nozzlewise app for the Snapmaker U1, in the browser. It shows the app's own printer page with a pretend printer: live 3D view of a print, toolheads, temperatures, files, console and themes, and its slicer with sample models.">
+<link rel="canonical" href="https://zachwsays.github.io/Nozzlewise-U1/">
+<link rel="preload" as="fetch" crossorigin href="res/font/atkinson.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/barlow_bold.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/barlow_medium.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/barlow_regular.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/barlow_semibold.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/bitter.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/caprasimo.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/cinzel.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/fredoka.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/jersey.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/jetbrains_mono.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/nunito.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/oxanium.ttf"><link rel="preload" as="fetch" crossorigin href="res/font/space_grotesk.ttf">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #241b3a; }
+#app, #wait { position: fixed; inset: 0; background: #f2ecf7; overflow: hidden; }
+#wait { display: grid; place-content: center; justify-items: center; gap: 14px; font: 16px system-ui, sans-serif; color: #49454f; z-index: 1; } .ready #wait { display: none; }
+#wait i { width: 150px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #6b4630 40%, #ddcfe6 40%) 0 0 / 250% 100%; animation: go 1.4s linear infinite; } @keyframes go { from { background-position: 100% 0; } to { background-position: 0 0; } } @media (prefers-reduced-motion: reduce) { #wait i { animation: none; } }
+/* On a computer it stands there as a phone. */
+@media (min-width: 620px) { #app, #wait { inset: 0; margin: auto; width: 412px; height: min(880px, calc(100% - 36px)); border-radius: 40px; outline: 9px solid #0e0a18; } }
+</style>
+</head>
+<body><div id="wait" role="status"><span>Loading the app…</span><i></i></div><div id="app"></div>
+<script>for (const k of ['error', 'unhandledrejection']) addEventListener(k, () => { if (parent !== window && !document.documentElement.classList.contains('ready')) parent.postMessage('nozzlewise-failed', '*'); });
+if (!('DecompressionStream' in self) || !WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,95,1,120,0]))) document.querySelector('#wait').textContent = 'This browser is too old for this demo.';</script>
+<script src="app.js"></script></body>
+</html>

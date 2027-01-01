@@ -1,0 +1,271 @@
+Fiberon ASA-CF08	ASA
+Fiberon PA12-CF10	PA-CF
+Fiberon PA6-CF20	PA6-CF
+Fiberon PA612-ESD	PA-CF
+Fiberon PETG-ESD	PETG
+Fiberon PPS-GF20	ABS
+Generic PETG	PETG
+Generic PETG HF	PETG
+Generic PETG-CF	PETG-CF
+Generic PLA	PLA
+Generic PLA High Speed	PLA
+Generic PLA Silk	PLA
+Generic PLA-CF	PLA-CF
+Generic TPU	TPU
+Panchroma CoPE	PLA
+Panchroma PLA	PLA
+Panchroma PLA Celestial	PLA
+Panchroma PLA Galaxy	PLA
+Panchroma PLA Glow	PLA
+Panchroma PLA Luminous	PLA
+Panchroma PLA Marble	PLA
+Panchroma PLA Matte	PLA
+Panchroma PLA Metallic	PLA
+Panchroma PLA Neon	PLA
+Panchroma PLA Satin	PLA
+Panchroma PLA Silk	PLA
+Panchroma PLA Starlight	PLA
+Panchroma PLA Temp Shift	PLA
+Panchroma PLA Translucent	PLA
+Panchroma PLA UV Shift	PLA
+PolyLite CosPLA	PLA
+PolyLite PETG	PETG
+PolyLite PETG Translucent	PETG
+PolyLite PLA	PLA
+PolyLite PLA Galaxy	PLA
+PolyLite PLA Glow	PLA
+PolyLite PLA Luminous	PLA
+PolyLite PLA Neon	PLA
+PolyLite PLA Pro	PLA
+PolyLite PLA Pro Metallic	PLA
+PolyLite PLA Starlight	PLA
+PolyLite PLA Translucent	PLA
+PolyTerra PLA	PLA
+PolyTerra PLA Marble	PLA
+PolyTerra PLA+	PLA
+Polymaker General PLA Family	PLA
+Polymaker HT-PLA	PLA
+Polymaker HT-PLA-GF	PLA
+Polymaker PETG	PETG
+Polymaker PETG Galaxy	PETG
+Polymaker PLA	PLA
+Polymaker PLA Pro	PLA
+Polymaker PLA Pro Metallic	PLA
+Polymaker Silk PLA Family	PLA
+Polymaker Tough PLA Family	PLA
+Snapmaker ABS	ABS
+Snapmaker ABS Benchy	ABS
+Snapmaker ASA	ASA
+Snapmaker Breakaway Support For PLA	PLA
+Snapmaker PA-CF	PA-CF
+Snapmaker PET	PET
+Snapmaker PETG	PETG
+Snapmaker PETG HF	PETG
+Snapmaker PETG Translucent	PETG
+Snapmaker PETG-CF	PETG-CF
+Snapmaker PLA	PLA
+Snapmaker PLA Basic	PLA
+Snapmaker PLA Eco	PLA
+Snapmaker PLA Full Spectrum	PLA
+Snapmaker PLA Glow	PLA
+Snapmaker PLA Lite	PLA
+Snapmaker PLA Matte	PLA
+Snapmaker PLA Metal	PLA
+Snapmaker PLA Silk	PLA
+Snapmaker PLA SnapSpeed	PLA
+Snapmaker PLA Translucent	PLA
+Snapmaker PLA Wood	PLA
+Snapmaker PLA-CF	PLA-CF
+Snapmaker PVA	PVA
+Snapmaker TPE	TPU
+Snapmaker TPU	TPU
+Snapmaker TPU 90A	TPU
+Snapmaker TPU 95A	TPU
+Snapmaker TPU 95A HF	TPU
+Snapmaker TPU High-Flow	TPU
+3D-Fuel PET CF	PET-CF
+3D-Fuel Pro PCTG	PCTG
+3D-Fuel Pro PCTG Matte	PCTG
+3D-Fuel Pro PCTG Refuel	PCTG
+3D-Fuel Pro PETG	PETG
+3D-Fuel Pro PETG Refuel	PETG
+3D-Fuel Standard PLA	PLA
+3D-Fuel Standard PLA Refuel	PLA
+3D-Fuel Tough Pro PLA	PLA
+3D-Fuel Tough Pro Refuel	PLA
+Bambu ABS	ABS
+Bambu ABS-GF	ABS-GF
+Bambu ASA	ASA
+Bambu ASA-Aero	ASA-AERO
+Bambu PA-CF	PA-CF
+Bambu PA6-CF	PA6-CF
+Bambu PA6-GF	PA-GF
+Bambu PAHT-CF	PA-CF
+Bambu PC	PC
+Bambu PC FR	PC
+Bambu PET-CF	PET-CF
+Bambu PETG Basic	PETG
+Bambu PETG HF	PETG
+Bambu PETG Matte	PETG
+Bambu PETG Translucent	PETG
+Bambu PETG-CF	PETG-CF
+Bambu PLA Aero	PLA-AERO
+Bambu PLA Basic	PLA
+Bambu PLA Dynamic	PLA
+Bambu PLA Galaxy	PLA
+Bambu PLA Glow	PLA
+Bambu PLA Impact	PLA
+Bambu PLA Lite	PLA
+Bambu PLA Marble	PLA
+Bambu PLA Matte	PLA
+Bambu PLA Metal	PLA
+Bambu PLA Pure	PLA
+Bambu PLA Silk	PLA
+Bambu PLA Silk+	PLA
+Bambu PLA Sparkle	PLA
+Bambu PLA Tough	PLA
+Bambu PLA Tough+	PLA
+Bambu PLA Translucent	PLA
+Bambu PLA Wood	PLA
+Bambu PLA-CF	PLA-CF
+Bambu PPA-CF	PPA-CF
+Bambu PVA	PVA
+Bambu Support For PLA	PLA
+Bambu Support For PLA/PETG	PLA
+Bambu Support for ABS	ABS
+Bambu TPU 90A	TPU
+Bambu TPU 95A	TPU
+Bambu TPU 95A HF	TPU
+COEX ABS	ABS
+COEX ABS PRIME	ABS
+COEX ASA PRIME	ASA
+COEX NYLEX PA6-CF	PA-CF
+COEX PCTG PRIME	PCTG
+COEX PETG	PETG
+COEX PLA	PLA
+COEX PLA PRIME	PLA
+COEX PLA+Silk	PLA
+Elegoo ABS	ABS
+Elegoo ASA	ASA
+Elegoo PAHT-CF	PA-CF
+Elegoo PC	PC
+Elegoo PC-FR	PC
+Elegoo PET-CF	PET-CF
+Elegoo PETG	PETG
+Elegoo PETG HF	PETG
+Elegoo PETG PRO	PETG
+Elegoo PETG Translucent	PETG
+Elegoo PETG-CF	PETG-CF
+Elegoo PETG-GF	PETG-GF
+Elegoo PLA	PLA
+Elegoo PLA Basic	PLA
+Elegoo PLA Galaxy	PLA
+Elegoo PLA Glow	PLA
+Elegoo PLA Marble	PLA
+Elegoo PLA Matte	PLA
+Elegoo PLA PRO	PLA
+Elegoo PLA Silk	PLA
+Elegoo PLA Sparkle	PLA
+Elegoo PLA Translucent	PLA
+Elegoo PLA Wood	PLA
+Elegoo PLA+	PLA
+Elegoo PLA-CF	PLA-CF
+Elegoo Rapid PETG	PETG
+Elegoo Rapid PLA+	PLA
+Elegoo Rapid TPU 95A	TPU
+Elegoo TPU 95A	TPU
+Generic ABS	ABS
+Generic ASA	ASA
+Generic BVOH	BVOH
+Generic HIPS	HIPS
+Generic PA	PA
+Generic PA-CF	PA-CF
+Generic PC	PC
+Generic PCTG	PCTG
+Generic PHA	PHA
+Generic PLA Matte	PLA
+Generic PP	PP
+Generic PP-CF	PP-CF
+Generic PP-GF	PP-GF
+Generic PPA-CF	PPA-CF
+Generic PPA-GF	PPA-GF
+Generic PVA	PVA
+JAYO PETG	PETG
+JAYO PLA	PLA
+JAYO PLA Classic	PLA
+Overture ABS Basic	ABS
+Overture ASA	ASA
+Overture Air PLA	PLA
+Overture Easy PLA	PLA
+Overture Matte PLA	PLA
+Overture PLA	PLA
+Overture PLA Pro	PLA
+Overture Rock PLA	PLA
+Overture Silk PLA	PLA
+Overture Super PLA+	PLA
+Overture TPU	TPU
+Fiberon PA12-CF	PA-CF
+Fiberon PA6-CF	PA6-CF
+Fiberon PA6-GF	PA-GF
+Fiberon PA612-CF	PA-CF
+Fiberon PET-CF	PET-CF
+Fiberon PETG-rCF	PETG-CF
+PolyLite ABS	ABS
+PolyLite ASA	ASA
+PolyLite Dual PLA	PLA
+PolyTerra Dual PLA	PLA
+SUNLU PLA Marble	PLA
+SUNLU PETG	PETG
+SUNLU PLA Matte	PLA
+SUNLU PLA+ 2.0	PLA
+SUNLU PLA+	PLA
+SUNLU Silk PLA+	PLA
+SUNLU Wood PLA	PLA
+eSUN PETG	PETG
+eSUN PLA+	PLA
+eSUN PLA-Basic	PLA
+eSUN PLA-Marble	PLA
+eSUN PLA-Matte	PLA
+eSUN ePLA-LW	PLA-AERO
+Creality CR-ABS	ABS
+Creality CR-PETG	PETG
+Creality CR-PLA	PLA
+Creality CR-PLA Matte	PLA
+Creality CR-Silk	PLA
+Creality CR-TPU	TPU
+Creality CR-Wood	PLA
+Creality EN-PLA+	PLA
+Creality Ender-PLA	PLA
+Creality HP-ASA	ASA
+Creality HP-TPU	TPU
+Creality Hyper ABS	ABS
+Creality Hyper Luminous	PLA
+Creality Hyper Marble	PLA
+Creality Hyper PETG	PETG
+Creality Hyper PETG-CF	PETG-CF
+Creality Hyper PLA	PLA
+Creality Hyper PLA-CF	PLA-CF
+Creality Hyper Stardust	PLA
+Anycubic ABS	ABS
+Anycubic ASA	ASA
+Anycubic PETG	PETG
+Anycubic PLA	PLA
+Anycubic PLA Galaxy	PLA
+Anycubic PLA Glow	PLA
+Anycubic PLA High Speed	PLA
+Anycubic PLA Marble	PLA
+Anycubic PLA Matte	PLA
+Anycubic PLA Metal	PLA
+Anycubic PLA SE	PLA
+Anycubic PLA Silk	PLA
+Anycubic PLA Translucent	PLA
+Anycubic PLA+	PLA
+Anycubic PLA-CF	PLA-CF
+Anycubic TPU 95A	TPU
+Prusament ASA	ASA
+Prusament PETG	PETG
+Prusament PLA	PLA
+Prusament rPLA	PLA
+HATCHBOX ABS	ABS
+HATCHBOX PETG	PETG
+HATCHBOX PLA	PLA
