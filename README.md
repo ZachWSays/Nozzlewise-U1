@@ -1,5 +1,9 @@
 # Nozzlewise for U1
 
+[![Try the app in your browser: open the demo](docs/screenshots/try-it.jpg)](https://zachwsays.github.io/Nozzlewise-U1/)
+
+**[Try the app in your browser](https://zachwsays.github.io/Nozzlewise-U1/)**: a working demo, nothing to install. Or [download it](#install).
+
 An Android app to watch, control and print to a Snapmaker U1 from your phone. There is also [a version for Linux computers](#on-linux). Search for a model, slice it and send it to the printer, all in the app and without a computer. It works at home over Wi-Fi without an account, on Snapmaker's own firmware and on [paxx12's extended firmware](#firmware-snapmakers-own-and-paxx12s). Snapmaker's [top cover](#top-cover) and the [DragonBreath](#dragonbreath-and-panda-breath) chamber heater are supported too.
 
 **Away from home too, if you want it.** The app can set up [Tailscale](https://tailscale.com), a free private connection, on your U1. Then you can watch the camera, get alerts, slice and start prints from anywhere, much like at home. It's optional, and the app walks you through it: see [Away from home](#away-from-home).

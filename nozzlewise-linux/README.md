@@ -2,6 +2,10 @@
 
 # Nozzlewise for U1, on Linux
 
+[![Try the app in your browser: open the demo](../docs/screenshots/try-it.jpg)](https://zachwsays.github.io/Nozzlewise-U1/)
+
+**[Try the app in your browser](https://zachwsays.github.io/Nozzlewise-U1/)**: a working demo of the phone app, nothing to install. Or [pick your download](#which-file-to-download).
+
 The same app as on the phone, in a window on your computer: watch and control a Snapmaker U1, find a model, slice it and send it. It works on Snapmaker's own firmware and on paxx12's extended firmware.
 
 Built with AI, directed and tested by a U1 owner. Not made by or connected with Snapmaker.
