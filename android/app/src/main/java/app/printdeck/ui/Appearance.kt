@@ -108,6 +108,7 @@ fun AppearanceScreen(snack: SnackbarHostState, back: () -> Unit) {
     var before by rememberSaveable { mutableStateOf<String?>(null) }
     before?.let { was -> return PictureEditor(remember(was) { Look.from(JSONObject(was)) }) { before = null } }
     var reset by remember { mutableStateOf(false) }
+    Opened(open.isNotEmpty()) { open = "" }
     Scaffold(
         containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snack) },
         topBar = { TopAppBar({ Text("Appearance") }, navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } }, colors = barColors()) },

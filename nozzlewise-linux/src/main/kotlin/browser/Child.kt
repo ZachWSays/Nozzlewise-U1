@@ -171,7 +171,7 @@ fun browser() {
         override fun onLoadEnd(b: CefBrowser, f: CefFrame, code: Int) { if (f.isMain && code == 502 && proxy.isNotEmpty()) say("failed") { put("why", "502") } else if (f.isMain && code in 200..599) say("fine") }
     })
     client.addDisplayHandler(object : CefDisplayHandlerAdapter() {
-        override fun onAddressChange(b: CefBrowser, f: CefFrame, u: String?) { if (f.isMain) { u?.let(page::set); say("at") { put("url", u.orEmpty()) } } }
+        override fun onAddressChange(b: CefBrowser, f: CefFrame, u: String?) { if (f.isMain) { u?.let(page::set); say("at") { put("url", u.orEmpty()); put("back", b.canGoBack()) } } }
         override fun onCursorChange(b: CefBrowser?, c: Int): Boolean { say("cursor") { put("c", c) }; return true }
         // What was marked comes back this way, and only right after the owner asked for it.
         override fun onConsoleMessage(b: CefBrowser?, l: CefSettings.LogSeverity?, m: String?, from: String?, line: Int): Boolean { if (m == OPENS) opener.set(page.get()) else if (m == ALIVE) say("alive") else if (m != null && m.startsWith(mark) && System.nanoTime() - asked < 1_000_000_000) { asked = 0; say("copied") { put("text", m.substring(mark.length).take(1_000_000)) } }; return true }

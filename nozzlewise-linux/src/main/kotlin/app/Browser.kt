@@ -100,7 +100,7 @@ class Browser(first: String, wide: Int, high: Int, scale: Double, proxy: String?
     private fun hear(o: JSONObject) { if (closed) return; when (val k = o.getString("is")) {
         "alive" -> answered = true
         "ready" -> frames.delete() // Both have it open now, and it lasts for as long as one of them has.
-        "at" -> { url = o.getString("url"); answered = true }
+        "at" -> { url = o.getString("url"); answered = true; canGoBack = o.optBoolean("back") } // a page such as Fluidd changes its address without loading anything
         "loading" -> { loading = o.getBoolean("on"); canGoBack = o.getBoolean("back") }
         "fine" -> failed = false // Chromium's own page about what went wrong is loaded after "failed", and isn't one of these.
         "failed" -> failed = true

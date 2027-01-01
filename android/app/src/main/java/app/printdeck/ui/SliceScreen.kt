@@ -45,7 +45,6 @@ import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.VerticalAlignBottom
 import androidx.compose.material.icons.outlined.History
-import androidx.activity.compose.BackHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -239,11 +238,11 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val dyer = easel?.takeIf { dyeing && !painting }?.let { at -> val m = model!!; val on = canvas; val p = inks; if (p == null || on == null || (on === m.mesh) != turned!!.turn.rigid) null else remember(m, at, on, p) { val same = on === m.mesh
         Painter(on, if (same) turned!! else Turned.of(on, Turn()), if (same) pose.percent else 100.0, at.spots[0], slicer.wet.value?.takeIf { it.on === m }?.dye?.marks, p.first) { now -> slicer.paint(Slicer.Wet(m, Dye(now, p.first.named(m.bare.mesh.make, now)), p.second)) } } }
     val blade = easel?.takeIf { cutting && !painting && !dyeing }?.let { at -> remember(model, at) { Cutting(model!!.mesh, turned!!, pose.percent, at) } }; val aside = painter != null || dyer != null || blade != null
-    BackHandler(blade != null) { cutting = false }
+    Opened(blade != null) { cutting = false }
     if (painter != null) DisposableEffect(painter) { onDispose { painter.close() } }
-    BackHandler(painter != null) { painting = false }
+    Opened(painter != null) { painting = false }
     if (dyer != null) DisposableEffect(dyer) { onDispose { dyer.close() } }
-    BackHandler(dyer != null) { dyeing = false }
+    Opened(dyer != null) { dyeing = false }
     val coats by produceState(emptyList<Pair<Int, Coat>>(), marks, rest, placed, plate, held, painting) {
         val p = placed; val t = turned; val all = slicer.items()
         value = if (!held || painting || p == null || t == null || all == null || all.all { it.marks == null }) emptyList() else withContext(Dispatchers.Default) { try {
@@ -383,6 +382,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     fun middles(h: Held?): List<List<Spot>> { val b = bed!!; val mx = (b.left + b.right) / 2; val my = (b.front + b.back) / 2; return stand.mapIndexed { i, l -> l.mapIndexed { c, s -> val k = i == h?.item && c == h.copy; Spot(s.x + (if (k) h!!.x else 0.0) + feet[i].wide / 2 - mx, s.y + (if (k) h!!.y else 0.0) + feet[i].deep / 2 - my) } } }
     /** While the next tap takes a copy off, and while the owner is asked whether all copies are meant. */
     var taking by remember { mutableStateOf(false) }; var removing by remember(model) { mutableStateOf(false) }; LaunchedEffect(model, pose, shown, working) { taking = false }
+    Opened(taking) { taking = false }
     if (removing) model?.let { m -> val name = m.name.substringBeforeLast('.')
         AlertDialog({ removing = false }, { TextButton({ removing = false }) { Text("Back") } }, title = { Text("Remove $name") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("There are ${pose.copies} of it on the bed.")
@@ -445,7 +445,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     Scaffold(
         containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snack) }, bottomBar = { if (!aside) tabs() },
         topBar = {
-            TopAppBar({ Text(model?.name?.substringBeforeLast('.') ?: "Slice", style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }, actions = {
+            TopAppBar({ Text(model?.name?.substringBeforeLast('.') ?: "Slice", style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = { BackArrow() }, actions = {
                 if (aside) return@TopAppBar
                 if (model != null) ArrangeButton(moving) { moving = it }
                 if (model != null && recent.isNotEmpty()) IconButton({ shelf = true }, enabled = !working && !opening) { Icon(Icons.Outlined.History, "Recent models") }

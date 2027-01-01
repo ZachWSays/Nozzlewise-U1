@@ -137,6 +137,7 @@ fun PrinterScreen(s: PrinterState, snack: SnackbarHostState, back: () -> Unit, e
     var menu by remember { mutableStateOf(false) }
     var checking by rememberSaveable { mutableStateOf(false) }
     var moving by rememberSaveable { mutableStateOf(false) }; val page = if (tab == 0) Arrange.PRINT else if (tab == 1) Arrange.CONTROL else null; val movable = page != null && s.link == Link.Online && s.snap != null
+    Opened(tab != 0 && s.link == Link.Online) { tab = 0; moving = false } // the arrow at the top leads straight to the list
     Scaffold(
         containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground,
         snackbarHost = { SnackbarHost(snack) },
@@ -376,6 +377,7 @@ private fun Tune(s: PrinterState, n: Snapshot) {
     val id = s.printer.id
     var open by rememberSaveable { mutableStateOf(false) }
     fun send(g: String) { repo.command(id) { gcode(g) } }
+    Opened(open) { open = false }
     Panel {
         FlowRow(Modifier.fillMaxWidth().clickable { open = !open }, Arrangement.SpaceBetween) { PanelTitle("Fine-tune"); Quiet(if (open) "Hide" else "Speed ${pct(n.speed)}") }
         if (open) {

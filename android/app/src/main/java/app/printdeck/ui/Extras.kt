@@ -154,6 +154,7 @@ fun LightPanel(s: PrinterState, l: Light, only: Boolean) {
     fun send(v: List<Double>) { mine = v; if (v.max() > 0.01) last = v; repo.command(s.printer.id) { light(l, v) } }
 
     var open by rememberSaveable { mutableStateOf(false) }
+    Opened(open && !white) { open = false }
     // The sliders stay where they were put as long as the light shows what they come to, since a coarse light can't show every color.
     val shown = if (on) c else last
     var hsb by rememberSaveable { mutableStateOf(listOf(0f, 0f, 1f)) }; var moving by remember { mutableStateOf(false) }

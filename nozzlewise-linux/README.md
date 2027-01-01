@@ -43,35 +43,35 @@ Then open a terminal in the folder you downloaded to.
 **Mint, Ubuntu, Debian:**
 
 ```bash
-sudo apt install ./nozzlewise-u1_0.2.30_amd64.deb
+sudo apt install ./nozzlewise-u1_0.2.31_amd64.deb
 ```
 
 **Fedora:**
 
 ```bash
-sudo dnf install ./nozzlewise-u1-0.2.30-1.x86_64.rpm
+sudo dnf install ./nozzlewise-u1-0.2.31-1.x86_64.rpm
 ```
 
 **openSUSE** (the file has no signature of its own, so zypper has to be told that's fine):
 
 ```bash
-sudo zypper install --allow-unsigned-rpm ./nozzlewise-u1-0.2.30-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./nozzlewise-u1-0.2.31-1.x86_64.rpm
 ```
 
 **Arch and its relatives:**
 
 ```bash
-sudo pacman -U ./nozzlewise-u1-0.2.30-1-x86_64.pkg.tar.zst
+sudo pacman -U ./nozzlewise-u1-0.2.31-1-x86_64.pkg.tar.zst
 ```
 
 **The AppImage** is one file that needs no installing. Put it where it can stay, allow it to run, and open it:
 
 ```bash
-chmod +x nozzlewise-u1-0.2.30-x86_64.AppImage
+chmod +x nozzlewise-u1-0.2.31-x86_64.AppImage
 ```
 
 ```bash
-./nozzlewise-u1-0.2.30-x86_64.AppImage
+./nozzlewise-u1-0.2.31-x86_64.AppImage
 ```
 
 **Settings**, **Check for updates** in the app can add it to your start menu. If it says "Cannot mount AppImage", install `fuse3`, or start it with `--appimage-extract-and-run`.
@@ -94,6 +94,7 @@ The app looks for a new version when you open it and every few hours. **Download
 | Updates, print history, maintenance, calibration, settings | **Right-click** the printer, or hold a finger on it |
 | Set a toolhead's filament, color or nozzle, load or unload | **Click** the toolhead |
 | Watch the print in 3D | **3D print** on the video. Drag to turn it; click it once and the wheel zooms |
+| Close what you just opened, or go one page back | **Escape** or the mouse's back button. Inside a web page, the mouse's |
 | Camera full screen | **Click** the video, then the full screen button. **Escape** closes it. The screen stays on meanwhile |
 | Turn, zoom, slide the 3D view | Drag, wheel, drag with the right button |
 | Move a model or the prime tower | **Move** in the slicer, then drag it |

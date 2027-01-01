@@ -22,6 +22,9 @@ fun BackHandler(enabled: Boolean = true, onBack: () -> Unit) {
     DisposableEffect(Unit) { val end = Backs.add({ on }) { run() }; onDispose { end() } }
 }
 
+/** For an arrow on the page that does the same. */
+object LocalOnBackPressedDispatcherOwner { val current: LocalOnBackPressedDispatcherOwner? get() = this; val onBackPressedDispatcher get() = this; fun onBackPressed() { Backs.go() } }
+
 class Launcher<I>(private val go: (I) -> Unit) { fun launch(i: I) = go(i) }
 
 @Composable

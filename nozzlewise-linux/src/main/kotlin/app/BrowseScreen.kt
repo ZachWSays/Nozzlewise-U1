@@ -194,6 +194,7 @@ fun WebScreen(p: Printer, snack: SnackbarHostState, back: () -> Unit) {
     val repo = LocalContext.current.repo; val got by kit.done.collectAsState(); val there = remember(got) { BrowserKit.here }; var b by remember { mutableStateOf<Browser?>(null) }; var again by remember { mutableIntStateOf(0) }
     val home = remember { repo.lan != null && repo.way(p) == Repo.Way.Home }; val at = if (home || p.away.isEmpty()) p.web else "http://${p.away}"
     DisposableEffect(again) { onDispose { b?.close(); b = null } }
+    BackHandler(b?.canGoBack == true) { b?.back() }
     Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snack) }, topBar = { TopAppBar({ Text(p.name) }, navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } }, actions = { b?.takeIf { !it.over }?.let { x -> IconButton({ x.again() }) { Icon(Icons.Outlined.Refresh, "Load again") } } }, colors = barColors()) }) { pad ->
         if (!there) GetIt("The printer's own page", "Fluidd and Mainsail open inside Nozzlewise. That needs a browser of its own (Chromium, 150 MB), which is fetched once. Your other browsers aren't touched.", "Get the browser", kit)
         else if (b?.failed == true) Column(Modifier.padding(pad).padding(20.dp), Arrangement.spacedBy(12.dp)) { Quiet("The web interface at $at didn't load."); Primary("Try again") { again++ } }

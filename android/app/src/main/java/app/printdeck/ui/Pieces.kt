@@ -1,5 +1,11 @@
 package app.printdeck.ui
 
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.border
@@ -99,8 +105,25 @@ fun RefreshButton(ids: List<String>, also: () -> Unit = {}) {
 
 /** A heading that opens what is under it. Closed, it says in a few words how things are set. */
 @Composable
-fun FoldRow(title: String, now: String, open: Boolean, set: (Boolean) -> Unit, small: Boolean = false) = Row(
-    Modifier.fillMaxWidth().clip(corner(0.4f)).clickable(onClickLabel = if (open) "Close" else "Open", role = Role.Button) { set(!open) }.semantics { stateDescription = if (open) "Open" else "Closed" }.heightIn(min = 48.dp),
+fun FoldRow(title: String, now: String, open: Boolean, set: (Boolean) -> Unit, small: Boolean = false) {
+    Opened(open) { set(false) }
+    // Closed from its far end, it would leave the page somewhere below.
+    val here = remember { BringIntoViewRequester() }; var was by remember { mutableStateOf(open) }
+    LaunchedEffect(open) { if (was && !open) { withFrameNanos { }; here.bringIntoView() }; was = open }
+    FoldHead(title, now, open, set, small, Modifier.bringIntoViewRequester(here))
+}
+
+/** Back closes what is open instead of leaving the page. Of several, the one opened last goes first, as each only listens from then on. */
+@Composable
+fun Opened(open: Boolean, close: () -> Unit) { if (open) BackHandler(onBack = close) }
+
+/** Goes one step back, as the phone's own button does. */
+@Composable
+fun BackArrow() { val to = LocalOnBackPressedDispatcherOwner.current; IconButton({ to?.onBackPressedDispatcher?.onBackPressed() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } }
+
+@Composable
+private fun FoldHead(title: String, now: String, open: Boolean, set: (Boolean) -> Unit, small: Boolean, mod: Modifier) = Row(
+    mod.fillMaxWidth().clip(corner(0.4f)).clickable(onClickLabel = if (open) "Close" else "Open", role = Role.Button) { set(!open) }.semantics { stateDescription = if (open) "Open" else "Closed" }.heightIn(min = 48.dp),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     Column(Modifier.weight(1f)) { if (small) Text(title) else PanelTitle(title); if (!open && now.isNotEmpty()) Quiet(now) }
@@ -108,7 +131,10 @@ fun FoldRow(title: String, now: String, open: Boolean, set: (Boolean) -> Unit, s
 }
 
 @Composable
-fun FoldPanel(title: String, now: String, open: Boolean, set: (Boolean) -> Unit, content: @Composable ColumnScope.() -> Unit) = Panel { FoldRow(title, now, open, set); if (open) content() }
+fun FoldPanel(title: String, now: String, open: Boolean, set: (Boolean) -> Unit, content: @Composable ColumnScope.() -> Unit) = Panel {
+    FoldRow(title, now, open, set)
+    if (open) { content(); TextButton({ set(false) }, Modifier.align(Alignment.End), shape = buttonCorner()) { Text("Close") } }
+}
 
 /** For text fields that sit on the page rather than in a box: they bring their own box color. */
 @Composable

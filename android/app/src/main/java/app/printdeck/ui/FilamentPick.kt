@@ -31,6 +31,7 @@ fun FilamentSheet(title: String, now: String, brands: List<Brands.Brand>, close:
 @Composable
 fun FilamentPick(title: String?, now: String, brands: List<Brands.Brand>, /** The printer's own short list, shown last. */ plain: List<Reel> = emptyList(), plainNow: Reel? = null, pickPlain: (Reel) -> Unit = {}, pick: (String) -> Unit) = Column {
     var find by remember { mutableStateOf("") }; var open by remember { mutableStateOf(brands.find { it.has(now) }?.name ?: PLAIN.takeIf { plainNow != null }) }
+    val first = remember { open }; Opened(open != null && open != first) { open = null }; Opened(find.isNotEmpty()) { find = "" }
     if (title != null) Text(title, Modifier.padding(24.dp, 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     OutlinedTextField(find, { find = it }, Modifier.fillMaxWidth().padding(24.dp, 4.dp), placeholder = { Text("Search filaments") }, singleLine = true, shape = buttonCorner())
     val hits = remember(brands, find) { if (find.isBlank()) null else Brands.search(brands, find) }

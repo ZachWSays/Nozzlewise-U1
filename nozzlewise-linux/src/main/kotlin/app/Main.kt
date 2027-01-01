@@ -199,7 +199,7 @@ private fun Root(repo: Repo, wide: Boolean, quit: () -> Unit) {
     @Composable fun page(at: String) {
         val s = printers.find { it.printer.id == at.substringAfter('/', "") }
         when {
-            at == "browse" -> BrowseScreen(snack, offline) { tab("slice") }
+            at == "browse" -> BrowseScreen(snack, offline) { go("slice") }
             at == "slice" -> { val ctx = LocalContext.current; val parcel by repo.parcel.collectAsState()
                 SliceScreen(snack, printers, repo::readSpools, parcel, { id, x -> repo.send(id, ctx.slicer.gcode, x) }, repo::stopSending, { repo.askToStart(true) }, {})
                 (parcel as? Parcel.There)?.takeIf { it.ask }?.let { p -> val to = printers.find { it.printer.id == p.id }; val n = to?.snap; if (to != null && n != null) StartDialog(to, n, p.path, p.meta, { repo.askToStart(false) }, nozzles = p.cut.with.keys) { stack = listOf("home", "printer/${to.printer.id}") } } }

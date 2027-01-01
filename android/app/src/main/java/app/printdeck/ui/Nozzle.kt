@@ -1,6 +1,5 @@
 package app.printdeck.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -110,7 +109,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
         page = Page.All; saving = true; trouble = null
         scope.launch { try { trouble = repo.setRoll(s.printer.id, n, roll) } finally { saving = false } }
     }
-    BackHandler(page != Page.All) { page = Page.All }
+    Opened(page != Page.All) { page = Page.All }
     // The list of spools scrolls by itself, as it can be a long one.
     Column(Modifier.fillMaxWidth().then(if (page == Page.Spool || page == Page.Filament && shelf != null) Modifier.fillMaxHeight(0.9f).imePadding() else Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp))) {
         if (page == Page.All) Text(h.label, Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), style = MaterialTheme.typography.titleLarge)

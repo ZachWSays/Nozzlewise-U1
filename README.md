@@ -75,6 +75,7 @@ The same list is in the app under **Settings**, then **Tips**.
 | Paint colors on a model | **Paint colors** under **Print with** in the **Slice** tab |
 | Paint supports, or keep them away | **Supports** in the **Slice** tab, then **Paint supports** |
 | Print screw holes with a step inside | **Supports** in the **Slice** tab, then **Counterbore holes** |
+| Close what you just opened, or go one page back | The phone's **back**. In the **Slice** tab the arrow at the top does the same |
 | Lay a model on another side | Tap **Lay on a face**, then tap that side |
 | Print a sliced file with other nozzles | In the window before a print starts, tap the nozzle beside a color |
 | Watch the print in 3D | Tap **3D print** on the video. Drag sideways to turn it, zoom with two fingers, tap twice for the whole print |

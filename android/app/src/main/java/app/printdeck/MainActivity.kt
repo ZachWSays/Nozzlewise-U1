@@ -138,7 +138,7 @@ private fun Root(repo: Repo, target: String?, opened: () -> Unit, openPage: (Str
         }
         return
     }
-    if (stack.last() == "browse") { BrowseScreen(snack, offline, tabs) { stack = listOf("home", "slice") }; return }
+    if (stack.last() == "browse") { BrowseScreen(snack, offline, tabs) { go("slice") }; return }
     if (offline) { Column { Box(Modifier.weight(1f)) { NoNetwork { openSettings() } }; tabs() }; return }
 
     if (repo.lan != null) { // the U1 edition: no sign-in, a search on the home network

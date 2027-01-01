@@ -93,6 +93,7 @@ fun FindPrinter(snack: SnackbarHostState, back: () -> Unit, met: (String) -> Uni
     var found by remember { mutableStateOf<List<FoundU1>?>(null) }; var round by remember { mutableStateOf(0) }
     var typing by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(round, here?.place) { found = null; found = if (here == null) emptyList() else try { lan.find() } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } }
+    Opened(typing) { typing = false }
     FindPage(here != null, found, typing, snack, back, { round++ }, { typing = true }, { scope.launch { met(repo.meet(it)) } }) { address ->
         val host = address.substringAfter("://").substringBefore('/').substringBefore(':'); val port = address.substringAfter("://").substringAfter(':', "").substringBefore('/').toIntOrNull() ?: Lan.PORT
         try { met(repo.meet(Lan.ask(lan.http, host, port))); null }

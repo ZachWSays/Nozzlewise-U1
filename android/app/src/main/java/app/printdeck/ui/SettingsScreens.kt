@@ -261,7 +261,8 @@ fun WebScreen(p: Printer, snack: SnackbarHostState, back: () -> Unit) {
     val repo = ctx.repo
     var ready by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    var web by remember { mutableStateOf<WebView?>(null) }; WebRest(web)
+    var web by remember { mutableStateOf<WebView?>(null) }; WebRest(web); var deeper by remember { mutableStateOf(false) }
+    Opened(deeper && !failed) { web?.goBack() } // the arrow at the top leaves the page
     val home = remember { repo.lan != null && repo.way(p) == app.printdeck.Repo.Way.Home }; val at = if (home || p.away.isEmpty()) p.web else "http://${p.away}"
     val supported = remember { WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) }
     DisposableEffect(p.id) {
@@ -278,6 +279,7 @@ fun WebScreen(p: Printer, snack: SnackbarHostState, back: () -> Unit) {
                 fillsScreen()
                 settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.mediaPlaybackRequiresUserGesture = false
                 webViewClient = object : WebViewClient() {
+                    override fun doUpdateVisitedHistory(v: WebView, u: String?, r: Boolean) { deeper = v.canGoBack() }
                     // Without this, a crash inside the web engine would take the whole app down.
                     override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { failed = true; return true }
                     override fun onReceivedError(v: WebView, q: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) { if (q.isForMainFrame) failed = true }
