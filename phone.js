@@ -40,8 +40,7 @@ function printers() {
   <div class="note">Tap the printer to open it. To print something, find a model in the 3Drop tab.</div></div>` + main();
 }
 function drop() {
-  return bar('3Drop', D.adding ? 'Adding to the plate' : '') + `<div class="body"><div class="srch">${I.find}Example models</div><div class="models">${Object.entries(Geo.BASE).map(([id, m]) => `<button type="button" data-a="get:${id}">${mainPic(id)}<b>${m.name}</b><small class="dim">${m.note}</small></button>`).join('')}</div>
-  <p class="dim" style="margin:0">In the app, this tab searches several model sites at once, with ads blocked.</p></div>` + main();
+  return bar('3Drop', D.adding ? 'Adding to the plate' : '') + `<div class="body"><div class="fake"><b>The real app doesn't look like this</b><p>There, this tab is a web browser. It opens 3Drop, which searches several model sites at once, and you download from sites like Printables, Thingiverse and MakerWorld.</p><p>A web page can't show that, so here are six samples to play with.</p></div><h4 class="h">Samples, only in this demo</h4><div class="models">${Object.entries(Geo.BASE).map(([id, m]) => `<button type="button" data-a="get:${id}">${mainPic(id)}<b>${m.name}</b><small class="dim">${m.note}</small></button>`).join('')}</div></div>` + main();
 }
 const headBox = lit => `<div class="heads" id="heads">${D.spools.map((x, i) => { const on = lit ? lit.includes(i) : D.job && (D.job.route[D.job.active] ?? D.job.active) === i, l = x && rgb(x.c).reduce((a, b) => a + b) > 1.7; return `<button type="button" data-a="tool:${i}" class="${on ? 'on' : ''}" data-h="${i}"><i style="background:${x ? x.c : 'none'};color:${x ? (l ? '#1d1b20' : '#fff') : 'inherit'}">${i + 1}</i>${x ? x.k : 'Empty'}<b id="t${i}">${Math.round(D.temps[i])}°</b></button>`; }).join('')}</div>`;
 function printer() {
@@ -162,7 +161,7 @@ function tick(now) {
 
 // What to do next.
 const STEPS = [
-  ['Pick a model', 'Open the 3Drop tab and tap one you like.', () => D.page === 'drop' ? 'get:planter' : 'go:drop', () => D.items.length],
+  ['Pick a model', 'Open the 3Drop tab and tap a sample. In the real app, you search model sites there.', () => D.page === 'drop' ? 'get:planter' : 'go:drop', () => D.items.length],
   ['Slice it', 'Change anything you want first, or just tap Slice.', () => D.page === 'slice' ? D.sub ? 'leave' : 'slice' : 'go:slice', () => D.sliced || D.job || D.done],
   ['Slide through the layers', 'See inside before you print. Drag the model to turn it.', () => D.page === 'slice' ? '#lay' : 'go:slice', () => D.looked || D.job || D.done],
   ['Send it and start', 'It checks the loaded filament first.', () => D.sheet?.is === 'start' ? 'start' : D.page === 'slice' ? 'ask' : 'go:slice', () => D.job || D.done],
