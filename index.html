@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nozzlewise for U1: free Snapmaker U1 app for Android and Linux</title>
+<meta name="description" content="Free Snapmaker U1 app for Android and Linux. Find a model, slice it and print from your phone, without an account. Try the working demo in your browser.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta property="og:title" content="Slice and print to your Snapmaker U1 from your phone">
+<meta property="og:description" content="Free, open source and without an account. Try it in your browser.">
+<link rel="canonical" href="https://zachwsays.github.io/Nozzlewise-U1/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zachwsays.github.io/Nozzlewise-U1/">
+<meta property="og:site_name" content="Nozzlewise for U1">
+<meta property="og:image" content="https://zachwsays.github.io/Nozzlewise-U1/img/preview.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Nozzlewise for U1 on a phone and a Linux computer">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1f1147">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "SoftwareApplication", "name": "Nozzlewise for U1", "operatingSystem": "Android 8 or newer, Linux", "applicationCategory": "UtilitiesApplication", "url": "https://zachwsays.github.io/Nozzlewise-U1/", "image": "https://zachwsays.github.io/Nozzlewise-U1/img/preview.jpg", "downloadUrl": "https://github.com/ZachWSays/Nozzlewise-U1/releases/latest", "license": "https://www.gnu.org/licenses/agpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "description": "Find a model, slice it and print to a Snapmaker U1 from a phone or Linux computer. Unofficial, not made by Snapmaker."}, {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Was this made with AI?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. The code is written with AI, and a U1 owner decides what goes in and tests it on their own printer. All of the code is public, so anyone can check what it does."}}, {"@type": "Question", "name": "What has been tried on a real U1?", "acceptedAnswer": {"@type": "Answer", "text": "Printing files sliced on the phone, two colors included. Loading and unloading. Syncing the loaded filaments. The camera, on Snapmaker's firmware and on paxx12's. Newer things have been checked in sliced files and on a simulated printer, but not printed yet: painted colors, mixed colors, cutting with pins and painted supports. Spoolman was tested with a simulated U1. Supports in another filament do print, but PETG under PLA has clumped on the nozzle. The newest version has a fix that still has to prove itself. Try these on something small first."}}, {"@type": "Question", "name": "Do I need a Snapmaker account?", "acceptedAnswer": {"@type": "Answer", "text": "No. At home it talks to the printer over your own Wi-Fi."}}, {"@type": "Question", "name": "Can it start or stop something by accident?", "acceptedAnswer": {"@type": "Answer", "text": "A print only starts after you confirm it, and the app first checks that the right filament is loaded. It asks before it cancels a print or runs a macro. The camera check can pause a print by itself, but only if you turn that on."}}, {"@type": "Question", "name": "Does it work away from home?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, if you want it. The app can set up Tailscale, a free private connection, on the printer. That changes the printer's software, and one button in the app takes it off again."}}, {"@type": "Question", "name": "Why isn't it on Google Play?", "acceptedAnswer": {"@type": "Answer", "text": "It's shared on GitHub for now. The app tells you when there is a new version and installs it when you tap the button. There is no iPhone version."}}]}]}</script>
+<link rel="icon" href="img/icon.png">
+<link rel="preload" href="fonts/barlow_bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<noscript><p style="padding:20px;margin:0;background:#fff;color:#000">The demo phone needs JavaScript. You can still read about the app and download it below.</p></noscript>
+<header class="top">
+  <a class="logo" href="#start"><img src="img/owl.svg" alt="" width="36" height="40">Nozzlewise <span>for U1</span></a>
+  <nav><a href="#features">Features</a><a href="#setup">Will it work?</a><a href="#answers">Questions</a><a class="gold" href="#get">Download</a></nav>
+</header>
+
+<main>
+<section class="hero" id="start">
+  <div class="silk" aria-hidden="true"></div>
+  <div class="in">
+    <div class="say">
+      <h1>Slice and print to your Snapmaker U1 from your phone</h1>
+      <p class="lead">Find a model, slice it, start it and watch it. No computer and no account. Free for Android and Linux.</p>
+      <div class="coach" id="coach" aria-live="polite"></div>
+      <div class="go"><a class="btn gold" href="#get">Get the app</a><button class="btn line" id="auto" type="button">Show me</button></div>
+      <p class="tiny">The phone works. Tap anything on it: the printer is pretend, so nothing can go wrong. Times and weights are examples.</p>
+    </div>
+    <div class="stage"><div class="phone" id="phone" aria-label="Working demo of the app"></div></div>
+  </div>
+  <div class="in poke"><h2>Or jump straight to something</h2><div id="poke"></div></div>
+</section>
+
+<section class="feat" id="features">
+  <div class="in">
+    <h2>Simple until you want more</h2>
+    <p class="lead">Your presets do the work, and everything else stays folded away. This is what's in there. Pick one to see it in the real app.</p>
+    <div class="find"><input id="q" type="search" placeholder="Search, for example supports" aria-label="Search the features"><div class="chips" id="cats"></div></div>
+    <div class="two"><div><div class="list" id="list"></div><button type="button" class="all" id="all" style="width:100%;margin-top:10px"></button></div><figure class="shot" id="shot"></figure></div>
+  </div>
+</section>
+
+<section class="look" id="look">
+  <div class="in two">
+    <div><h2>Make it look like yours</h2><p class="lead">Tap a theme. The phone at the top changes with it.</p><div class="themes" id="themes"></div><p class="tiny">These are the app's own colors. In the app, the first six also draw a picture behind the page, and you can use your own photo.</p></div>
+    <div class="phone mini" id="mini" aria-hidden="true"></div>
+  </div>
+</section>
+
+<section class="setup" id="setup">
+  <div class="in">
+    <h2>Will it work with my setup?</h2>
+    <div class="two">
+      <form id="ask" onsubmit="return false">
+        <fieldset><legend>I want to use it on</legend><div class="chips" id="dev"></div></fieldset>
+        <fieldset><legend>My U1 runs</legend><div class="chips" id="fw"></div></fieldset>
+      </form>
+      <div class="answer" id="answer" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<section class="ans" id="answers">
+  <div class="in">
+    <h2>Straight answers</h2>
+    <div class="qa">
+      <details open><summary>Was this made with AI?</summary><p>Yes. The code is written with AI, and a U1 owner decides what goes in and tests it on their own printer. All of the code is public, so anyone can check what it does.</p></details>
+      <details><summary>What has been tried on a real U1?</summary><p>Printing files sliced on the phone, two colors included. Loading and unloading. Syncing the loaded filaments. The camera, on Snapmaker's firmware and on paxx12's.</p><p>Newer things have been checked in sliced files and on a simulated printer, but not printed yet: painted colors, mixed colors, cutting with pins and painted supports. Spoolman was tested with a simulated U1. Supports in another filament do print, but PETG under PLA has clumped on the nozzle. The newest version has a fix that still has to prove itself. Try these on something small first.</p></details>
+      <details><summary>Do I need a Snapmaker account?</summary><p>No. At home it talks to the printer over your own Wi-Fi.</p></details>
+      <details><summary>Can it start or stop something by accident?</summary><p>A print only starts after you confirm it, and the app first checks that the right filament is loaded. It asks before it cancels a print or runs a macro. The camera check can pause a print by itself, but only if you turn that on.</p></details>
+      <details><summary>Does it work away from home?</summary><p>Yes, if you want it. The app can set up Tailscale, a free private connection, on the printer. That changes the printer's software, and one button in the app takes it off again.</p></details>
+      <details><summary>Why isn't it on Google Play?</summary><p>It's shared on GitHub for now. The app tells you when there is a new version and installs it when you tap the button. There is no iPhone version.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="get" id="get">
+  <div class="in two">
+    <div>
+      <h2>Ready in three steps</h2>
+      <ol><li><b>Download</b> the app and open the file. Android asks if that's okay the first time.</li><li><b>Switch on</b> the U1, with your phone on the same Wi-Fi.</li><li><b>Tap Find my printer</b>, then Connect.</li></ol>
+    </div>
+    <div class="dl">
+      <a class="btn dark" id="apk" href="https://github.com/ZachWSays/Nozzlewise-U1/releases/latest">Download for Android<small>Android 8 or newer, 64-bit ARM</small></a>
+      <a class="btn dark" href="https://github.com/ZachWSays/Nozzlewise-U1/blob/main/nozzlewise-linux/README.md">Download for Linux<small>Mint, Ubuntu, Debian, Fedora, openSUSE, Arch, AppImage</small></a>
+      <a class="plain" href="https://github.com/ZachWSays/Nozzlewise-U1">See the code on GitHub</a>
+      <a class="plain" href="https://github.com/ZachWSays/Nozzlewise-U1/issues">Something wrong? Report it</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer><div class="in"><img src="img/owl.svg" alt="" width="54" height="60"><p>Nozzlewise for U1 is free and open source under AGPL-3.0. It isn't made by or connected with Snapmaker. Slicing is built on Snapmaker Orca and OrcaSlicer, through <a href="https://github.com/taylormadearmy/u1-slicer-for-android">U1 Slicer for Android</a>. <a href="https://github.com/ZachWSays/Nozzlewise-U1/tree/main/licenses">Everyone whose work is in it</a>.</p></div></footer>
+
+<script src="geo.js"></script>
+<script src="view.js"></script>
+<script src="phone.js"></script>
+<script src="slice.js"></script>
+<script src="site.js"></script>
+</body>
+</html>
