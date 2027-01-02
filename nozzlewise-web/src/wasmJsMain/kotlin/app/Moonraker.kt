@@ -52,6 +52,7 @@ class Moonraker(val at: Pretend) {
     suspend fun setSpool(n: Int, reel: Reel?, colour: Int?): String? { delay(500); if (at.busy) return "Filament and color can be changed after the print."
         at.slots[n] = at.slots[n].let { s -> Slot(reel?.type ?: s.type, colour ?: s.color, true, reel?.kind ?: if (reel == null) s.kind else "", Filaments.GENERIC) }; return null }
     suspend fun setFlow(n: Int, high: Boolean): String? { delay(400); at.high[n] = high; return null }
+    suspend fun setSize(n: Int, size: Double): String? { delay(400); if (at.busy) return "The nozzle's size can be changed after the print."; at.wide[n] = size; return null }
     suspend fun feed(n: Int, load: Boolean): String? = at.feed(n, load)
     suspend fun useNozzles(to: Map<Int, Int>): String? { wire(); at.route = (0..31).map { to[it] ?: it }; at.used = to.values.toSet(); return null }
     suspend fun straighten(to: Map<Int, Int>) { at.route = (0..31).toList() }

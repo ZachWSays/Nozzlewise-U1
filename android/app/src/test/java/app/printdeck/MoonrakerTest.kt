@@ -83,19 +83,20 @@ class MoonrakerTest {
     }
 
     @Test fun `the U1's own record of its nozzles is read and changed, but never during a print`() = runBlocking {
-        val s = MockWebServer(); val sent = ArrayList<String>(); val high = arrayOf(false, true); var state = "standby"; var old = false
+        val s = MockWebServer(); val sent = ArrayList<String>(); val high = arrayOf(false, true); val size = arrayOf("0.4", "0.6"); var state = "standby"; var old = false
         s.dispatcher = object : Dispatcher() { override fun dispatch(r: RecordedRequest): MockResponse = when (r.requestUrl!!.encodedPath) {
             "/printer/objects/list" -> MockResponse().setBody("""{"result":{"objects":["print_stats","webhooks","machine_state_manager","print_task_config","extruder","extruder1"]}}""")
-            "/printer/gcode/script" -> { val g = JSONObject(r.body.readUtf8()).getString("script"); sent += g; high[if ("extruder1" in g) 1 else 0] = "high_flow" in g; MockResponse().setBody("""{"result":"ok"}""") }
+            "/printer/gcode/script" -> { val g = JSONObject(r.body.readUtf8()).getString("script"); sent += g; val at = if ("extruder1" in g) 1 else 0; if ("DIAMETER=" in g) size[at] = g.substringAfter("DIAMETER=") else high[at] = "high_flow" in g; MockResponse().setBody("""{"result":"ok"}""") }
             else -> {
-                fun e(n: Int) = """{"temperature":25,"target":0,"nozzle_diameter":${if (n == 0) 0.4 else 0.6}""" + (if (old) "}" else ""","nozzle_volume_type":"${if (high[n]) "high_flow" else "standard"}"}""")
+                fun e(n: Int) = """{"temperature":25,"target":0,"nozzle_diameter":${size[n]}""" + (if (old) "}" else ""","nozzle_volume_type":"${if (high[n]) "high_flow" else "standard"}"}""")
                 MockResponse().setBody("""{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"$state"},"extruder":${e(0)},"extruder1":${e(1)}}}}""") }
         } }
         s.start(); val m = Moonraker(Printer("1", "U1", s.hostName, s.port)) { OkHttpClient() }
         assertEquals(mapOf(0 to Fitted(0.4, false), 1 to Fitted(0.6, true)), m.poll().nozzles)
         assertNull(m.setFlow(0, true)); assertEquals("SET_NOZZLE_PROPERTIES EXTRUDER=extruder VOLUME_TYPE=high_flow", sent.last()); assertNull(m.setFlow(1, false)); assertEquals("SET_NOZZLE_PROPERTIES EXTRUDER=extruder1 VOLUME_TYPE=standard", sent.last())
-        state = "printing"; assertTrue(m.setFlow(0, false)!!.contains("printing")); state = "standby"; old = true; assertEquals(null, m.poll().nozzles[0]!!.high); assertNotNull(m.setFlow(0, false)); assertEquals(2, sent.size)
-        val p = Printer("1", "U1", "h", 7125, highFlow = setOf(3, 1), hardened = setOf(2)); assertEquals(p, Printer.from(p.toJson())); s.shutdown()
+        state = "printing"; assertTrue(m.setFlow(0, false)!!.contains("printing")); state = "standby"; old = true; assertEquals(null, m.poll().nozzles[0]!!.high); assertNotNull(m.setFlow(0, false)); assertNotNull(m.setSize(0, 0.8)); assertEquals(2, sent.size); old = false
+        assertNull(m.setSize(1, 0.8)); assertEquals("SET_NOZZLE_PROPERTIES EXTRUDER=extruder1 DIAMETER=0.8", sent.last()); assertEquals(Fitted(0.8, false), m.poll().nozzles[1]); state = "paused"; assertTrue(m.setSize(1, 0.4)!!.contains("printing")); state = "standby"
+        val p = Printer("1", "U1", "h", 7125, highFlow = setOf(3, 1), hardened = setOf(2), sizes = mapOf(0 to 0.4, 3 to 0.6)); assertEquals(p, Printer.from(p.toJson())); s.shutdown()
     }
 
     @Test fun `reads a printing U1`() = runBlocking {

@@ -46,7 +46,7 @@ Nozzlewise tells you when there is a new version.
 
 The same app also runs in a window on your computer.
 
-- **Windows 10 and 11:** [download the installer](https://github.com/ZachWSays/Nozzlewise-U1/releases/download/linux-0.2.33/nozzlewise-u1-0.2.33-setup.exe). It isn't signed yet, so Windows warns you first: [what to click](nozzlewise-linux/README.md#windows).
+- **Windows 10 and 11:** [download the installer](https://github.com/ZachWSays/Nozzlewise-U1/releases/download/linux-0.2.34/nozzlewise-u1-0.2.34-setup.exe). It isn't signed yet, so Windows warns you first: [what to click](nozzlewise-linux/README.md#windows).
 - **Linux:** Mint, Ubuntu, Debian, Fedora, openSUSE and Arch, and an AppImage for others. [Pick your file](nozzlewise-linux/README.md#which-file-to-download).
 
 ## From search to print, on your phone
@@ -62,7 +62,7 @@ The same list is in the app under **Settings**, then **Tips**.
 | To do this | Do that |
 |---|---|
 | Open updates, print history, maintenance or settings | **Hold** the printer in the list |
-| Set a toolhead's filament, color, temperature or nozzle | **Tap** the toolhead |
+| Set a toolhead's filament, color, temperature or nozzle size | **Tap** the toolhead |
 | Choose a toolhead's spool from Spoolman | **Tap** the toolhead, then **Spool** (paxx12's firmware, see [Spoolman](#spoolman)) |
 | Calibrate the printer | The **⋮** menu on its page, or **hold** it in the list, then **Calibration** |
 | Load or unload filament | **Tap** the toolhead, then **Load** or **Unload** (not during a print) |
@@ -80,6 +80,8 @@ The same list is in the app under **Settings**, then **Tips**.
 | Print screw holes with a step inside | **Supports** in the **Slice** tab, then **Counterbore holes** |
 | Close what you just opened, or go one page back | The phone's **back**. In the **Slice** tab the arrow at the top does the same |
 | Lay a model on another side | Tap **Lay on a face**, then tap that side |
+| Change only part of a model | **Modifiers** beside **Cut**, then drag the shape over that part |
+| Print a calibration for a filament | The sliders at the top of the **Slice** tab, or **Show them** while no model is open |
 | Print a sliced file with other nozzles | In the window before a print starts, tap the nozzle beside a color |
 | Watch the print in 3D | Tap **3D print** on the video. Drag sideways to turn it, zoom with two fingers, tap twice for the whole print |
 | See the camera full screen | **Tap** the video, then the full screen button. Zoom with two fingers, or tap twice |
@@ -124,6 +126,9 @@ The same list is in the app under **Settings**, then **Tips**.
 <tr>
 <td width="50%"><img src="docs/screenshots/skip-objects.jpg" alt="Tap Skip objects during a print, then the object that failed"></td>
 <td width="50%"><img src="docs/screenshots/spoolman.jpg" alt="Grams left on each toolhead, and the list of spools from Spoolman"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/nozzle-size.jpg" alt="Tap a toolhead, then Nozzle, and pick 0.2, 0.4, 0.6 or 0.8 mm"></td>
 </tr>
 </table>
 
@@ -170,6 +175,10 @@ The same list is in the app under **Settings**, then **Tips**.
 <td width="50%"><img src="docs/screenshots/3d-view.jpg" alt="One finger looks, moves or lays the model on a face; two fingers zoom and slide"></td>
 </tr>
 <tr>
+<td width="50%"><img src="docs/screenshots/modifiers.jpg" alt="Tap Modifiers, drag the shape over a part of the model and pick what changes inside it"></td>
+<td width="50%"><img src="docs/screenshots/calibration-prints.jpg" alt="Calibration prints: pick a test, print it and tap the part that came out best"></td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/screenshots/model-tools.jpg" alt="Lay flat, Mirror, Cut and Remove under the model, and its size"></td>
 <td width="50%"><img src="docs/screenshots/cut-a-model.jpg" alt="Tap Cut, slide the line and add pins; both halves land on the bed"></td>
 </tr>
@@ -185,6 +194,7 @@ The same list is in the app under **Settings**, then **Tips**.
 
 - STL, 3MF and ZIP files. From a 3MF only the shapes and colors are used, never its printer settings.
 - OrcaSlicer's U1 presets for 0.2, 0.4, 0.6 and 0.8 mm nozzles are built in. You can also import your own from Orca as a "Printer config bundle".
+- Tell the app which nozzle is fitted: tap a toolhead, then **Nozzle**, and choose 0.2, 0.4, 0.6 or 0.8 mm. The printer remembers it, and layer heights, speeds and filament settings follow.
 - Move, turn, resize, copy, lay on a face, and put several different models on one plate.
 - Several colors, matched to the spools that are loaded. Or print models one after another, which needs no tower.
 - Remembers what was loaded in each nozzle, so you can match colors and filaments with the printer off.
@@ -197,6 +207,8 @@ The same list is in the app under **Settings**, then **Tips**.
 - Paint supports on the model with a brush or a bucket: blue where they should go, red where they mustn't. Use them with the automatic ones, or only where you painted. Supports already painted into a downloaded 3MF come along.
 - Screw holes with a step inside (counterbore holes) can get a sacrificial layer that you push or drill out, or be bridged bit by bit, so they need no supports.
 - Lay a model flat, mirror it, stretch one side, cut it in two with pins to line the halves up, or take it off the bed.
+- Modifiers: put a box, cylinder, ball or cone over part of a model, and give that part other infill, walls, speed or filament, cut a hole with it, or say where supports go. Shapes like that in a downloaded 3MF are read too.
+- Calibration prints for a filament: temperature tower, flow rate, pressure advance, retraction and fastest flow. Tap the part that came out best and the app saves it to your own copy of the filament. For the printer: tolerance, speed rings, ringing and cornering. There the app explains the result and changes nothing on the printer. The U1's own flow calibration, which you can tick when you start a print, sets pressure advance itself and wins over a saved one.
 - **Basic settings**: layer height, walls, top and bottom layers, infill and its pattern, brim and seam. It tells you when a part seems to need supports.
 - **Advanced settings**, folded away until you want them: speed, nozzle and bed temperature, ironing, fuzzy skin, vase mode, wider holes and a narrower first layer. Your presets stay as they are.
 - Look through the finished layers in 3D, then send the file or save the G-code.

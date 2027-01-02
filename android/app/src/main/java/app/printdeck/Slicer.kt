@@ -65,8 +65,10 @@ class SliceProfile(json: String) {
     private var rough: Rough? = null
     /** What gave the filaments in that file that don't stick to each other something solid to lie on, if there are any. */
     private var floors: Floors? = null
-    /** How many seconds and metres of filament those two added. */
-    val more get() = (rough?.seconds ?: 0.0) + (floors?.seconds ?: 0.0) to ((rough?.fed ?: 0.0) + (floors?.fed ?: 0.0)) / 1000
+    /** What changes on the way up in a calibration print. */
+    private var steps: Steps? = null
+    /** How many seconds and metres of filament those added. */
+    val more get() = (rough?.seconds ?: 0.0) + (floors?.seconds ?: 0.0) + (steps?.seconds ?: 0.0) to ((rough?.fed ?: 0.0) + (floors?.fed ?: 0.0)) / 1000
     /** Whether this is a U1, which has a chute at the back to drip into, and moves of its own to get there and back. Not when models are printed one after another: finished ones may stand in the way there. */
     private val chute = nozzles.size > 1 && "SM_PRINT_" in all.optString("change_filament_gcode") && all.optString("print_sequence") != "by object"
     private val start = own("machine_start_gcode"); private val end = own("machine_end_gcode")
@@ -81,7 +83,7 @@ class SliceProfile(json: String) {
     }
 
     /** The profile as the engine takes it. */
-    fun forEngine() = JSONObject(all.toString()).put("machine_start_gcode", start.replace("\\", "\\\\")).put("machine_end_gcode", end.replace("\\", "\\\\"))
+    fun forEngine() = JSONObject(all.toString()).apply { remove(Steps.KEY) }.put("machine_start_gcode", start.replace("\\", "\\\\")).put("machine_end_gcode", end.replace("\\", "\\\\"))
         .put("printable_area", JSONArray(listOf(left to front, right to front, right to back, left to back).map { "${it.first}x${it.second}" })).toString()
 
     /**
@@ -133,7 +135,7 @@ class SliceProfile(json: String) {
             val labels = if (copies.isEmpty()) null else Labels(copies) { w.write(it); w.write("\n") }
             fun write(l: String) { if (!own) { check(l); sweep?.line(l) }; if (labels == null || own) { w.write(l); w.write("\n") } else labels.line(l) }
             from.bufferedReader().useLines { lines ->
-                for (l in (Rough.of(all).also { rough = it }?.lines(lines) ?: lines).let { r -> Floors.of(all).also { floors = it }?.lines(r) ?: r }) {
+                for (l in (Rough.of(all).also { rough = it }?.lines(lines) ?: lines).let { r -> Floors.of(all).also { floors = it }?.lines(r) ?: r }.let { r -> Steps.of(all, (copies.firstOrNull()?.left ?: 0.0) + moveX, (copies.firstOrNull()?.front ?: 0.0) + moveY).also { steps = it }?.lines(r) ?: r }) {
                     if (l.length > 1 && l[0] == 'T' && l[1] in '0'..'9') TOOL.find(l)?.let { last = it.groupValues[1].toInt(); seen += last }
                     if (l.startsWith(";LAYER_CHANGE")) begun = true
                     if (l.startsWith(";TYPE:")) kind = l.substring(6).trim()
@@ -257,6 +259,9 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     /** What is painted on the model on the bench for its supports. The others on the plate have theirs with them. */
     val marks = MutableStateFlow<Marks?>(null)
     fun mark(now: Marks?) { val m = now?.takeIf { !it.none }; if (m !== marks.value) { cancel(); marks.value = m } }
+    /** The shapes that were put over the model on the bench, see [Mod]. */
+    val mods = MutableStateFlow<List<Mod>>(emptyList())
+    fun mold(now: List<Mod>) { if (now != mods.value) { cancel(); mods.value = now } }
     /** Colors as they are being painted on [on], with how they are to be printed. The model gets them once the page for it is closed: that takes a moment. */
     class Wet(val on: Model, val dye: Dye, val colours: Colouring)
     val wet = MutableStateFlow<Wet?>(null)
@@ -280,6 +285,31 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
             remember()
         }
     }
+    /** The calibration print that is on the bench in place of the person's own models, which are [parked] until it is over. */
+    val trial = MutableStateFlow<Tryout?>(null)
+    private class Parked(val items: List<Item>, val seat: Int, val x: Double, val y: Double, val supports: Supports, val inside: Inside, val tower: TowerWish, val colouring: Colouring, val byPart: Boolean)
+    private var parked: Parked? = null
+    /** Puts a calibration print on the bench, or with null everything back as it was. */
+    fun tryOut(t: Tryout?) {
+        if (t == trial.value || opening.value || shaping.value || state.value is SliceState.Working) return
+        if (trial.value == null) { val all = items(); if (all == null && model.value != null) return; remember()
+            parked = all?.let { Parked(it, seat.value, pose.value.x, pose.value.y, supports.value, inside.value, tower.value, colouring.value, byPart.value) } }
+        cancel(); before.value = emptyList(); wet.value = null; trouble.value = null; trial.value = t
+        if (t != null) {
+            val m = t.model(); val p = Pose(); here = null; turning?.cancel(); rest.value = emptyList(); seat.value = 0; again.value = false; turned.value = Turned.of(m.mesh, p.turn); model.value = m; marks.value = null; mods.value = emptyList(); pose.value = p
+            byPart.value = false; colouring.value = Colouring(); set(Setup()); inside.value = Inside(); return
+        }
+        val p = parked; parked = null
+        if (p == null) return clear()
+        seats(p.items, p.seat, p.x, p.y); supports.value = p.supports; inside.value = p.inside; tower.value = p.tower; colouring.value = p.colouring; byPart.value = p.byPart
+    }
+    /** The calibration prints that wait for an answer, the newest first. */
+    val tested = MutableStateFlow(runCatching { JSONArray(prefs.getString("tested", "[]").orEmpty()).objects().mapNotNull(Tested::from) }.getOrDefault(emptyList()))
+    fun tested(t: Tested) = tests((listOf(t) + tested.value.filter { it.printer != t.printer || it.filament != t.filament || it.tryout.trial != t.tryout.trial || it.tryout.nozzle != t.tryout.nozzle }).take(12))
+    fun answered(t: Tested) = tests(tested.value - t)
+    /** What still waits for [filament] goes into the copy that was just made of it, [copy], too. */
+    fun tuned(printer: String, filament: String, copy: String) { if (copy != filament) tests(tested.value.map { if (it.printer == printer && it.filament == filament) Tested(it.at, printer, copy, it.nozzle, it.tryout, it.was) else it }) }
+    private fun tests(l: List<Tested>) { tested.value = l; prefs.edit().putString("tested", JSONArray(l.map(Tested::toJson)).toString()).apply() }
     /** Whether to use supports is chosen for each model. The kind, once chosen, stays. */
     val supports = MutableStateFlow(kinds())
     /** The tower beside a model printed with several nozzles. Its kind, once chosen, stays; the rest is for each model. */
@@ -306,7 +336,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     /** Everything on the plate in order, or null while the one on the bench is still being measured. */
     fun items(): List<Item>? {
         val m = model.value ?: return null; val p = pose.value; val t = turned.value?.takeIf { it.turn === p.turn } ?: return null
-        return rest.value.toMutableList().apply { add(seat.value.coerceIn(0, size), Item(m, here, t, p.copy(x = 0.0, y = 0.0), marks.value)) }
+        return rest.value.toMutableList().apply { add(seat.value.coerceIn(0, size), Item(m, here, t, p.copy(x = 0.0, y = 0.0), marks.value, mods.value)) }
     }
     /** The plate before each move, [arrange], [reshape], [divide] or removal, the latest last. Any other change to it ends this. */
     private class Was(val items: List<Item>, val seat: Int, val x: Double, val y: Double, val towerX: Double?, val towerY: Double?, val colouring: Colouring)
@@ -322,12 +352,12 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
         val now = items() ?: return; before.value = before.value.dropLast(1)
         if (w.items.size == now.size && w.items.indices.all { w.items[it].model === now[it].model }) return lay(w.items.map { it.turned }, w.items.map { it.pose }, w.x, w.y, w.towerX, w.towerY)
         // What was painted since stays.
-        remember(); seats(w.items.map { x -> now.find { it.model.like(x.model) }?.let { x.copy(marks = it.marks) } ?: x }, w.seat, w.x, w.y); tower.value = tower.value.copy(x = w.towerX, y = w.towerY); colouring.value = w.colouring
+        remember(); seats(w.items.map { x -> now.find { it.model.like(x.model) }?.let { x.copy(marks = it.marks, mods = it.mods) } ?: x }, w.seat, w.x, w.y); tower.value = tower.value.copy(x = w.towerX, y = w.towerY); colouring.value = w.colouring
     }
     /** Fills the plate anew. */
     private fun seats(all: List<Item>, at: Int, x: Double, y: Double) {
         cancel(); val now = all[at]; rest.value = all.filterIndexed { i, _ -> i != at }; seat.value = at; here = now.kept?.let { k -> recent.value.find { it.id == k.id } ?: k }; turning?.cancel()
-        turned.value = now.turned; model.value = now.model; marks.value = now.marks; pose.value = now.pose.copy(x = x, y = y); again.value = false
+        turned.value = now.turned; model.value = now.model; marks.value = now.marks; mods.value = now.mods; pose.value = now.pose.copy(x = x, y = y); again.value = false
     }
     /** True while a model is being cut or laid flat, which takes a moment. */
     val shaping = MutableStateFlow(false)
@@ -351,7 +381,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
                     val new = withContext(Dispatchers.Default) {
                         val (a, b) = Cutter.cut(was.model.mesh, was.marks, was.turned, at.axis, at.at * 100 / was.pose.percent, low, high, pins, was.pose.percent); val both = a != null && b != null
                         val name = was.model.name.substringBeforeLast('.'); val end = was.model.name.substringAfterLast('.', "stl")
-                        val halves = listOfNotNull(a, b).mapIndexed { i, m -> Item(Model(if (both) "$name part ${i + 1}.$end" else "$name cut.$end", m), null, Turned.of(m, was.pose.turn), was.pose.copy(by = was.pose.by.takeIf { i == 0 }), m.painted) }
+                        val halves = listOfNotNull(a, b).mapIndexed { i, m -> Item(Model(if (both) "$name part ${i + 1}.$end" else "$name cut.$end", m), null, Turned.of(m, was.pose.turn), was.pose.copy(by = was.pose.by.takeIf { i == 0 }), m.painted, was.mods) }
                         val rod = pins?.takeIf { it.loose && both && it.at.isNotEmpty() }?.let { p -> val m = p.one(); Item(Model("$name pin.stl", m), null, Turned.of(m, Turn()), Pose(copies = (p.at.size * was.pose.copies).coerceAtMost(99))) }
                         halves + listOfNotNull(rod)
                     }
@@ -375,7 +405,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     }
     /** Takes the last model off, so the bed is empty. It is still under the recent ones. */
     private fun clear() {
-        remember(); cancel(); turning?.cancel(); here = null; before.value = emptyList(); model.value = null; wet.value = null; turned.value = null; marks.value = null; seat.value = 0; pose.value = Pose(); again.value = false; trouble.value = null
+        remember(); cancel(); turning?.cancel(); here = null; before.value = emptyList(); model.value = null; wet.value = null; turned.value = null; marks.value = null; mods.value = emptyList(); seat.value = 0; pose.value = Pose(); again.value = false; trouble.value = null
         byPart.value = false; colouring.value = Colouring(); set(Setup()); inside.value = Inside()
     }
     private fun lay(t: List<Turned>, p: List<Pose>, x: Double, y: Double, towerX: Double?, towerY: Double?) {
@@ -389,7 +419,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     /** Puts another model of the plate on the bench, to change it. What is printed stays the same. */
     fun turnTo(n: Int) {
         val all = items() ?: return; if (n == seat.value || n !in all.indices || opening.value) return
-        remember(); val i = all[n]; here = i.kept?.let { k -> recent.value.find { it.id == k.id } ?: k }; turned.value = i.turned; model.value = i.model; marks.value = i.marks
+        remember(); val i = all[n]; here = i.kept?.let { k -> recent.value.find { it.id == k.id } ?: k }; turned.value = i.turned; model.value = i.model; marks.value = i.marks; mods.value = i.mods
         pose.value = pose.value.let { i.pose.copy(x = it.x, y = it.y) }; seat.value = n; rest.value = all.filterIndexed { j, _ -> j != n }; again.value = false
     }
     fun takeOff(n: Int) {
@@ -417,13 +447,13 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
 
     init {
         scope.launch { recent.value = withContext(Dispatchers.IO) { shelf.all() } }
-        scope.launch { combine(listOf(pose, supports, inside, colouring, tower, marks, model, wet)) { }.collectLatest { delay(700); remember() } }
+        scope.launch { combine(listOf(pose, supports, inside, colouring, tower, marks, model, wet, mods)) { }.collectLatest { delay(700); remember() } }
     }
     /** Writes down how the model on the bench is set up, for the next time it is opened. */
     private fun remember() {
         val k = here ?: return; val dye = wet.value?.takeIf { model.value?.like(it.on) == true }?.dye ?: model.value?.dye; val s = Setup(if (rest.value.isEmpty()) pose.value else pose.value.copy(x = 0.0, y = 0.0, by = null), supports.value.on, inside.value, if (rest.value.isEmpty()) colouring.value.one else k.setup?.optBoolean("one") == true,
             supports.value.base, supports.value.face, tower.value.copy(kind = null).let { if (rest.value.isEmpty()) it else it.copy(x = null, y = null) }, supports.value.only, supports.value.bore, marks.value.let { now -> val file = model.value?.mesh?.painted; if (now === file) null else now?.kept ?: Setup.CLEARED },
-            dye?.marks?.let { if (it.none) Setup.CLEARED else it.kept }, dye?.inks.orEmpty()); val o = if (s.plain) null else s.toJson(); if (o?.toString() == k.setup?.toString()) return
+            dye?.marks?.let { if (it.none) Setup.CLEARED else it.kept }, dye?.inks.orEmpty(), mods.value.let { now -> if (now == model.value?.mesh?.mods.orEmpty()) null else JSONArray(now.map(Mod::toJson)).toString() }); val o = if (s.plain) null else s.toJson(); if (o?.toString() == k.setup?.toString()) return
         here = k.copy(setup = o); scope.launch { recent.value = withContext(Dispatchers.IO) { shelf.set(k.id, o); shelf.all() } }
     }
     /** [with] puts it beside what is there. */
@@ -503,7 +533,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
                             if (room <= 0) { heavy = true; left += b to i; continue }
                             try {
                                 val o = all.getOrNull(i) ?: throw NoModel("This model can't be found in its file any more."); val m = Model(o.name, o.read())
-                                if (m.mesh.triangles > room) { heavy = true; left += b to i } else { room -= m.mesh.triangles; val p = Pose(); got += (b to i) to Item(m, null, Turned.of(m.mesh, p.turn), p) }
+                                if (m.mesh.triangles > room) { heavy = true; left += b to i } else { room -= m.mesh.triangles; val p = Pose(); got += (b to i) to Item(m, null, Turned.of(m.mesh, p.turn), p, m.mesh.painted, m.mesh.mods) }
                             } catch (e: NoModel) { bad = e.message; left += b to i } catch (e: Mesh.TooDetailed) { heavy = true; left += b to i } catch (e: OutOfMemoryError) { heavy = true; room = 0; left += b to i }
                         }
                     }
@@ -522,7 +552,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
                 if (placed.isNotEmpty()) {
                     remember(); cancel(); this@Slicer.before.value = emptyList()
                     val all = there + placed; val at = there.size; val now = all[at]
-                    rest.value = all.filterIndexed { i, _ -> i != at }; seat.value = at; here = now.kept; turned.value = now.turned; model.value = now.model; marks.value = now.marks
+                    rest.value = all.filterIndexed { i, _ -> i != at }; seat.value = at; here = now.kept; turned.value = now.turned; model.value = now.model; marks.value = now.marks; mods.value = now.mods
                     pose.value = if (there.isEmpty()) now.pose else now.pose.copy(x = was.x, y = was.y); again.value = false
                     if (there.isEmpty()) { byPart.value = false; set(Setup()); inside.value = Inside() }
                     if (there.size < 2) colouring.value = Colouring(one = all.size > 1 && !byPart.value)
@@ -558,15 +588,15 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     /** [after] runs once the model is on the bench. */
     private fun work(with: Boolean, after: () -> Unit = {}, f: () -> Pair<Model, Kept?>?) {
         if (opening.value) return
-        opening.value = true; trouble.value = null; beside = with
+        tryOut(null); opening.value = true; trouble.value = null; beside = with
         scope.launch {
             trouble.value = saying {
-                withContext(Dispatchers.IO) { f()?.let { (file, k) -> val s = k?.setup?.let(Setup::from); val m = s?.dyed(file.mesh.triangles)?.let(file::painted) ?: file; Triple(m, k, s?.marks.let { if (it == null) m.mesh.painted else if (it == Setup.CLEARED) null else Marks.of(it, m.mesh.triangles) }) } }?.let { (m, k, painted) ->
+                withContext(Dispatchers.IO) { f()?.let { (file, k) -> val s = k?.setup?.let(Setup::from); val m = s?.dyed(file.mesh.triangles)?.let(file::painted) ?: file; Triple(m, k, s?.marks.let { if (it == null) m.mesh.painted else if (it == Setup.CLEARED) null else Marks.of(it, m.mesh.triangles) } to (s?.mods?.let { runCatching { Mod.from(JSONArray(it), file.mesh.mods) }.getOrNull() } ?: file.mesh.mods)) } }?.let { (m, k, over) -> val (painted, shapes) = over
                     // What is still being painted belongs to the model that was there.
                     if (with) dried()
                     val before = if (with) items() else emptyList(); if (before == null && model.value != null) throw NoModel("The model before this one was still being measured. Try again.")
                     remember(); this@Slicer.before.value = emptyList(); val was = k?.setup?.let(Setup::from) ?: Setup(); val more = !before.isNullOrEmpty(); val there = pose.value
-                    cancel(); wet.value = null; rest.value = before.orEmpty(); seat.value = rest.value.size; here = k; turned.value = null; model.value = m; marks.value = painted; pose.value = if (more) was.pose.copy(x = there.x, y = there.y, by = null) else was.pose; again.value = if (more) was.pose.copy(by = null) != Pose(turn = was.pose.turn) || !was.pose.turn.none || was.marks != null || was.dye != null else !was.plain
+                    cancel(); wet.value = null; rest.value = before.orEmpty(); seat.value = rest.value.size; here = k; turned.value = null; model.value = m; marks.value = painted; mods.value = shapes; pose.value = if (more) was.pose.copy(x = there.x, y = there.y, by = null) else was.pose; again.value = if (more) was.pose.copy(by = null) != Pose(turn = was.pose.turn) || !was.pose.turn.none || was.marks != null || was.dye != null || was.mods != null else !was.plain
                     // On a plate, supports and print settings are for all of it and stay.
                     if (more && rest.value.size == 1) colouring.value = Colouring(one = !byPart.value)
                     if (!more) { byPart.value = false; colouring.value = Colouring(one = was.one); set(was); inside.value = was.inside }
@@ -593,7 +623,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     }
     fun fill(now: Inside) { if (now != inside.value) { cancel(); inside.value = now } }
     /** Which nozzles were high flow for the slice there is now. */
-    var fitted: List<Boolean>? = null
+    var fitted: Any? = null
 
     fun useNozzle(n: Int?) { if (n != nozzle.value) { cancel(); nozzle.value = n } }
     fun colour(now: Colouring) { if (now != colouring.value) { cancel(); colouring.value = now } }
@@ -605,19 +635,19 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
 
     /** [tints] are the colors of the spools by nozzle, where known, for the picture in the file. [with] says how to print the model's colors; null prints it in one. */
     fun slice(from: JSONObject, preset: String = "", tints: List<Int?> = emptyList(), with: Colouring? = null, plate: Plate? = null) {
-        val colours = with?.takeIf { !it.one }?.nozzles; val all = items() ?: return; val painted = all.map { it.marks }
+        val colours = with?.takeIf { !it.one }?.nozzles; val all = items() ?: return; val painted = all.map { it.marks }; val shapes = all.map { it.mods }
         if (if (plate == null) all.size > 1 else !same(plate.items, all)) return // an older layout
         if (plate != null && (plate.apart != null) != byPart.value) return
         val m = plate?.model ?: model.value ?: return; val p = pose.value.let { if (plate == null) it else Pose(x = it.x, y = it.y) }; val t = plate?.turned ?: turned.value ?: return
         if (state.value is SliceState.Working) return
         // One after another there is no tower, so nothing else may change nozzles.
-        val profile = inside.value.into(supports.value.on(painted).let { if (plate?.apart == null) it else it.copy(base = null, face = null) }.into(from)); val wish = tower.value; supported = profile.optString("enable_support") == "1"; val picked = nozzle.value ?: 0
+        val test = trial.value; val profile = test?.into(from) ?: inside.value.into(supports.value.on(painted, shapes.flatten()).let { if (plate?.apart == null) it else it.copy(base = null, face = null) }.into(from)); val wish = tower.value; supported = test != null || profile.optString("enable_support") == "1"; val picked = nozzle.value ?: 0
         cancel(); sliced.value = with; state.value = SliceState.Working(0, "Getting the model ready")
         job = scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
                     dir.deleteRecursively(); dir.mkdirs()
-                    cut = prepare(dir, m, t, p, profile, preset, tints, colours, picked, plate, wish, with?.mixes.orEmpty(), painted)
+                    cut = prepare(dir, m, t, p, profile, preset, tints, colours, picked, plate, wish, with?.mixes.orEmpty(), painted, shapes)
                 }
             }.onSuccess { state.value = SliceState.Working(0, "Starting the slicer"); start() }
                 .onFailure {
@@ -672,8 +702,8 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
         private const val PLAIN = 0xF2C14E
         fun same(a: List<Item>, b: List<Item>) = a.size == b.size && a.zip(b).all { (x, y) -> x.model === y.model && x.turned === y.turned && x.pose == y.pose }
 
-        /** Puts everything [SliceService] needs into [dir]. [profile] is changed where the job needs it. [colours] is the nozzle for each filament of the model, or null for [picked] alone. [mixes] go before both, by the same numbers. [marks] are what is painted for supports on each model. */
-        fun prepare(dir: File, m: Model, t: Turned, p: Pose, profile: JSONObject, preset: String, tints: List<Int?>, colours: Map<Int, Int>?, picked: Int, plate: Plate? = null, wish: TowerWish = TowerWish(), mixes: Map<Int, Mix> = emptyMap(), marks: List<Marks?> = emptyList()): Cut {
+        /** Puts everything [SliceService] needs into [dir]. [profile] is changed where the job needs it. [colours] is the nozzle for each filament of the model, or null for [picked] alone. [mixes] go before both, by the same numbers. [marks] are what is painted for supports on each model, and [mods] the shapes put over it. */
+        fun prepare(dir: File, m: Model, t: Turned, p: Pose, profile: JSONObject, preset: String, tints: List<Int?>, colours: Map<Int, Int>?, picked: Int, plate: Plate? = null, wish: TowerWish = TowerWish(), mixes: Map<Int, Mix> = emptyMap(), marks: List<Marks?> = emptyList(), mods: List<List<Mod>> = emptyList()): Cut {
             if (plate != null) { profile.put("print_sequence", if (plate.apart != null) "by object" else "by layer"); if (plate.apart != null && Apart.of(profile) != plate.apart) throw PresetTrouble("The settings changed meanwhile. Try again.") }
             Rough.ready(profile); val f = SliceProfile(profile.toString()); f.trouble?.let { throw PresetTrouble(it) }
             val near = Layout.near(profile); val at = plate?.placed(p, f.bed) ?: Placed.of(t, p, f.bed, near); at.trouble?.let { throw PresetTrouble(it) }
@@ -681,7 +711,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
             // A mix is a filament of its own that follows the real ones. One after another there is no tower, which it needs.
             val count = f.nozzleCount; val asked = mixes.takeIf { count > 1 && plate?.apart == null }.orEmpty().filter { (n, x) -> (n == Mix.WHOLE) == (colours == null) && x.fits(count) }; val mixed = asked.values.distinct()
             val tool = asked[Mix.WHOLE]?.let { count + mixed.indexOf(it) } ?: if (count > 1) picked.coerceIn(0, count - 1) else 0; val make = m.mesh.make
-            val plan = make?.filaments?.associateWith { n -> asked[n]?.let { count + mixed.indexOf(it) } ?: colours?.get(n)?.coerceIn(0, count - 1) ?: tool }.orEmpty(); val own = plan.values.toSet().ifEmpty { setOf(tool) }.flatMap { if (it < count) setOf(it) else mixed[it - count].nozzles }.toSet(); val tools = own + Supports.named(profile); Supports.close(profile, own)
+            val plan = make?.filaments?.associateWith { n -> asked[n]?.let { count + mixed.indexOf(it) } ?: colours?.get(n)?.coerceIn(0, count - 1) ?: tool }.orEmpty(); val own = plan.values.toSet().ifEmpty { setOf(tool) }.flatMap { if (it < count) setOf(it) else mixed[it - count].nozzles }.toSet(); val shapes = mods.map { l -> l.mapNotNull { it.piece(profile, if (plate?.apart == null) count else 1) } }; val inked = shapes.flatten().mapNotNull { it.tool }.toSet(); val tools = own + inked + Supports.named(profile); Supports.close(profile, own + inked)
             val kinds = profile.optJSONArray("filament_type").strings(); if (mixed.any { x -> x.nozzles.mapNotNull(kinds::getOrNull).map(FilamentCheck::family).toSet().size > 1 }) throw PresetTrouble(Mix.UNLIKE)
             Mix.into(profile, mixed)
             val copies = plate?.copies(at.spots[0]) ?: Copy.all(m.name, t, p, at)
@@ -690,8 +720,8 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
             tower?.into(profile, f.nozzleCount, f.place(listOf(Spot(tower.x, tower.y))))
             // A plain model in one color, with nothing painted, goes the way it always has.
             val painted = marks.takeIf { l -> profile.optString("enable_support") == "1" && l.any { it?.none == false } }.orEmpty()
-            val parts = make?.takeIf { it.cuts || tools.size > 1 } ?: if ((tools.size > 1 || painted.isNotEmpty()) && plate == null) Make(listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)), emptyList()) else null; val file = if (parts != null || plate != null) "model.3mf" else "model.stl"
-            if (plate != null) plate.write(File(dir, file), plate.items.indices.map { plan[it + 1] ?: tool }, painted) else if (parts != null) parts.write(File(dir, file), t, p.percent, plan.ifEmpty { mapOf(1 to tool) }, painted.firstOrNull()) else m.mesh.write(File(dir, file), t, p.percent)
+            val parts = make?.takeIf { it.cuts || tools.size > 1 } ?: if ((tools.size > 1 || painted.isNotEmpty() || shapes.any { it.isNotEmpty() }) && plate == null) Make(listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)), emptyList()) else null; val file = if (parts != null || plate != null) "model.3mf" else "model.stl"
+            if (plate != null) plate.write(File(dir, file), plate.items.indices.map { plan[it + 1] ?: tool }, painted, shapes) else if (parts != null) parts.write(File(dir, file), t, p.percent, plan.ifEmpty { mapOf(1 to tool) }, painted.firstOrNull(), shapes.firstOrNull().orEmpty()) else m.mesh.write(File(dir, file), t, p.percent)
             // A print without its picture is still a good print.
             try {
                 val drawn = make?.drawn?.takeIf { plan.values.toSet().size > 1 }; fun ink(n: Int) = if (n < count) tints.getOrNull(n) else mixed[n - count].colour { tints.getOrNull(it) ?: PLAIN }

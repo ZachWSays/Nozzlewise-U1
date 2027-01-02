@@ -54,6 +54,8 @@ class Repo(@Suppress("UNUSED_PARAMETER") ctx: Context) {
     fun feed(id: String, n: Int, load: Boolean) { val at = id to n; if (feeding.value.isNotEmpty()) return; feeding.update { it + at }; feedTrouble.update { it - at }
         scope.launch { val why = try { client.feed(n, load) } finally { feeding.update { it - at }; read() }; messages.tryEmit(why ?: if (load) "Nozzle ${n + 1} is loaded" else "Pull the filament out now") } }
     suspend fun setFlow(id: String, n: Int, high: Boolean): String? { client.setFlow(n, high); state(id)?.printer?.let { p -> edit(p.copy(highFlow = if (high) p.highFlow + n else p.highFlow - n)) }; read(); return null }
+    suspend fun habits(@Suppress("UNUSED_PARAMETER") id: String, @Suppress("UNUSED_PARAMETER") n: Int): Habits? { delay(300); return Habits(5.0, 0.02) }
+    suspend fun setSize(id: String, n: Int, size: Double): String? { val why = client.setSize(n, size); read(); return why }
     fun setHardened(id: String, n: Int, on: Boolean) { state(id)?.printer?.let { edit(it.harden(n, on)) } }
 
     fun startPrint(id: String, file: String, anyway: Boolean, known: Meta? = null, nozzles: Set<Int>? = null, prelude: Prelude? = null, tune: Set<Int>? = null, route: Route? = null) = scope.launch {

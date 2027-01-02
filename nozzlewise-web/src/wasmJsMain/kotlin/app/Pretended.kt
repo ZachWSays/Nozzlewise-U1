@@ -77,12 +77,21 @@ class Pretended(private val puts: List<Make.Put>, private val at: List<Spot>, pr
         /** The first layer whose middle is at or above this. */
         private fun layerAbove(z: Float): Int = if (z <= first / 2) 0 else ceil((z - first) / high + 0.5 - 1e-6).toInt().coerceAtLeast(1)
 
-        private val parts: List<Part> = u.pieces.filter { it.role != Role.Zone }.map { q ->
-            val solid = Piece(Role.Solid, q.filament, q.xyz, q.corners, q.paint, q.at); val m = Make(listOf(solid), emptyList()); val d = Drawn.of(m); val all = d.tone.size; val t = u.turned
+        private fun of(q: Piece): Part {
+            val solid = Piece(Role.Solid, max(1, q.filament), q.xyz, q.corners, q.paint, q.at); val m = Make(listOf(solid), emptyList()); val d = Drawn.of(m); val all = d.tone.size; val t = u.turned
             val v = FloatArray(all * 9); for (i in 0 until all * 3) { val a = d.xyz.get(3 * i).toDouble(); val b = d.xyz.get(3 * i + 1).toDouble(); val c = d.xyz.get(3 * i + 2).toDouble()
                 v[3 * i] = ((t.turn.x(a, b, c) - t.low[0]) * u.scale + room).toFloat(); v[3 * i + 1] = ((t.turn.y(a, b, c) - t.low[1]) * u.scale + room).toFloat(); v[3 * i + 2] = ((t.turn.z(a, b, c) - t.low[2]) * u.scale).toFloat() }
-            val to = IntArray(m.filaments.size) { u.tool(m.filaments[it]) }; Part(v, IntArray(all) { to[d.tone[it].toInt()] }, u.tool(q.filament), q.role == Role.Cut)
+            val to = IntArray(m.filaments.size) { u.tool(m.filaments[it]) }; return Part(v, IntArray(all) { to[d.tone[it].toInt()] }, u.tool(max(1, q.filament)), q.role == Role.Cut)
         }
+        private val parts: List<Part> = u.pieces.filter { it.role == Role.Solid || it.role == Role.Cut }.map(::of)
+        /** A shape with settings of its own for what is inside it. */
+        private inner class Zone(val part: Part, q: Piece) { val tool = q.tool ?: if (q.filament > 0) u.tool(q.filament) else null; val loops = q.set["wall_loops"]?.toIntOrNull()?.coerceIn(0, 20) ?: this@Pretended.loops; val dense = q.set["sparse_infill_density"]?.trimEnd('%')?.toDoubleOrNull()?.div(100) ?: this@Pretended.dense }
+        private val zones = if (vase) emptyList() else u.pieces.filter { it.role == Role.Zone }.map { Zone(of(it), it) }
+        /** Where supports are wanted (true) and where they aren't. */
+        private val limits = if (held) u.pieces.filter { it.role == Role.Hold || it.role == Role.Block }.map { of(it) to (it.role == Role.Hold) } else emptyList(); private val limit = HashMap<Int, ByteArray>()
+        /** Which zone each point of the grid is in on this layer, from 1. */
+        private val spot = ByteArray(w * h); private val most = maxOf(loops, zones.maxOfOrNull { it.loops } ?: 0)
+        private fun zone(i: Int) = spot[i].toInt().let { if (it == 0) null else zones[it - 1] }; private fun loops(i: Int) = zone(i)?.loops ?: loops
 
         private var ax = FloatArray(1024); private var ay = FloatArray(1024); private var bx = FloatArray(1024); private var by = FloatArray(1024); private var of = IntArray(1024); private var cuts = 0; private var segs = 0
         private fun section(q: Part, l: Int) {
@@ -110,7 +119,7 @@ class Pretended(private val puts: List<Make.Put>, private val at: List<Spot>, pr
             for (r in 0 until h) { var wind = 0; val a = turnsAt[r]; val b = turnsBy[r]; for (k in 0 until turnsN[r] - 1) { wind += b[k]; if (wind == 0) continue; val x0 = ceil(a[k] / step).toInt().coerceAtLeast(0); val x1 = min(w - 1, floor(a[k + 1] / step).toInt()); for (c in x0..x1) into[r * w + c] = value } }
         }
 
-        private val reach = (loops * wide + wide).toFloat()
+        private val reach = (most * wide + wide).toFloat()
         private var far = FloatArray(w * h); private val near = IntArray(w * h)
         /** How far each point of the grid is from the outline, below zero outside it. Only near it; elsewhere it is [r]. */
         private fun measure(inside: ByteArray, r: Float) {
@@ -173,8 +182,8 @@ class Pretended(private val puts: List<Make.Put>, private val at: List<Spot>, pr
             val t = tan(steep * PI / 180); val many = ceil(3 * step * t / high).toInt().coerceIn(1, 12); val out = Array(n) { ByteArray(w * h) }; val now = ByteArray(w * h); val gap = ceil(0.5 / step).toInt(); var any = false; val waiting = ArrayDeque<ByteArray?>()
             for (l in n - 1 downTo 0) {
                 breathe(); if (l % 8 == 0) tell(0.25 + 0.15 * (n - l) / n, "Working out the supports")
-                val needs = if (l == 0) null else { val a = inside[l]; val b = inside[l - 1]; val k = min(many, l); val safe = if (asked) null else grown(inside[l - k], max(1, (k * high / t / step).roundToInt())); val wish = wishes[l]; var some = false; val o = ByteArray(w * h)
-                    for (i in a.indices) if (a[i].toInt() != 0 && b[i].toInt() == 0) { val s = wish?.get(i)?.toInt() ?: 0; if (s == 1 || s == 0 && safe != null && safe[i].toInt() == 0) { o[i] = 1; some = true } }; if (some) grown(o, 1) else null }
+                val needs = if (l == 0) null else { val a = inside[l]; val b = inside[l - 1]; val k = min(many, l); val safe = if (asked) null else grown(inside[l - k], max(1, (k * high / t / step).roundToInt())); val wish = wishes[l]; val bound = limit[l]; var some = false; val o = ByteArray(w * h)
+                    for (i in a.indices) if (a[i].toInt() != 0 && b[i].toInt() == 0) { val s = (wish?.get(i)?.toInt() ?: 0).let { s -> if (s == 0 && bound != null) bound[i].toInt() else s }; if (s == 1 || s == 0 && safe != null && safe[i].toInt() == 0) { o[i] = 1; some = true } }; if (some) grown(o, 1) else null }
                 waiting.addLast(needs); if (waiting.size <= apart + 1) continue
                 waiting.removeFirst()?.let { for (i in now.indices) if (it[i].toInt() != 0) now[i] = 1 }; if (waiting.size > apart + 1) continue
                 stand(l, now, out, gap).let { any = any || it }
@@ -196,10 +205,10 @@ class Pretended(private val puts: List<Make.Put>, private val at: List<Spot>, pr
                     if (v != was) { if (was != 0 && t - start > 0.5) { val (kind, tool) = say(was); val e = t - q / 2; val p = start; made[l] += Stroke(kind, tool, if (back) floatArrayOf((e * c - o * s).toFloat(), (e * s + o * c).toFloat(), (p * c - o * s).toFloat(), (p * s + o * c).toFloat()) else floatArrayOf((p * c - o * s).toFloat(), (p * s + o * c).toFloat(), (e * c - o * s).toFloat(), (e * s + o * c).toFloat()), 2) }; was = v; start = t - q / 2 }
                     i++ } }
         }
-        private fun walls(l: Int, level: Float, kind: Int, q: Part) = contours(far, level) { p, k ->
+        private fun walls(l: Int, level: Float, kind: Int, q: Part, nth: Int = 0) = contours(far, level) { p, k ->
             // A wall changes filament where what is painted does.
-            fun tone(i: Int): Int { if (!q.many) return q.main; val x = ((p[2 * i] + p[2 * i + 2]) / 2 / step).roundToInt(); val y = ((p[2 * i + 1] + p[2 * i + 3]) / 2 / step).roundToInt(); return near[y.coerceIn(0, h - 1) * w + x.coerceIn(0, w - 1)] }
-            var from = 0; var t = tone(0); for (i in 1 until k) { val now = if (i == k - 1) -1 else tone(i); if (now != t) { val a = p.copyOfRange(2 * from, 2 * i + 2); made[l] += (if (rough && kind == 0 && l > 0) fuzzy(a) else a).let { Stroke(kind, t, it, it.size / 2) }; from = i; t = now } }
+            fun tone(i: Int): Int { if (!q.many && zones.isEmpty()) return q.main; val x = ((p[2 * i] + p[2 * i + 2]) / 2 / step).roundToInt(); val y = ((p[2 * i + 1] + p[2 * i + 3]) / 2 / step).roundToInt(); val j = y.coerceIn(0, h - 1) * w + x.coerceIn(0, w - 1); val z = zone(j); return if ((z?.loops ?: loops) <= nth) -2 else z?.tool ?: if (q.many) near[j] else q.main }
+            var from = 0; var t = tone(0); for (i in 1 until k) { val now = if (i == k - 1) -1 else tone(i); if (now != t) { val a = p.copyOfRange(2 * from, 2 * i + 2); if (t >= 0) made[l] += (if (rough && kind == 0 && l > 0) fuzzy(a) else a).let { Stroke(kind, t, it, it.size / 2) }; from = i; t = now } }
         }
         private val dice = kotlin.random.Random(7)
         private fun fuzzy(a: FloatArray): FloatArray { val o = ArrayList<Float>(); for (i in 0 until a.size / 2 - 1) { val dx = a[2 * i + 2] - a[2 * i]; val dy = a[2 * i + 3] - a[2 * i + 1]; val l = hypot(dx, dy).coerceAtLeast(1e-4f); val k = max(1, (l / 0.8f).toInt()); for (j in 0 until k) { val r = (dice.nextFloat() - 0.5f) * 0.3f; o += a[2 * i] + dx * j / k - dy / l * r; o += a[2 * i + 1] + dy * j / k + dx / l * r } }; o += a[a.size - 2]; o += a[a.size - 1]; return o.toFloatArray() }
@@ -209,31 +218,33 @@ class Pretended(private val puts: List<Make.Put>, private val at: List<Spot>, pr
             for (q in parts) q.begin()
             for (l in 0 until n) { breathe(); if (l % 8 == 0) tell(0.25 * l / n, "Cutting it into layers"); for (q in parts) { q.upTo(l); segs = 0; section(q, l); fill(inside[l], 0, segs, if (q.cut) 0 else 1) }; if (vase) closed(inside[l]) }
             if (inside[0].none { it.toInt() != 0 } && !held) throw NoModel("Almost nothing of this model touches the bed, so the first layer would be empty. Lay it on a flat face, turn it, or turn supports on.")
+            for ((q, hold) in limits) { q.begin(); for (l in 0 until n) { q.upTo(l); segs = 0; section(q, l); if (segs > 0) fill(limit.getOrPut(l) { ByteArray(w * h) }, 0, segs, if (hold) 1 else 2) }; breathe() }
             val props = supports()
             // What is painted on flat tops and bottoms, for the layers just under or over it.
             val caps = HashMap<Int, IntArray>(); for (q in bodies) if (q.many) for (t in 0 until q.count) { val s = tilt(q.xyz, 9 * t); if (abs(s) < 0.35f) continue; over(q.xyz, 9 * t) { k, z -> val a = layer(z.toDouble() - if (s > 0) 1e-3 else 0.0); for (l in if (s > 0) a - lids + 1..a else a until a + floor) if (l in 0 until n) caps.getOrPut(l) { IntArray(w * h) }[k] = q.tone[t] + 1 }; breathe() }
-            for (q in parts) q.begin(); val kinds = ByteArray(w * h); val own = ByteArray(w * h); val field = FloatArray(w * h)
+            for (q in parts) q.begin(); for (o in zones) o.part.begin(); val kinds = ByteArray(w * h); val own = ByteArray(w * h); val field = FloatArray(w * h)
             val flow = 42 * wide / 0.42; val lw = flow / 100
             for (l in 0 until n) {
                 breathe(); if (l % 4 == 0) tell(0.4 + 0.6 * l / n, if (l < n / 2) "Drawing the walls" else "Filling the layers"); val z = mid(l)
                 for (q in cut) q.upTo(l)
+                if (zones.isNotEmpty()) { spot.fill(0); zones.forEachIndexed { i, o -> o.part.upTo(l); segs = 0; section(o.part, l); fill(spot, 0, segs, (i + 1).toByte()) } }
                 for ((b, q) in bodies.withIndex()) {
                     q.upTo(l); segs = 0; own.fill(0); section(q, l); if (segs == 0) continue; fill(own, 0, segs, 1); for (c in cut) { val s = segs; section(c, l); for (i in s until segs) of[i] = q.main; fill(own, s, segs, 0) }
                     if (vase) { closed(own); outline(own) }
                     val outer = l == 0 && brim > 0 && b == bodies.size - 1 && bodies.size == 1; measure(own, if (outer) max(reach, brim.toFloat() + 1) else reach)
                     if (outer) for (k in (brim / lw).toInt() - 1 downTo 0) walls(0, (-(k + 0.5) * lw).toFloat(), 13, q)
-                    for (k in loops - 1 downTo 0) walls(l, ((k + 0.5) * lw).toFloat(), if (k == 0) 0 else 1, q)
+                    for (k in most - 1 downTo 0) walls(l, ((k + 0.5) * lw).toFloat(), if (k == 0) 0 else 1, q, k)
                     // What is inside the walls: nothing, sparse, solid, a top, a bottom or a bridge.
-                    val edge = (loops * lw).toFloat(); var x0 = w; var x1 = -1; var y0 = h; var y1 = -1; var solid = false; var sparse = false; val cap = caps[l]
-                    for (y in 0 until h) for (x in 0 until w) { val i = y * w + x; if (far[i] < edge) { kinds[i] = 0; continue }
+                    var x0 = w; var x1 = -1; var y0 = h; var y1 = -1; var solid = false; var sparse = false; val cap = caps[l]
+                    for (y in 0 until h) for (x in 0 until w) { val i = y * w + x; if (far[i] < (loops(i) * lw).toFloat()) { kinds[i] = 0; continue }
                         var k = 1; if (l == 0 && floor > 0) k = 4 else if (lids > 0 && (l + 1 >= n || inside[l + 1][i].toInt() == 0)) k = 3 else if (floor > 0 && l > 0 && inside[l - 1][i].toInt() == 0) k = 5 else { for (j in 2..lids) if (l + j >= n || inside[l + j][i].toInt() == 0) { k = 2; break }; if (k == 1) for (j in 2..floor) if (l - j < 0 || inside[l - j][i].toInt() == 0) { k = 2; break } }
-                        if (dense >= 0.99 && k == 1) k = 2; if (k == 1) sparse = true else solid = true; kinds[i] = k.toByte(); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+                        if (k == 1 && (zone(i)?.dense ?: dense) >= 0.99) k = 2; if (k == 1) sparse = true else solid = true; kinds[i] = k.toByte(); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
                     if (x1 < 0) continue
                     // Solid floors reach a little under what stands beside them, or a wall there would start on thin air.
                     if (solid && sparse) { for (i in own.indices) own[i] = if (kinds[i] > 1) 1 else 0; val g = grown(own, ceil(1.3 / step).toInt()); for (i in kinds.indices) if (kinds[i].toInt() == 1 && g[i].toInt() != 0) kinds[i] = 2 }
-                    val toned = cap != null && q.many; fun tone(i: Int) = if (toned) cap!![i].let { if (it == 0) q.main else it - 1 } else q.main
+                    val toned = cap != null && q.many; fun tone(i: Int) = zone(i)?.tool ?: if (toned) cap!![i].let { if (it == 0) q.main else it - 1 } else q.main
                     if (solid) hatch(l, if (l % 2 == 0) 45.0 else 135.0, lw, 0.0, x0, y0, x1, y1, { i -> val k = kinds[i].toInt(); if (k < 2) 0 else k + 8 * tone(i) }) { v -> (when (v % 8) { 2 -> 3; 3 -> 4; 4 -> 5; else -> 7 }) to v / 8 }
-                    if (sparse && dense > 0.005) inner(l, z, lw, kinds, field, x0, y0, x1, y1, q.main)
+                    if (sparse) for (o in 0..zones.size) { val much = if (o == 0) dense else zones[o - 1].dense; if (much > 0.005) inner(l, z, lw, kinds, field, x0, y0, x1, y1, if (o == 0) q.main else zones[o - 1].tool ?: q.main, much, o) }
                     if (iron && solid) hatch(l, if (l % 2 == 0) 135.0 else 45.0, 0.3, 0.0, x0, y0, x1, y1, { i -> if (kinds[i].toInt() == 3) 1 + tone(i) else 0 }) { v -> 14 to v - 1 }
                 }
                 props?.get(l)?.let { s -> var x0 = w; var x1 = -1; var y0 = h; var y1 = -1; for (y in 0 until h) for (x in 0 until w) { val v = s[y * w + x]; field[y * w + x] = if (v.toInt() == 0) 0f else 1f; if (v.toInt() != 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y } }
@@ -260,8 +271,8 @@ class Pretended(private val puts: List<Make.Put>, private val at: List<Spot>, pr
                 if (x !in 0 until w || y !in 0 until h || a[y * w + x].toInt() == 0) { ax[k] = ax[i]; ay[k] = ay[i]; bx[k] = bx[i]; by[k] = by[i]; of[k] = of[i]; k++ } }
             segs = k
         }
-        private fun inner(l: Int, z: Double, lw: Double, kinds: ByteArray, field: FloatArray, x0: Int, y0: Int, x1: Int, y1: Int, tool: Int) {
-            val say = { _: Int -> 2 to tool }; val where = { i: Int -> if (kinds[i].toInt() == 1) 1 else 0 }; val gap = lw / dense; fun hatch(turn: Double, many: Int, shift: Double = 0.0) = hatch(l, turn, gap * many, shift, x0, y0, x1, y1, where, say)
+        private fun inner(l: Int, z: Double, lw: Double, kinds: ByteArray, field: FloatArray, x0: Int, y0: Int, x1: Int, y1: Int, tool: Int, dense: Double, zone: Int) {
+            val say = { _: Int -> 2 to tool }; val where = { i: Int -> if (kinds[i].toInt() == 1 && spot[i].toInt() == zone) 1 else 0 }; val gap = lw / dense; fun hatch(turn: Double, many: Int, shift: Double = 0.0) = hatch(l, turn, gap * many, shift, x0, y0, x1, y1, where, say)
             fun field(f: (Double, Double) -> Double) {
                 for (y in y0..y1) for (x in x0..x1) field[y * w + x] = f(x * step.toDouble(), y * step.toDouble()).toFloat()
                 // Without the grid's edge, lines end where the infill does.

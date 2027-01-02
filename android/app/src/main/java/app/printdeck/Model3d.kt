@@ -15,7 +15,7 @@ import kotlin.math.sqrt
 
 /** Triangles, nine numbers each, kept outside the Java heap because a model can be large. [make] is there when it is more than that. */
 /** [painted] is where its file says that supports go, and where not. */
-class Mesh(val xyz: FloatBuffer, val make: Make? = null, val painted: Marks? = null) {
+class Mesh(val xyz: FloatBuffer, val make: Make? = null, val painted: Marks? = null, val mods: List<Mod> = emptyList()) {
     val triangles = xyz.capacity() / 9
 
     companion object {

@@ -173,8 +173,10 @@ type sim struct {
 	skipped        []string
 	mode           int
 	led            map[string][]float64
-	tools          []int   // the U1's extruder_map_table
-	ahead          [3]bool // bed leveling, flow calibration and timelapse for the next print
+	tools          []int      // the U1's extruder_map_table
+	sizes          [4]float64 // of its nozzles; 0 is the usual 0.4
+	flows          [4]string  // standard, unless it says high_flow
+	ahead          [3]bool    // bed leveling, flow calibration and timelapse for the next print
 	used           [4]bool
 	refuse         string
 	sent           []map[string]any // uploaded files
@@ -213,6 +215,23 @@ func (s *sim) set(v string) {
 	if v == "standby" {
 		s.file = ""
 	}
+}
+
+func (s *sim) size(n int) float64 {
+	if s.sizes[n] > 0 {
+		return s.sizes[n]
+	}
+	return 0.4
+}
+
+func (s *sim) flow(n int) string {
+	if !s.u1 {
+		return ""
+	}
+	if s.flows[n] != "" {
+		return s.flows[n]
+	}
+	return "standard"
 }
 
 func (s *sim) progress() float64 {
@@ -330,9 +349,9 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		st := m{"webhooks": m{"state": s.kl(), "state_message": "MCU 'mcu' shutdown: Timer too close\nThis often indicates the host computer is overloaded."},
 			"print_stats":    m{"state": s.state, "filename": s.file, "print_duration": pr * 5400, "total_duration": pr*5400 + 300, "filament_used": pr * 9000, "message": "", "info": m{"total_layer": nil, "current_layer": nil}},
 			"virtual_sdcard": m{"progress": pr, "file_position": 1000 + pr*8000000},
-			"toolhead":       m{"homed_axes": map[bool]string{true: "xyz", false: ""}[s.file != ""], "extruder": "extruder", "position": []float64{20, 30, z, 0}, "axis_minimum": s.reach(0), "axis_maximum": s.reach(1)},
+			"toolhead":       m{"homed_axes": map[bool]string{true: "xyz", false: ""}[s.file != ""], "extruder": "extruder", "position": []float64{20, 30, z, 0}, "axis_minimum": s.reach(0), "axis_maximum": s.reach(1), "square_corner_velocity": 5},
 			"gcode_move":     m{"speed_factor": s.speed, "extrude_factor": 1, "gcode_position": []float64{20 + float64(s.n%50), 30, z, 0}, "homing_origin": []float64{0, 0, 0, 0}},
-			"heater_bed":     m{"temperature": near(bed), "target": bed}, "extruder": m{"temperature": near(s.target), "target": s.target, "nozzle_diameter": 0.4}, "fan": m{"speed": 0.6},
+			"heater_bed":     m{"temperature": near(bed), "target": bed}, "extruder": m{"temperature": near(s.target), "target": s.target, "pressure_advance": 0.02, "nozzle_diameter": s.size(0), "nozzle_volume_type": s.flow(0)}, "fan": m{"speed": 0.6},
 			"exclude_object":                s.parts(),
 			"filament_switch_sensor runout": m{"enabled": true, "filament_detected": true}}
 		if s.play != nil {
@@ -366,11 +385,11 @@ func (s *sim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			st["pca9533 led_strip"] = m{"color_data": [][]float64{s.led["led_strip"]}}
 			st["neopixel chamber_ring"] = m{"color_data": [][]float64{s.led["chamber_ring"]}}
-			st["configfile"] = m{"settings": m{"neopixel chamber_ring": m{"color_order": []string{"GRB"}}}}
+			st["configfile"] = m{"settings": m{"neopixel chamber_ring": m{"color_order": []string{"GRB"}}, "input_shaper": m{"shaper_type_x": "mzv", "shaper_freq_x": 48.2, "shaper_type_y": "ei", "shaper_freq_y": 39}}}
 		}
 		if s.u1 {
 			for i, t := range []float64{0, 0, 0} {
-				st[fmt.Sprintf("extruder%d", i+1)] = m{"temperature": near(t) + float64(i)*3, "target": t, "nozzle_diameter": 0.4}
+				st[fmt.Sprintf("extruder%d", i+1)] = m{"temperature": near(t) + float64(i)*3, "target": t, "nozzle_diameter": s.size(i + 1), "nozzle_volume_type": s.flow(i + 1)}
 			}
 			s.calibrating(st)
 		}
@@ -504,6 +523,24 @@ func (s *sim) command(b []byte) {
 				if _, v, ok := strings.Cut(l, k); ok {
 					s.ahead[i] = strings.HasPrefix(v, "1")
 				}
+			}
+		}
+		if strings.HasPrefix(l, "SET_NOZZLE_PROPERTIES EXTRUDER=extruder") && s.u1 {
+			at, mm := 0, 0.0
+			for _, f := range strings.Fields(l)[1:] {
+				k, x, _ := strings.Cut(f, "=")
+				if k == "EXTRUDER" {
+					fmt.Sscan(strings.TrimPrefix(x, "extruder"), &at)
+				}
+				if k == "DIAMETER" {
+					fmt.Sscan(x, &mm)
+				}
+				if k == "VOLUME_TYPE" && at < 4 {
+					s.flows[at] = x
+				}
+			}
+			if at < 4 && mm > 0 {
+				s.sizes[at] = mm
 			}
 		}
 		from, to := 0, 0

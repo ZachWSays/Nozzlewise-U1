@@ -16,11 +16,12 @@ import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-/** What a shape in a model is for, with the word Bambu Studio and Orca have for it. A zone isn't printed itself: what is inside it gets its color. */
-enum class Role(val word: String) { Solid("normal_part"), Cut("negative_part"), Zone("modifier_part") }
+/** What a shape in a model is for, with the word Bambu Studio and Orca have for it. Only solid ones are printed: a zone gives what is inside it another color or other settings, and the last two keep supports away or have them put there. */
+enum class Role(val word: String) { Solid("normal_part"), Cut("negative_part"), Zone("modifier_part"), Block("support_blocker"), Hold("support_enforcer") }
 
-/** One shape as its file has it, placed by [at]: three rows of a turn, then the shift. [filament] counts from 1, as files do. [paint] is for each triangle, see [Paint]. */
-class Piece(val role: Role, val filament: Int, val xyz: FloatArray, val corners: IntArray, val paint: Array<String?>?, val at: DoubleArray) {
+/** One shape as its file has it, placed by [at]: three rows of a turn, then the shift. [filament] counts from 1, as files do. [paint] is for each triangle, see [Paint].
+ * With a [filament] of 0 it prints in whatever the model does there, or with nozzle [tool], from 0. [set] are settings of its own, in Orca's words. */
+class Piece(val role: Role, val filament: Int, val xyz: FloatArray, val corners: IntArray, val paint: Array<String?>?, val at: DoubleArray, val set: Map<String, String> = emptyMap(), val tool: Int? = null) {
     val mirrored get() = at.let { m -> m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]) < 0 }
     companion object { /** As the file has it. */ val HERE = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0) }
 }
@@ -29,7 +30,7 @@ class Piece(val role: Role, val filament: Int, val xyz: FloatArray, val corners:
 class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn? = null) {
     val cuts = pieces.any { it.role == Role.Cut }
     /** The filaments the model uses, by their number in the file. */
-    val filaments: List<Int> = if (given != null) (1..given.tone.max() + 1).toList() else pieces.filter { it.role != Role.Cut }.flatMap { p -> p.paint?.toSet()?.filterNotNull()?.flatMap(Paint::filaments)?.filter { it > 0 }.orEmpty() + p.filament }.distinct().sorted()
+    val filaments: List<Int> = if (given != null) (1..given.tone.max() + 1).toList() else pieces.filter { it.role == Role.Solid || it.role == Role.Zone && it.filament > 0 }.flatMap { p -> p.paint?.toSet()?.filterNotNull()?.flatMap(Paint::filaments)?.filter { it > 0 }.orEmpty() + p.filament }.distinct().sorted()
     /** The same colors for other shapes. */
     fun of(pieces: List<Piece>) = Make(pieces, named)
     /** Other shapes, and colors for filaments that had none. */
@@ -39,10 +40,10 @@ class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn?
     val drawn: Drawn by lazy { given ?: Drawn.of(this) }
 
     /** Writes the model as the pose wants it, with its lower corner at zero, and [nozzles] (from 0) in place of the file's filaments. Nothing else from the file goes along. */
-    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = write(to, listOf(Put("model", pieces, t, percent / 100, listOf(Spot(0.0, 0.0)), marks) { nozzles[it] ?: 0 }))
+    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null, more: List<Piece> = emptyList()) = write(to, listOf(Put("model", pieces + more, t, percent / 100, listOf(Spot(0.0, 0.0)), marks) { nozzles[it] ?: 0 }))
 
-    /** One object in the engine's file: its pieces, turned and scaled, once at each of [spots]. [marks] are for the triangles of its solid pieces, one after another. */
-    class Put(val name: String, val pieces: List<Piece>, val turned: Turned, val scale: Double, val spots: List<Spot>, val marks: Marks? = null, val tool: (Int) -> Int)
+    /** One object in the engine's file: its pieces, turned and scaled, once at each of [spots]. [marks] are for the triangles of its solid pieces, one after another, and [set] are settings for all of it. */
+    class Put(val name: String, val pieces: List<Piece>, val turned: Turned, val scale: Double, val spots: List<Spot>, val marks: Marks? = null, val set: Map<String, String> = emptyMap(), val tool: (Int) -> Int)
 
     companion object {
         fun write(to: File, puts: List<Put>) {
@@ -67,8 +68,9 @@ class Make(val pieces: List<Piece>, private val named: List<Int?>, given: Drawn?
             }
             file("Metadata/model_settings.config") {
                 write("<?xml version=\"1.0\" encoding=\"UTF-8\"?><config>"); puts.forEachIndexed { o, u -> val pieces = u.pieces; fun nozzle(f: Int) = u.tool(f) + 1
-                write("<object id=\"${whole(o)}\"><metadata key=\"name\" value=\"${u.name}\"/><metadata key=\"extruder\" value=\"${nozzle(pieces.first { it.role == Role.Solid }.filament)}\"/>")
-                pieces.forEachIndexed { i, p -> write("<part id=\"${first[o] + i}\" subtype=\"${p.role.word}\"><metadata key=\"name\" value=\"part\"/><metadata key=\"matrix\" value=\"${if (p.mirrored != u.turned.turn.mirrored) "-1" else "1"} 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\"/><metadata key=\"extruder\" value=\"${nozzle(p.filament)}\"/></part>") }
+                fun said(m: Map<String, String>) = m.entries.joinToString("") { (k, v) -> "<metadata key=\"$k\" value=\"$v\"/>" }
+                write("<object id=\"${whole(o)}\"><metadata key=\"name\" value=\"${u.name}\"/><metadata key=\"extruder\" value=\"${nozzle(pieces.first { it.role == Role.Solid }.filament)}\"/>${said(u.set)}")
+                pieces.forEachIndexed { i, p -> write("<part id=\"${first[o] + i}\" subtype=\"${p.role.word}\"><metadata key=\"name\" value=\"part\"/><metadata key=\"matrix\" value=\"${if (p.mirrored != u.turned.turn.mirrored) "-1" else "1"} 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1\"/>${(p.tool?.plus(1) ?: if (p.filament > 0) nozzle(p.filament) else null)?.let { "<metadata key=\"extruder\" value=\"$it\"/>" }.orEmpty()}${said(p.set)}</part>") }
                 write("</object>") }
                 write("<plate><metadata key=\"plater_id\" value=\"1\"/>")
                 puts.forEachIndexed { o, u -> u.spots.indices.forEach { write("<model_instance><metadata key=\"object_id\" value=\"${whole(o)}\"/><metadata key=\"instance_id\" value=\"$it\"/></model_instance>") } }

@@ -20,6 +20,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.BufferedSink
 import okio.source
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -308,6 +309,13 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
         gcode("SET_NOZZLE_PROPERTIES EXTRUDER=${if (n == 0) "extruder" else "extruder$n"} VOLUME_TYPE=${if (high) Fitted.HIGH else "standard"}")
         return if (poll().nozzles[n]?.high == high) null else "The printer didn't take the change. Try again."
     }
+    /** Tells the U1 what [size] the nozzle in toolhead [n] has, in the same way. */
+    suspend fun setSize(n: Int, size: Double): String? {
+        val now = poll(); if (!isU1 || now.nozzles[n]?.high == null) return "The printer didn't say what nozzles it has. It may still be starting up."
+        if (now.busy) return "It's printing. This can be changed after the print."
+        gcode("SET_NOZZLE_PROPERTIES EXTRUDER=${if (n == 0) "extruder" else "extruder$n"} DIAMETER=${Inside.trim(size)}")
+        return if (poll().nozzles[n]?.size?.let { kotlin.math.abs(it - size) < 0.01 } == true) null else "The printer didn't take the change. Try again."
+    }
 
     /**
      * Has the U1 load or unload toolhead [n], as its own screen does: it heats, moves and cleans by itself. Comes back when that is over, minutes later, with what went wrong or null.
@@ -376,6 +384,12 @@ class Moonraker(private val p: Printer, private val stockCamera: Boolean = Build
     fun fileUrl(path: String): HttpUrl = (p.base + "/server/files/gcodes").toHttpUrl().newBuilder().apply { path.split('/').forEach(::addPathSegment) }.build()
 
     /** Where the nozzle is at this moment, or null while the printer can't say. Small enough to ask for a few times a second. */
+    /** What the printer goes by now that some calibration prints change and set back. Only reads. */
+    suspend fun habits(n: Int): Habits { val e = if (n == 0) "extruder" else "extruder$n"
+        val s = post("/printer/objects/query", body = JSONObject().put("objects", JSONObject().put("toolhead", JSONArray(listOf("square_corner_velocity"))).put(e, JSONArray(listOf("pressure_advance"))).put("configfile", JSONArray(listOf("settings"))))).optJSONObject("result")?.optJSONObject("status") ?: return Habits()
+        return Habits.from(s.optJSONObject(e)?.let { s.put("extruder", it) } ?: s)
+    }
+
     suspend fun motion(): Motion? {
         val r = post("/printer/objects/query", body = JSONObject().put("objects", MOTION)).optJSONObject("result") ?: return null
         val s = r.optJSONObject("status") ?: return null; val head = s.optJSONObject("toolhead"); val live = s.optJSONObject("motion_report")

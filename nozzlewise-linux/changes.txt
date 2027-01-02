@@ -161,12 +161,12 @@ import com.u1.slicer.data.SliceConfig
 
 ]]]
 <<<
-            val parts = make?.takeIf { it.cuts || tools.size > 1 } ?: if ((tools.size > 1 || painted.isNotEmpty()) && plate == null) Make(listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)), emptyList()) else null; val file = if (parts != null || plate != null) "model.3mf" else "model.stl"
-            if (plate != null) plate.write(File(dir, file), plate.items.indices.map { plan[it + 1] ?: tool }, painted) else if (parts != null) parts.write(File(dir, file), t, p.percent, plan.ifEmpty { mapOf(1 to tool) }, painted.firstOrNull()) else m.mesh.write(File(dir, file), t, p.percent)
+            val parts = make?.takeIf { it.cuts || tools.size > 1 } ?: if ((tools.size > 1 || painted.isNotEmpty() || shapes.any { it.isNotEmpty() }) && plate == null) Make(listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)), emptyList()) else null; val file = if (parts != null || plate != null) "model.3mf" else "model.stl"
+            if (plate != null) plate.write(File(dir, file), plate.items.indices.map { plan[it + 1] ?: tool }, painted, shapes) else if (parts != null) parts.write(File(dir, file), t, p.percent, plan.ifEmpty { mapOf(1 to tool) }, painted.firstOrNull(), shapes.firstOrNull().orEmpty()) else m.mesh.write(File(dir, file), t, p.percent)
 ===
             // OrcaSlicer gets a project of its own kind, with the whole profile in it.
             val parts = make?.takeIf { it.cuts || tools.size > 1 }; val file = "model.3mf"; val spots = (if (plate != null) at.spots.take(1) else at.spots).let { f.place(it) }.toList().chunked(2) { (x, y) -> Spot(x.toDouble(), y.toDouble()) }
-            val puts = if (plate != null) plate.puts(plate.items.indices.map { plan[it + 1] ?: tool }, painted) else parts?.puts(t, p.percent, plan, painted.firstOrNull()) ?: listOf(Make.Put("model", listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)), t, p.percent / 100, listOf(Spot(0.0, 0.0)), painted.firstOrNull()) { tool })
+            val puts = if (plate != null) plate.puts(plate.items.indices.map { plan[it + 1] ?: tool }, painted, shapes) else parts?.puts(t, p.percent, plan, painted.firstOrNull(), shapes.firstOrNull().orEmpty()) ?: listOf(Make.Put("model", listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)) + shapes.firstOrNull().orEmpty(), t, p.percent / 100, listOf(Spot(0.0, 0.0)), painted.firstOrNull()) { tool })
             Make.write(File(dir, file), puts, spots, SliceService.project(profile, f, mixed))
 >>>
 [[[
@@ -192,16 +192,16 @@ import com.u1.slicer.data.SliceConfig
 
 @ Make.kt
 <<<
-    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = write(to, listOf(Put("model", pieces, t, percent / 100, listOf(Spot(0.0, 0.0)), marks) { nozzles[it] ?: 0 }))
+    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null, more: List<Piece> = emptyList()) = write(to, listOf(Put("model", pieces + more, t, percent / 100, listOf(Spot(0.0, 0.0)), marks) { nozzles[it] ?: 0 }))
 ===
-    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = write(to, puts(t, percent, nozzles, marks))
-    fun puts(t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = listOf(Put("model", pieces, t, percent / 100, listOf(Spot(0.0, 0.0)), marks) { nozzles[it] ?: 0 })
+    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null, more: List<Piece> = emptyList()) = write(to, puts(t, percent, nozzles, marks, more))
+    fun puts(t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null, more: List<Piece> = emptyList()) = listOf(Put("model", pieces + more, t, percent / 100, listOf(Spot(0.0, 0.0)), marks) { nozzles[it] ?: 0 })
 >>>
 <<<
         fun write(to: File, puts: List<Put>) {
 ===
         fun write(to: File, all: List<Put>, at: List<Spot> = listOf(Spot(0.0, 0.0)), settings: String? = null) {
-        val puts = all.map { u -> Put(u.name, u.pieces, u.turned, u.scale, at.flatMap { a -> u.spots.map { Spot(it.x + a.x, it.y + a.y) } }, u.marks, u.tool) }
+        val puts = all.map { u -> Put(u.name, u.pieces, u.turned, u.scale, at.flatMap { a -> u.spots.map { Spot(it.x + a.x, it.y + a.y) } }, u.marks, u.set, u.tool) }
 >>>
 <<<
                 write("</plate></config>")
@@ -244,10 +244,10 @@ OrcaSlicer-2.5.5
 
 @ Plate.kt
 <<<
-    fun write(to: File, tools: List<Int>, marks: List<Marks?> = emptyList()) = Make.write(to, (if (apart == null) items.indices.toList() else order(tools)).map {
+    fun write(to: File, tools: List<Int>, marks: List<Marks?> = emptyList(), more: List<List<Piece>> = emptyList()) = Make.write(to, (if (apart == null) items.indices.toList() else order(tools)).map {
 ===
-    fun write(to: File, tools: List<Int>, marks: List<Marks?> = emptyList()) = Make.write(to, puts(tools, marks))
-    fun puts(tools: List<Int>, marks: List<Marks?> = emptyList()) = ((if (apart == null) items.indices.toList() else order(tools)).map {
+    fun write(to: File, tools: List<Int>, marks: List<Marks?> = emptyList(), more: List<List<Piece>> = emptyList()) = Make.write(to, puts(tools, marks, more))
+    fun puts(tools: List<Int>, marks: List<Marks?> = emptyList(), more: List<List<Piece>> = emptyList()) = ((if (apart == null) items.indices.toList() else order(tools)).map {
 >>>
 
 @ Theme.kt

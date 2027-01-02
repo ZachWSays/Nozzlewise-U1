@@ -67,6 +67,33 @@ class PresetsTest {
         assertArrayEquals(floatArrayOf(125.5f, 126f), p.place(listOf(Spot(125.5, 126.0))), 0.001f); assertEquals(Bed(0.5, 1.0, 270.5, 271.0, 270.05).wide, p.bed.wide, 1e-9)
         assertTrue("Textured PEI Plate" in PresetStore.plates(o)); assertEquals(65, PresetStore.plateTemp(o, "Textured PEI Plate")); assertTrue(PresetStore.plates(resolver.flatten(bundle, "Fast", "Spool").json).isEmpty())
     }
+    @Test fun `presets follow the size of the nozzle and keep what the person changed`() {
+        val u1 = read(zip("a.json" to """{"name":"U1","inherits":"Snapmaker U1 (0.4 nozzle)","printer_settings_id":"U1","nozzle_diameter":["0.4","0.4","0.4","0.4"],"max_layer_height":["0.32","0.32","0.32","0.32"],"retract_length_toolchange":["9","9","9","9"]}""",
+            "b.json" to """{"name":"0.20","inherits":"0.20 Standard @Snapmaker U1 (0.4 nozzle)","print_settings_id":"0.20","sparse_infill_pattern":"gyroid","brim_type":"no_brim","layer_height":"0.22","outer_wall_speed":["111","111"]}""",
+            "c.json" to """{"name":"PLA","inherits":"Snapmaker PLA SnapSpeed @U1","filament_settings_id":["PLA"],"nozzle_temperature":["223"],"pressure_advance":["0.05"],"enable_pressure_advance":["1"]}""",
+            "d.json" to """{"name":"Tuned","inherits":"Snapmaker PLA SnapSpeed @U1","filament_settings_id":["Tuned"],"${Findings.SIZES}":{"0.4":{"pressure_advance":["0.03"]},"0.6":{"pressure_advance":["0.011"]}}}"""))
+        assertEquals(0.4, resolver.size(u1)!!, 0.0)
+        for ((mm, layer, top) in listOf(Triple(0.2, "0.1", "0.14"), Triple(0.6, "0.3", "0.42"), Triple(0.8, "0.4", "0.56"))) {
+            val b = resolver.resize(u1, mm, "0.20") { listOf(JSONObject("""{"name":"$it"}""")) }; val t = Inside.trim(mm)
+            assertEquals("U1", b.name); assertEquals(mm, b.size!!, 0.0); assertTrue("$t: ${b.processNames}", b.processNames.size >= 3 && b.start in b.processNames); assertTrue("Snapmaker U1 ($t nozzle)" in b.filamentNames)
+            val o = resolver.flatten(b, b.start!!, "PLA").json
+            assertEquals(List(4) { t }, o.getJSONArray("nozzle_diameter").strings()); assertEquals(layer, Inside.trim(o.getString("layer_height").toDouble())); assertEquals(top, o.first("max_layer_height")); assertEquals("9", o.first("retract_length_toolchange"))
+            assertEquals("gyroid", o.getString("sparse_infill_pattern")); assertEquals("no_brim", o.getString("brim_type")); assertNotEquals("111", o.getString("outer_wall_speed")); assertEquals("223", o.first("nozzle_temperature"))
+            assertNotEquals("0.05", o.first("pressure_advance")); assertTrue(o.getString("outer_wall_line_width").toDouble() > mm * 0.9); assertEquals(mm.toFloat(), SliceProfile(o.toString()).also { assertNull(it.trouble) }.config().nozzleDiameter, 0f)
+            if (mm == 0.2) assertEquals("2", o.first("filament_max_volumetric_speed")); if (mm == 0.6) assertEquals("0.011", resolver.flatten(b, b.start!!, "Tuned").json.first("pressure_advance"))
+            assertTrue(Inside.layers(o).size >= 4)
+        }
+        assertEquals("0.03", resolver.flatten(u1, "0.20", "Tuned").json.first("pressure_advance")); assertEquals("0.05", resolver.flatten(u1, "0.20", "PLA").json.first("pressure_advance"))
+        // A printer without presets of its own for each size: the speeds set for it stay.
+        for ((mm, layer) in listOf(0.2 to "0.12", 0.6 to "0.28", 0.8 to "0.4")) {
+            val b = resolver.resize(bundle, mm, "Fast") { emptyList() }; val o = resolver.flatten(b, b.start!!, "Spool").json
+            assertEquals(Inside.trim(mm), o.first("nozzle_diameter")); assertEquals("$mm ${b.processNames}", layer, Inside.trim(o.getString("layer_height").toDouble())); assertEquals("150", o.getString("outer_wall_speed")); assertEquals("-100x-70", o.first("printable_area")); assertNull(SliceProfile(o.toString()).trouble)
+        }
+        // And one that stands entirely on its own.
+        val alone = JSONObject(resolver.flatten(bundle, "Fast", "Spool").json.toString()).put("inherits", ""); fun made(k: String, n: String) = JSONObject(alone.toString()).put("name", n).put(k, n).apply { if (k != "printer_settings_id") remove("nozzle_diameter"); if (k == "filament_settings_id") { remove("layer_height"); remove("line_width") } }
+        val c = PresetBundle(JSONObject().put("machine", made("printer_settings_id", "M")).put("process", JSONArray(listOf(made("print_settings_id", "P").put("line_width", "0.42")))).put("filament", JSONArray(listOf(made("filament_settings_id", "F")))))
+        resolver.flatten(resolver.resize(c, 0.6, null) { emptyList() }, "P", "F").json.let { assertEquals("0.6", it.first("nozzle_diameter")); assertEquals("0.3", it.getString("layer_height")); assertEquals("0", it.getString("line_width")) }
+    }
     @Test fun `the nozzles that are really fitted decide which speeds and flows are used`() {
         fun j(l: List<String>) = org.json.JSONArray(l).toString()
         for (stated in listOf("", """"nozzle_volume_type":["high_flow","high_flow","high_flow","high_flow"]""")) {

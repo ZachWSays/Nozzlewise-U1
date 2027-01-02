@@ -350,7 +350,7 @@ private fun SyncSpools(s: PrinterState, known: Boolean) {
 
 @Composable
 private fun SetTemperature(s: PrinterState, h: Heater, close: () -> Unit) {
-    if (h.tool != null && s.snap?.spools != null && s.isU1) return NozzleSheet(s, h, close)
+    if (h.tool != null && s.snap?.spools != null && s.isU1) return NozzleSheet(s, h, close = close)
     val repo = LocalContext.current.repo; val v = rememberTarget(h)
     fun set(t: Int) { close(); setTemperature(repo, s, h, t) }
     AlertDialog(close, title = { Text("${h.label} temperature") }, text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { TargetFields(h, v, ::set) } },

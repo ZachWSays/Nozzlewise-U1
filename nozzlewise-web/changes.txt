@@ -1,8 +1,8 @@
 What the website's demo takes from the phone's source, and what it does differently. buildSrc/src/main/kotlin/SharedSource.kt explains the signs.
 
 + Live.kt LiveScene.kt Scene.kt Toolpath.kt Model3d.kt ui/LivePicture.kt
-+ Slicer.kt Presets.kt Make.kt Mix.kt Marks.kt Dye.kt Shape.kt Layout.kt Plate.kt Floors.kt Rough.kt Hanging.kt Shelf.kt Arrivals.kt Haul.kt Preview.kt
-+ ui/SliceScreen.kt ui/View3d.kt ui/Painting.kt ui/Mixing.kt ui/Haul.kt ui/Cutting.kt
++ Slicer.kt Presets.kt Make.kt Mix.kt Marks.kt Dye.kt Shape.kt Layout.kt Plate.kt Mod.kt Trial.kt Floors.kt Rough.kt Hanging.kt Shelf.kt Arrivals.kt Haul.kt Preview.kt
++ ui/SliceScreen.kt ui/View3d.kt ui/Painting.kt ui/Mixing.kt ui/Haul.kt ui/Cutting.kt ui/Modifying.kt ui/Trying.kt
 + Alerts.kt Picture.kt Repo.kt Power.kt Model.kt Look.kt Arrange.kt Filament.kt Brands.kt Roll.kt Route.kt Prelude.kt PrintWatcher.kt Care.kt Calibration.kt Feeder.kt Extra.kt ui/Extra.kt PrinterUpdates.kt PastPrint.kt
 + ui/PrinterScreen.kt ui/Home.kt ui/Pieces.kt ui/Toolheads.kt ui/Nozzle.kt ui/FilamentPick.kt ui/Extras.kt ui/Theme.kt ui/Glass.kt ui/Island.kt ui/Quest.kt ui/Seventies.kt ui/Vice.kt ui/Arcade.kt
 + ui/Spool.kt ui/SkipObjects.kt ui/Arranging.kt ui/PrinterMenu.kt ui/Zoom.kt ui/Routes.kt ui/Appearance.kt
@@ -251,7 +251,7 @@ import kotlinx.coroutines.CoroutineScope
 ===
             // A print without its picture
 ===
-            val puts = if (plate != null) plate.puts(plate.items.indices.map { plan[it + 1] ?: tool }, marks) else parts?.puts(t, p.percent, plan.ifEmpty { mapOf(1 to tool) }, marks.firstOrNull()) ?: listOf(Make.Put("model", listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)), t, p.percent / 100, listOf(Spot(0.0, 0.0)), marks.firstOrNull()) { tool })
+            val puts = if (plate != null) plate.puts(plate.items.indices.map { plan[it + 1] ?: tool }, marks, shapes) else parts?.puts(t, p.percent, plan.ifEmpty { mapOf(1 to tool) }, marks.firstOrNull(), shapes.firstOrNull().orEmpty()) ?: listOf(Make.Put("model", listOf(Piece(Role.Solid, 1, m.mesh.xyz.let { b -> FloatArray(b.capacity()) { b.get(it) } }, IntArray(m.mesh.triangles * 3) { it }, null, Piece.HERE)) + shapes.firstOrNull().orEmpty(), t, p.percent / 100, listOf(Spot(0.0, 0.0)), marks.firstOrNull()) { tool })
             told(Pretended(puts, if (plate != null) at.spots.take(1) else at.spots, profile, count, mixed, tower, copies, f.bed))
 ]]]
 <<<
@@ -294,9 +294,9 @@ import kotlin.math.ceil
 ===
 ]]]
 <<<
-    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = write(to, listOf(
+    fun write(to: File, t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null, more: List<Piece> = emptyList()) = write(to, listOf(
 ===
-    fun puts(t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null) = listOf(
+    fun puts(t: Turned, percent: Double, nozzles: Map<Int, Int>, marks: Marks? = null, more: List<Piece> = emptyList()) = listOf(
 >>>
 <<<
 { nozzles[it] ?: 0 }))
@@ -319,9 +319,9 @@ import java.io.File
 ===
 >>>
 <<<
-    fun write(to: File, tools: List<Int>, marks: List<Marks?> = emptyList()) = Make.write(to, (if
+    fun write(to: File, tools: List<Int>, marks: List<Marks?> = emptyList(), more: List<List<Piece>> = emptyList()) = Make.write(to, (if
 ===
-    fun puts(tools: List<Int>, marks: List<Marks?> = emptyList()) = (if
+    fun puts(tools: List<Int>, marks: List<Marks?> = emptyList(), more: List<List<Piece>> = emptyList()) = (if
 >>>
 <<<
 marks.getOrNull(i)) { tools[i] }

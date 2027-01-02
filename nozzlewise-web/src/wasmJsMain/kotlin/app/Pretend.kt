@@ -50,7 +50,7 @@ class Pretend {
     fun find(path: String) = files.find { it.path == path }
 
     val slots = arrayListOf(Slot("PETG", 0x1E1E20, true, "", "Generic"), Slot("PLA", 0xF2F2F0, true, "", "Generic"), Slot("PLA", 0xD6262B, true, "", "Generic"), Slot("PLA", 0x1D3FC4, true, "", "Generic"))
-    val high = arrayListOf(false, false, false, false)
+    val high = arrayListOf(false, false, false, false); val wide = arrayListOf(0.4, 0.4, 0.4, 0.4)
     var route = (0..31).toList(); var used = setOf(0); var prelude = Prelude()
     var light = listOf(0.0, 0.0, 0.0, 1.0); var filter = true; var inner = 0.4; var exhaust = 0.0
     private val temps = arrayListOf(33.0, 32.0, 32.0, 31.0); private val goals = arrayListOf(0.0, 0.0, 0.0, 0.0); private var bed = 31.0; private var bedGoal = 0.0
@@ -142,7 +142,7 @@ class Pretend {
         o.put("toolhead", JSONObject().put("homed_axes", homed).put("extruder", if (tool == 0) "extruder" else "extruder$tool").put("position", JSONArray(at)).put("axis_minimum", JSONArray(listOf(0, 0, 0))).put("axis_maximum", JSONArray(listOf(271, 271, 275))))
         o.put("gcode_move", JSONObject().put("speed_factor", speed).put("extrude_factor", flow).put("gcode_position", JSONArray(at)).put("homing_origin", JSONArray(listOf(0.0, 0.0, lift, 0.0))))
         o.put("heater_bed", JSONObject().put("temperature", wobble(bed, 9)).put("target", bedGoal)); o.put("fan", JSONObject().put("speed", fan))
-        temps.forEachIndexed { i, t -> o.put(if (i == 0) "extruder" else "extruder$i", JSONObject().put("temperature", wobble(t, i)).put("target", goals[i]).put("nozzle_diameter", 0.4).put("nozzle_volume_type", if (high[i]) "high_flow" else "standard")) }
+        temps.forEachIndexed { i, t -> o.put(if (i == 0) "extruder" else "extruder$i", JSONObject().put("temperature", wobble(t, i)).put("target", goals[i]).put("nozzle_diameter", wide[i]).put("nozzle_volume_type", if (high[i]) "high_flow" else "standard")) }
         o.put("exclude_object", JSONObject().put("objects", JSONArray(f?.parts.orEmpty().map { (n, l) -> JSONObject().put("name", n).put("polygon", l) })).put("excluded_objects", JSONArray(skipped.toList())).put("current_object", f?.parts?.map { it.first }?.filter { it !in skipped }?.let { it.getOrNull((now / 5).toInt() % it.size.coerceAtLeast(1)) }.orEmpty()))
         o.put("purifier", JSONObject().put("power_detected", true).put("mode", 0).put("exhaust_fan", JSONObject().put("speed", exhaust).put("delay", 180)).put("inner_fan", JSONObject().put("speed", inner).put("delay", 180)))
         o.put("dragonbreath", JSONObject().put("connected", true).put("fan_percent", if (filter) 100 else 0).put("fan_reason", if (filter) "requested" else "off").put("fault", false)); o.put("output_pin dragonbreath_filter", JSONObject().put("value", if (filter) 1 else 0))

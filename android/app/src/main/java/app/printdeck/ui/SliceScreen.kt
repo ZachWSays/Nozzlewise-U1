@@ -35,16 +35,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material3.AssistChip
+import app.printdeck.Heater
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.VerticalAlignBottom
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -107,6 +112,11 @@ import app.printdeck.doubles
 import app.printdeck.repo
 import app.printdeck.Make
 import app.printdeck.Mix
+import app.printdeck.Mod
+import app.printdeck.Trial
+import app.printdeck.Tryout
+import app.printdeck.Tested
+import app.printdeck.Ghost
 import app.printdeck.Dye
 import app.printdeck.Paints
 import app.printdeck.Link
@@ -163,7 +173,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The complete profile for one choice of presets, or why there isn't one. */
-private class Ready(val choice: PresetStore.Choice, val flat: Flat?, val profile: SliceProfile?, val trouble: String?, val heads: Heads? = null)
+private class Ready(val choice: PresetStore.Choice, val flat: Flat?, val profile: SliceProfile?, val trouble: String?, val heads: Heads? = null, val from: Any? = null)
 
 /** What is being dragged by hand: copy [copy] of model [item], [x] and [y] mm from where it stood in [on], which is what was on the bed then. */
 private class Held(val on: Any, val item: Int, val copy: Int, val x: Double = 0.0, val y: Double = 0.0, val down: Boolean = true) { fun to(x: Double, y: Double, down: Boolean) = Held(on, item, copy, x, y, down) }
@@ -199,10 +209,14 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val ready by produceState<Ready?>(null, choice, bundles, fits) {
         val h = fits
         value = choice?.let { c -> withContext(Dispatchers.Default) {
-            runCatching { presets.flatten(c, heads = h).let { f -> SliceProfile(f.json.toString()).let { Ready(c, f, it, it.trouble, h) } } }.getOrElse { Ready(c, null, null, it.message ?: "These presets couldn't be read.", h) }
+            runCatching { presets.flatten(c, heads = h).let { f -> SliceProfile(f.json.toString()).let { Ready(c, f, it, it.trouble, h, bundles) } } }.getOrElse { Ready(c, null, null, it.message ?: "These presets couldn't be read.", h, bundles) }
         } }
     }
     val working = state is SliceState.Working
+    // A calibration print takes the place of the person's models, and the page with the list of them that of the whole tab.
+    val trial by slicer.trial.collectAsStateWithLifecycle(); val tested by slicer.tested.collectAsStateWithLifecycle(); var trying by rememberSaveable { mutableStateOf(false) }; val listing = trying && trial == null
+    var wide by rememberSaveable { mutableStateOf(false) }; var readying by remember { mutableStateOf(false) }; var judging by remember { mutableStateOf<Tested?>(null) }; var changing by remember { mutableStateOf(false) }
+    Opened(listing) { trying = false }; Opened(trial != null && !working) { trying = true; slicer.tryOut(null) }; Opened(judging != null) { judging = null }
     val bed = ready?.profile?.bed
     val rest by slicer.rest.collectAsStateWithLifecycle(); val seat by slicer.seat.collectAsStateWithLifecycle(); val full = rest.isNotEmpty()
     // Several models together are drawn and measured as one. The layout before stays until the next is worked out.
@@ -228,7 +242,8 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val held = remember(supports, ready) { ready?.flat?.json?.let { supports.with(it).on == true } == true }
     LaunchedEffect(model, held, working) { if (model == null || working || ready != null && !held) painting = false }
     var cutting by remember(model) { mutableStateOf(false) }; var dyeing by rememberSaveable { mutableStateOf(false) }; val wet by slicer.wet.collectAsStateWithLifecycle(); val shaping by slicer.shaping.collectAsStateWithLifecycle(); LaunchedEffect(working) { if (working) cutting = false }
-    val easel = if ((painting || dyeing || cutting) && own != null) turned?.takeIf { it.turn === pose.turn }?.let { t -> remember(t, bed, pose.percent) { Placed.of(t, pose.copy(copies = 1, x = 0.0, y = 0.0, by = null), bed!!) } } else null
+    var molding by remember(model) { mutableStateOf(false) }; val mods by slicer.mods.collectAsStateWithLifecycle(); LaunchedEffect(working) { if (working) molding = false }
+    val easel = if ((painting || dyeing || cutting || molding) && own != null) turned?.takeIf { it.turn === pose.turn }?.let { t -> remember(t, bed, pose.percent) { Placed.of(t, pose.copy(copies = 1, x = 0.0, y = 0.0, by = null), bed!!) } } else null
     // The brush is round on the bed. On a stretched model it only is when the model is painted the way it stands.
     val canvas by produceState<Mesh?>(null, model, turned, pose.percent, painting || dyeing) { val m = model; val t = turned; val k = pose.percent; value = null; if ((painting || dyeing) && m != null && t != null) value = if (t.turn.rigid) m.mesh else withContext(Dispatchers.Default) { try { m.mesh.standing(t, k) } catch (e: OutOfMemoryError) { m.mesh } } }
     val painter = easel?.takeIf { painting }?.let { at -> val m = model!!; val on = canvas; if (on == null || (on === m.mesh) != turned!!.turn.rigid) null else remember(m, at, on) { val same = on === m.mesh; Painter(on, if (same) turned!! else Turned.of(on, Turn()), if (same) pose.percent else 100.0, at.spots[0], slicer.marks.value) { if (slicer.model.value === m) slicer.mark(it) } } }
@@ -237,7 +252,10 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     var inks by remember(model) { mutableStateOf<Pair<Paints, Colouring>?>(null) }; LaunchedEffect(dyeing) { if (!dyeing) inks = null }
     val dyer = easel?.takeIf { dyeing && !painting }?.let { at -> val m = model!!; val on = canvas; val p = inks; if (p == null || on == null || (on === m.mesh) != turned!!.turn.rigid) null else remember(m, at, on, p) { val same = on === m.mesh
         Painter(on, if (same) turned!! else Turned.of(on, Turn()), if (same) pose.percent else 100.0, at.spots[0], slicer.wet.value?.takeIf { it.on === m }?.dye?.marks, p.first) { now -> slicer.paint(Slicer.Wet(m, Dye(now, p.first.named(m.bare.mesh.make, now)), p.second)) } } }
-    val blade = easel?.takeIf { cutting && !painting && !dyeing }?.let { at -> remember(model, at) { Cutting(model!!.mesh, turned!!, pose.percent, at) } }; val aside = painter != null || dyer != null || blade != null
+    val blade = easel?.takeIf { cutting && !painting && !dyeing }?.let { at -> remember(model, at) { Cutting(model!!.mesh, turned!!, pose.percent, at) } }
+    val mold = easel?.takeIf { molding && !painting && !dyeing && !cutting }?.let { at -> remember(model, at) { Molding(turned!!, pose.percent, at, slicer.mods.value, slicer::mold) } }; val aside = painter != null || dyer != null || blade != null || mold != null
+    // Shapes that change nothing don't stay.
+    Opened(mold != null) { molding = false }; LaunchedEffect(molding, model) { if (!molding) slicer.mold(slicer.mods.value.filter { !it.idle }) }
     Opened(blade != null) { cutting = false }
     if (painter != null) DisposableEffect(painter) { onDispose { painter.close() } }
     Opened(painter != null) { painting = false }
@@ -249,6 +267,9 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
             all.flatMapIndexed { i, x -> val spots = if (!full) p.spots else plate?.spots?.getOrNull(i)?.map { Spot(it.x + p.spots[0].x, it.y + p.spots[0].y) }.orEmpty(); x.marks?.drawn(x.model.mesh)?.let { d -> listOf(i to Coat(d, spots.map { x.turned.matrix(x.pose.percent, it) })) }.orEmpty() }
         } catch (e: OutOfMemoryError) { emptyList() } }
     }
+
+    val ghosts = remember(mods, rest, placed, plate, turned) { val p = placed; val all = slicer.items(); if (p == null || all == null) emptyList() else all.flatMapIndexed { i, x ->
+        val spots = if (!full) p.spots else plate?.spots?.getOrNull(i)?.map { Spot(it.x + p.spots[0].x, it.y + p.spots[0].y) }.orEmpty(); x.mods.flatMap { o -> val s = o.stands(x.turned, x.pose.percent); spots.mapNotNull { Ghost.of(o, s, it) } } } }
 
     // What is moved by hand is drawn where the finger has it. The plate itself is only worked out again once it is let go.
     var grip by remember { mutableStateOf<Held?>(null) }; val on: Any? = if (full) plate else model
@@ -283,9 +304,12 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
             snack.showSnackbar(done.fold({ "Imported $it" }, { if (it is PresetTrouble) it.message!! else "This isn't an Orca export. Choose the .orca_printer file." }), withDismissAction = true, duration = if (done.isSuccess) SnackbarDuration.Short else SnackbarDuration.Indefinite)
         }
     }
+    var filed by remember { mutableStateOf<Any?>(null) } // the G-code that was saved as a file
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { to ->
         if (to != null) scope.launch {
+            val what = (slicer.state.value as? SliceState.Done)?.result?.cut
             val saved = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openOutputStream(to, "wt")!!.use { o -> slicer.gcode.inputStream().use { it.copyTo(o) } } } }
+            if (saved.isSuccess) filed = what
             snack.showSnackbar(if (saved.isSuccess) "Saved" else "Couldn't save the file")
         }
     }
@@ -333,8 +357,8 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val make = if (full) plate?.mesh?.make else model?.mesh?.make; val wants = make?.filaments.orEmpty(); val several = nozzles > 1 && wants.size > 1
     val chosen by slicer.colouring.collectAsStateWithLifecycle(); val fixed by slicer.sliced.collectAsStateWithLifecycle()
     fun slot(n: Int) = spools?.slots?.getOrNull(n)?.takeIf { it.present }
-    // Supports may have nozzles of their own, but not when models are printed one after another: that goes without a tower.
-    val helpers = remember(supports, ready, nozzles, byPart, full) { ready?.flat?.json?.takeIf { !(byPart && full) }?.let { supports.nozzles(it, nozzles) }.orEmpty() }
+    // Supports and modifiers may have nozzles of their own, but not when models are printed one after another: that goes without a tower.
+    val helpers = remember(supports, ready, nozzles, byPart, full, mods, rest, trial) { ready?.flat?.json?.takeIf { !(byPart && full) && trial == null }?.let { supports.nozzles(it, nozzles) + Mod.nozzles(slicer.items().orEmpty().flatMap { it.mods }, nozzles) }.orEmpty() }
     fun preset(n: Int): String { val c = choice; return chosen.filaments[n]?.takeIf { it in materials } ?: slot(n)?.takeIf { c != null && it.type.isNotEmpty() }?.let { s -> best(n, s, c!!) } ?: c?.filament.orEmpty() }
     // Mixing changes nozzle on almost every layer, which needs the tower that printing one after another doesn't have.
     val alone = byPart && full
@@ -350,14 +374,29 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     val filaments = team?.let { p -> List(nozzles) { p.filaments[it] ?: p.filaments.values.first() } }
     // What the printer knows about its nozzles goes before what the presets say. Presets for a printer nobody pointed out stay as they are.
     val heads = real?.takeIf { (it.isU1 || it.kept != null) && nozzles > 1 && (it.printer.highFlow.isNotEmpty() || it.snap?.nozzles.orEmpty().values.any { f -> f.high != null }) }?.let { r -> Heads(List(nozzles) { it in r.printer.highFlow }, busy) }
-    LaunchedEffect(heads) { fits = heads; if (heads != null && slicer.fitted.let { it != null && it != heads.high }) slicer.cancel() }
+    // The presets follow the size of the nozzles that print. One print can only have one size.
+    val sizes = real?.let { r -> busy.sorted().mapNotNull { n -> (r.snap?.nozzles?.get(n)?.size?.takeIf { it > 0 } ?: r.printer.sizes[n])?.let { n to it } } }.orEmpty(); val size = sizes.firstOrNull()?.second
+    val uneven = sizes.groupBy({ it.second }, { it.first }).takeIf { it.size > 1 }?.let { g -> g.entries.joinToString(" and ") { (mm, l) -> "${nozzleWords(l.toSet())} ${if (l.size == 1) "is" else "are"} ${Inside.trim(mm)} mm" } + ". All nozzles in one print have to be the same size. Choose others, or change the nozzle." }
+    var fitted by remember { mutableStateOf<Pair<String?, Double?>?>(null) }
+    LaunchedEffect(choice?.printer, size) { val c = choice; if (c != null) { withContext(Dispatchers.Default) { presets.fit(c.printer, size) }; fitted = c.printer to size; if (slicer.inside.value.layer != null && slicer.state.value !is SliceState.Working && presets.choice.value?.process != c.process) slicer.fill(slicer.inside.value.copy(layer = null)) } }
+    LaunchedEffect(heads, size) { fits = heads; if (slicer.fitted.let { it != null && it != (heads?.high to size) }) slicer.cancel() }
     val mixed by produceState<Pair<List<String>, Ready>?>(null, choice, bundles, filaments, heads) {
         val c = choice; val f = filaments; if (c != null && f != null && f.none { it.isEmpty() }) value = f to withContext(Dispatchers.Default) {
-            runCatching { presets.flatten(c, f, heads).let { r -> SliceProfile(r.json.toString()).let { Ready(c, r, it, it.trouble, heads) } } }.getOrElse { Ready(c, null, null, it.message ?: "These presets couldn't be read.", heads) }
+            runCatching { presets.flatten(c, f, heads).let { r -> SliceProfile(r.json.toString()).let { Ready(c, r, it, it.trouble, heads, bundles) } } }.getOrElse { Ready(c, null, null, it.message ?: "These presets couldn't be read.", heads, bundles) }
         }
     }
-    val now = (if (filaments == null) ready?.takeIf { it.choice == choice } else mixed?.takeIf { it.first == filaments && it.second.choice == choice }?.second)?.takeIf { it.heads == heads }
+    val now = (if (filaments == null) ready?.takeIf { it.choice == choice } else mixed?.takeIf { it.first == filaments && it.second.choice == choice }?.second)?.takeIf { it.heads == heads && it.from === bundles && fitted == (choice?.printer to size) }
     val count = busy.size
+    fun start(t: Trial) {
+        val p = now?.flat?.json ?: return; readying = true
+        scope.launch { try {
+            val h = if (t.reads || t == Trial.Advance) real?.let { ctx.repo.habits(it.printer.id, nozzle ?: 0) } else null
+            slicer.tryOut(withContext(Dispatchers.Default) { Tryout.of(t, p, wide, h) }); trying = true; layers = false; finger = Finger.Look; list.scrollTo(0)
+        } catch (e: PresetTrouble) { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(e.message!!, withDismissAction = true, duration = SnackbarDuration.Long) } finally { readying = false } }
+    }
+    // Another filament or nozzle has other values to try.
+    LaunchedEffect(trial, now, wide, state is SliceState.Idle) { val t = trial; val p = now?.flat?.json; if (t != null && p != null && slicer.state.value is SliceState.Idle) runCatching { Tryout.of(t.trial, p, wide, t.habits) }.getOrNull()?.let { if (it != t) slicer.tryOut(it) } }
+    LaunchedEffect(parcel, filed) { val t = trial; val c = choice; val s = (state as? SliceState.Done)?.result; if (t != null && c != null && s != null && (parcel is Parcel.There && parcel.cut === s.cut || filed === s.cut)) now?.flat?.json?.let { slicer.tested(Tested.of(System.currentTimeMillis(), c.printer, c.filament, nozzle, t, it)) } }
     val finally = remember(now, supports, inside) { now?.flat?.json?.let { inside.into(supports.into(it)) } }
     val tower = remember(placed, finally, count, bed, wish, plate) { val f = finally; val p = placed; val t = if (full) plate?.turned else turned; val m = model
         if (count < 2 || !wish.on || byPart && full || f == null || p == null || t == null || m == null || bed == null) null else Tower.of(f, p, bed, count, f.optString("enable_support") == "1", wish, if (full) plate!!.copies(p.spots[0]) else Copy.all(m.name, t, pose, p)) }
@@ -443,22 +482,24 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
     if (choosing) HaulDialog({ choosing = false }) { choosing = false }
 
     Scaffold(
-        containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snack) }, bottomBar = { if (!aside) tabs() },
+        containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = { SnackbarHost(snack) }, bottomBar = { if (!aside && judging == null) tabs() },
         topBar = {
-            TopAppBar({ Text(model?.name?.substringBeforeLast('.') ?: "Slice", style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = { BackArrow() }, actions = {
-                if (aside) return@TopAppBar
+            TopAppBar({ Text(judging?.tryout?.trial?.label ?: if (listing) "Calibration prints" else model?.name?.substringBeforeLast('.') ?: "Slice", style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = { BackArrow() }, actions = {
+                if (aside || listing || trial != null || judging != null) return@TopAppBar
+                IconButton({ trying = true }, enabled = !working && !opening && !shaping && wet == null && (model == null || turned?.turn === pose.turn)) { Icon(Icons.Outlined.Tune, "Calibration prints") }
                 if (model != null) ArrangeButton(moving) { moving = it }
                 if (model != null && recent.isNotEmpty()) IconButton({ shelf = true }, enabled = !working && !opening) { Icon(Icons.Outlined.History, "Recent models") }
                 if (model != null) IconButton({ pick.launch(arrayOf("*/*")) }, enabled = !working && !opening) { Icon(Icons.Outlined.FolderOpen, "Choose another model") }
             }, colors = barColors())
         },
     ) { pad ->
-        val m = model; val c = choice
+        val m = model.takeIf { !listing }; val c = choice
         val picture: @Composable (Modifier) -> Unit = { outer -> Box(outer) { val mod = Modifier.fillMaxSize()
             if (m != null && bed != null && painter != null) View3d(bed, painter.mesh, painter.turned, easel, painter.percent, null, 0, Finger.Look, mod, plain = 0xBDB5CC, painter = painter, tap = { _, _ -> })
             else if (m != null && bed != null && dyer != null) View3d(bed, dyer.mesh, dyer.turned, easel, dyer.percent, null, 0, Finger.Look, mod, plain = dyer.palette!!.colour(dyer.palette.base), painter = dyer, tap = { _, _ -> })
             else if (m != null && bed != null && blade != null) View3d(bed, m.mesh, turned, easel, pose.percent, null, 0, Finger.Look, mod, plain = 0xBDB5CC, ring = blade.frame(), knife = blade.knife(), tap = { _, _ -> })
-            else if (m != null && bed != null) View3d(bed, if (full) plate?.mesh else m.mesh, if (full) plate?.turned else turned, placed, if (full) 100.0 else pose.percent, shown, layer, if (shown != null || working) Finger.Look else if (taking) Finger.Face else finger, mod, tints, if (plan != null) null else whole?.colour(spoolTints::get) ?: loaded?.color, if (mixing && byNozzle) spoolTints else emptyList(), tower?.room?.takeIf { shown == null }, tower?.trouble != null, painted, null, pieces, held2?.takeIf { it.down }?.let { h -> band(feet[h.item], moved!![h.item][h.copy]) }, hands, if (full) plate?.items?.map { listOf(it.model, it.pose.percent, it.pose.copies) } to tidied else m.mesh to tidied) { o, d ->
+            else if (m != null && bed != null && mold != null) View3d(bed, m.mesh, turned, easel, pose.percent, null, 0, Finger.Move, mod, plain = 0xBDB5CC, hands = mold, ghosts = mold.ghosts(), tap = { _, _ -> })
+            else if (m != null && bed != null) View3d(bed, if (full) plate?.mesh else m.mesh, if (full) plate?.turned else turned, placed, if (full) 100.0 else pose.percent, shown, layer, if (shown != null || working) Finger.Look else if (taking) Finger.Face else finger, mod, tints, if (plan != null) null else whole?.colour(spoolTints::get) ?: loaded?.color, if (mixing && byNozzle) spoolTints else emptyList(), tower?.room?.takeIf { shown == null }, tower?.trouble != null, painted, null, pieces, held2?.takeIf { it.down }?.let { h -> band(feet[h.item], moved!![h.item][h.copy]) }, hands, if (full) plate?.items?.map { listOf(it.model, it.pose.percent, it.pose.copies) } to tidied else m.mesh to tidied, ghosts = if (moved == null) ghosts else emptyList()) { o, d ->
                 val t = turned; val p = placed
                 if (taking) { Layout.under(feet, stand, o, d)?.let { (i, c) -> taking = false; grip = null; slicer.takeCopy(i, c, middles(null)) } }
                 else if (full) { if (plate != null && p != null && !working) scope.launch {
@@ -471,7 +512,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                     finger = Finger.Look
                 }
             }
-            if (!aside && m != null && bed != null && shown == null && !working) FlowRow(Modifier.align(Alignment.BottomStart).padding(16.dp, 10.dp), Arrangement.spacedBy(8.dp)) {
+            if (!aside && trial == null && m != null && bed != null && shown == null && !working) FlowRow(Modifier.align(Alignment.BottomStart).padding(16.dp, 10.dp), Arrangement.spacedBy(8.dp)) {
                 // Here, because the list below may be scrolled.
                 if (taking) { Surface(Modifier.align(Alignment.CenterVertically), color = MaterialTheme.colorScheme.inverseSurface, shape = buttonCorner()) { Text("Tap the copy to take off", Modifier.padding(16.dp, 10.dp), style = MaterialTheme.typography.labelLarge) }; OnView(Icons.Outlined.Close, "Never mind", true) { taking = false } }
                 else { OnView(Icons.Outlined.Dashboard, "Arrange", !arranging && !opening && !shaping && turned != null, ::arrange)
@@ -483,17 +524,20 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                 if (moving && m != null) key(nozzles) { Arranging(Arrange.slice(nozzles, boxes), Modifier.weight(1f), { slicer.order(Arrange.words(boxes, it)) }, { slicer.order(null) }.takeIf { boxes != null }) { moving = false } }
                 else Column(Modifier.weight(1f).verticalScroll(list).padding(16.dp, 8.dp, 16.dp, 16.dp), Arrangement.spacedBy(14.dp)) {
                     trouble?.let { Panel { Text(it, color = MaterialTheme.colorScheme.error) } }
-                    if (waiting.isNotEmpty() && !working && !opening) Panel { HaulBar(waiting.size) { choosing = true } }
-                    if (m == null && !opening) Panel {
+                    if (waiting.isNotEmpty() && !working && !opening && !listing && trial == null) Panel { HaulBar(waiting.size) { choosing = true } }
+                    if (m == null && !opening && !listing) Panel {
                         PanelTitle("Slice on this phone")
                         Quiet("Choose an STL, 3MF or ZIP, or find a model on the 3Drop tab. You can also share one to Nozzlewise from another app. It's sliced with your own Orca presets, never with the settings in the file.")
                     }
-                    if (m == null && !opening && recent.isNotEmpty()) Panel { PanelTitle("Recent models"); Recent(recent, true, slicer::forget) { slicer.open(it) } }
+                    if (m == null && !opening && !listing) Panel { PanelTitle("Calibration prints"); Quiet("Print a small test, pick the part that looks best, and the app keeps it for that filament."); Secondary("Show them", Modifier.fillMaxWidth()) { trying = true } }
+                    if (listing && c != null) Panel { Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { SpoolPicture(loaded?.color, 48.dp); Column(Modifier.weight(1f)) { Text(c.filament); Quiet(listOfNotNull("Nozzle ${(nozzle ?: 0) + 1}".takeIf { nozzles > 1 }, now?.flat?.json?.let { Tryout.now(it, "nozzle_diameter") }?.let { "${Inside.trim(it)} mm" }).joinToString(", ")) }; Secondary(if (changing) "Close" else "Change") { changing = !changing } } }
+                    trial?.let { TrialPanel(it, wide, !working, real?.isU1 == true) { w -> wide = w } }
+                    if (m == null && !opening && !listing && recent.isNotEmpty()) Panel { PanelTitle("Recent models"); Recent(recent, true, slicer::forget) { slicer.open(it) } }
                     if (m != null && again && !working) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Quiet("Set up as you left it last time.", Modifier.weight(1f)); TextButton(slicer::startFresh) { Text("Start fresh") } }
                     if (m != null && bed != null) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                             if (path != null) FilterChip(shown != null, { layers = true }, { Text("Layers") })
-                            Finger.entries.forEach { f -> FilterChip(shown == null && finger == f, { layers = false; finger = f }, { Text(f.label) }, enabled = !working) }
+                            Finger.entries.filter { trial == null || it != Finger.Face }.forEach { f -> FilterChip(shown == null && finger == f, { layers = false; finger = f }, { Text(f.label) }, enabled = !working) }
                         }
                         if (shown != null) LayersPanel(shown, layer, spoolTints, byNozzle && mixing, { byNozzle = it }) { layer = it } else {
                             if (finger != Finger.Look && !working) Quiet(if (finger == Finger.Move) "Drag ${if (stand.sumOf { it.size } > 1) "a model" else "to move the model"}${if (tower != null) (if (stand.sumOf { it.size } > 1) " or the tower" else ", or the tower") else ""}${if (stand.sumOf { it.size } > 1) " to move it, or beside them to turn the view" else ""}. Two fingers zoom and slide the view." else "Tap the side of the model that should lie on the bed.")
@@ -505,7 +549,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                     if (m != null && several && c != null) ColoursPanel(make!!, plan, spools, if (spools == null) "The app doesn't know yet what's loaded in the ${real?.printer?.name ?: "printer"}. " + (if (real == null && possible.size > 1) "Choose the printer at \"Send to\" below." else "Turn it on, then press Sync below. You can also choose the filaments yourself.") else if (real?.fresh() == false) "As last seen in the ${real.printer.name}. It isn't connected now." else null, nozzles, brands, materials, !working, plate?.items?.map { it.model.name.substringBeforeLast('.') }, byPart, ::dye.takeIf { canDye }, { slicer.colour(chosen.copy(one = it)) },
                         pots, { suggestion(make.colour(it).takeIf { !full }) }, { f, x -> if (x == null) mixingFor = f else mix(f, x) }, { f, n -> slicer.colour(chosen.copy(nozzles = plan!!.nozzles + (f to n), mixes = chosen.mixes - f)) }) { n, name -> slot(n)?.let { keep(n, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (n to name))) }
                     val b = bundles.find { it.name == c?.printer }
-                    if (c == null || b == null) Panel {
+                    if (listing && c != null && !changing) Unit else if (c == null || b == null) Panel {
                         PanelTitle("Bring in your Orca presets")
                         Quiet("In Orca on the computer, export the printer as a \"Printer config bundle\". Copy the .orca_printer file to this phone and choose it here. Do this once for each printer.")
                         Primary("Import a printer", Modifier.fillMaxWidth()) { import.launch(arrayOf("*/*")) }
@@ -515,11 +559,16 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                             syncing = true; fresh = false
                             scope.launch { val why = try { sync(real.printer.id) } finally { syncing = false }; fresh = why == null; if (why != null) { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(why) } }
                         }
+                        if (nozzles > 1 && real?.isU1 == true && sizes.isNotEmpty()) {
+                            var open by remember { mutableStateOf<Int?>(null) }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { sizes.forEach { (n, mm) -> AssistChip({ open = n }, { Text("Nozzle ${n + 1}, ${Inside.trim(mm)} mm") }, trailingIcon = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp)) }) } }
+                            open?.let { n -> NozzleSheet(real, Heater(if (n == 0) "extruder" else "extruder$n", 0.0, 0.0, true), tip = true) { open = null } }
+                        }
                         if (nozzles == 1 && real != null && (loaded != null || real.tellsLoaded)) {
                             var spool by remember { mutableStateOf(false) }
                             Row(Modifier.fillMaxWidth().clip(corner(0.6f)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(!working, "Change loaded filament", Role.Button) { spool = true }.padding(12.dp, 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                                 SpoolPicture(loaded?.color, 48.dp)
-                                Column(Modifier.weight(1f)) { Quiet("Loaded in the ${real.printer.name}"); Text(loaded?.words ?: "Not set"); if (loaded != null) SpoolColour(loaded.color) }
+                                Column(Modifier.weight(1f)) { Quiet("Loaded in the ${real.printer.name}"); Text(loaded?.words ?: "Not set"); if (loaded != null) SpoolColour(loaded.color); size?.let { Quiet("${Inside.trim(it)} mm nozzle") } }
                                 Secondary("Change", enabled = !working) { spool = true }
                             }
                             if (spool) PickLoaded(real) { spool = false }
@@ -529,7 +578,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                             whole.nozzles.sorted().forEach { n -> NozzleFilament(n, team.filaments[n].orEmpty(), spools?.slots?.getOrNull(n), brands, materials, !working) { i, name -> slot(i)?.let { keep(i, it, name, c) }; slicer.colour(chosen.copy(filaments = chosen.filaments + (i to name))) } }
                             Unlike(whole, team, materials)
                         }
-                        if (plan == null && nozzles > 1 && !full) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                        if (trial != null || listing) Unit else if (plan == null && nozzles > 1 && !full) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                             Secondary("Paint colors", Modifier.weight(1f), canDye, onClick = ::dye); if (whole == null && pots.isNotEmpty()) Secondary("Mix a color", Modifier.weight(1f), !working) { mixingFor = Mix.WHOLE }
                         } else if (plan == null && whole == null && pots.isNotEmpty()) Secondary("Mix a color", Modifier.fillMaxWidth(), !working) { mixingFor = Mix.WHOLE }
                         if (plan == null && whole == null) ChooseFilament("Filament", c.filament, brands, !working) { choose(c.copy(filament = it)); if (loaded != null) keep(nozzle ?: 0, loaded, it, c) }
@@ -550,9 +599,10 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                         }
                         Secondary("Import a printer", Modifier.fillMaxWidth(), enabled = !working) { import.launch(arrayOf("*/*")) }
                     }
-                    Arrange.slice(nozzles, boxes).forEach { box -> key(box.id) { when (box.id) {
+                    if (listing && c != null) TrialList(tested, !readying && now?.flat != null, real?.isU1 == true, { judging = it }, slicer::answered, ::start)
+                    if (trial == null && !listing) Arrange.slice(nozzles, boxes).forEach { box -> key(box.id) { when (box.id) {
                         "bed" -> if (bed != null && shown == null) if (m != null) PlatePanel(slicer.items().orEmpty().ifEmpty { plate?.items.orEmpty() }, seat, if (rest.none { (it.model.mesh.make?.filaments?.size ?: 1) > 1 } && (m.mesh.make?.filaments?.size ?: 1) < 2) null else if (nozzles > 1) "A model with several colors of its own prints in one here." else "Everything prints in one color.", !working && !opening, slicer::turnTo, slicer::takeOff) { adding = true }
-                        "place" -> if (m != null && bed != null && shown == null) if (own != null) PlacePanel(pose, own, !working && !shaping && !opening && turned?.turn === pose.turn, slicer::change, slicer::reshape, { slicer.reshape({ if (!it) scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar("It already lies the best way.") } }) { mesh, turn -> LayFlat.of(mesh, turn)?.let(turn::then) } }, { cutting = true }) { if (pose.copies > 1) removing = true else slicer.takeOff(seat) }
+                        "place" -> if (m != null && bed != null && shown == null) if (own != null) PlacePanel(pose, own, !working && !shaping && !opening && turned?.turn === pose.turn, slicer::change, slicer::reshape, { slicer.reshape({ if (!it) scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar("It already lies the best way.") } }) { mesh, turn -> LayFlat.of(mesh, turn)?.let(turn::then) } }, { cutting = true }, { molding = true }, mods.size) { if (pose.copies > 1) removing = true else slicer.takeOff(seat) }
                         "order" -> if (m != null && full && able) Panel {
                             PanelTitle("Order")
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -571,9 +621,10 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                 }
                 // Always in reach, whatever the list above is scrolled to.
                 Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp), Arrangement.spacedBy(8.dp)) {
-                    val s = state; val why = if (c == null) null else now?.trouble ?: Mix.UNLIKE.takeIf { team != null && team.mixes.values.any { it.unlike(team, materials) } } ?: Finer.LONE.takeIf { inside.more.vase && m != null && (full || pose.copies > 1 || (team?.model?.size ?: 1) > 1) } ?: Finer.HELD.takeIf { inside.more.vase && m != null && held } ?: laid.second.takeIf { full } ?: placed?.trouble ?: tower?.trouble ?: Tower.NO_ROOM.takeIf { count > 1 && wish.on && !(byPart && full) && placed != null && turned != null && now?.flat != null && tower == null }
+                    val s = state; val why = if (c == null) null else uneven ?: now?.trouble ?: Mix.UNLIKE.takeIf { team != null && team.mixes.values.any { it.unlike(team, materials) } } ?: Finer.LONE.takeIf { inside.more.vase && m != null && (full || pose.copies > 1 || (team?.model?.size ?: 1) > 1) } ?: Finer.HELD.takeIf { inside.more.vase && m != null && held } ?: laid.second.takeIf { full } ?: placed?.trouble ?: tower?.trouble ?: Tower.NO_ROOM.takeIf { count > 1 && wish.on && !(byPart && full) && placed != null && turned != null && now?.flat != null && tower == null }
                     when {
                         opening -> { Text("Opening the model"); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                        listing -> if (readying || c != null && now == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else now?.trouble?.let { Text(it, color = onPage(MaterialTheme.colorScheme.error)) }
                         m == null -> Primary("Choose a model", Modifier.fillMaxWidth()) { pick.launch(arrayOf("*/*")) }
                         s is SliceState.Working -> {
                             LinearProgressIndicator({ s.percent / 100f }, Modifier.fillMaxWidth())
@@ -608,7 +659,7 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
                         }
                         else -> {
                             (why ?: (s as? SliceState.Failed)?.why)?.let { Text(it, color = onPage(MaterialTheme.colorScheme.error)) }
-                            Primary("Slice", Modifier.fillMaxWidth(), enabled = why == null && wet == null && !shaping && now?.flat != null && turned?.turn === pose.turn && (!full || plate != null && plate.apart == apart)) { now?.flat?.let { slicer.fitted = heads?.high; slicer.slice(it.json, c?.printer.orEmpty(), if (plan != null || whole != null) spoolTints else if (nozzle == null) emptyList() else List(nozzles) { n -> slot(n)?.color }, team, plate) } }
+                            Primary("Slice", Modifier.fillMaxWidth(), enabled = why == null && wet == null && !shaping && now?.flat != null && turned?.turn === pose.turn && (!full || plate != null && plate.apart == apart)) { now?.flat?.let { slicer.fitted = heads?.high to size; slicer.slice(it.json, c?.printer.orEmpty(), if (plan != null || whole != null) spoolTints else if (nozzle == null) emptyList() else List(nozzles) { n -> slot(n)?.color }, team, plate) } }
                         }
                     }
                 }
@@ -616,9 +667,19 @@ fun SliceScreen(snack: SnackbarHostState, printers: List<PrinterState>, sync: su
         }
         BoxWithConstraints(Modifier.fillMaxSize().padding(pad)) {
             val high = maxHeight * 0.45f; val most = maxHeight * 0.6f
-            if (aside) {
+            val judged = judging
+            if (judged != null) Judge(judged, bed, real?.isU1 == true, maxWidth > maxHeight, most, { judging = null; choice?.takeIf { it.printer == judged.printer && materials.containsKey(judged.filament) }?.let { choose(it.copy(filament = judged.filament)) }; start(judged.tryout.trial) }) { found ->
+                judging = null; slicer.answered(judged)
+                if (found != null) scope.launch {
+                    val name = withContext(Dispatchers.Default) { presets.tune(judged.printer, judged.filament, judged.tryout.nozzle, found) }
+                    slicer.tuned(judged.printer, judged.filament, name)
+                    choice?.takeIf { it.printer == judged.printer && it.filament == judged.filament }?.let { c -> choose(c.copy(filament = name)); if (loaded != null) keep(nozzle ?: 0, loaded, name, c) }
+                    snack.currentSnackbarData?.dismiss(); snack.showSnackbar(if (name == judged.filament) "Saved in \"$name\"" else "Saved as \"$name\", your own copy under Custom. The original stays.", withDismissAction = true, duration = SnackbarDuration.Long)
+                }
+            } else if (aside) {
                 val tools: @Composable (Modifier) -> Unit = { mod -> val how = "One finger paints, or turns the view when it starts beside the model. Two slide and zoom."
                     if (painter != null) PaintPanel(painter, mod, how) { painting = false } else if (dyer != null) PaintPanel(dyer, mod, how) { dyeing = false }
+                    else if (mold != null) ModPanel(mold, if (nozzles < 2 || byPart && full) emptyList() else List(nozzles) { n -> "Nozzle ${n + 1}" + slot(n)?.type?.takeIf { it.isNotEmpty() }?.let { ", $it" }.orEmpty() }, held, mod, { slicer.support(supports.copy(on = true)) }) { molding = false }
                     else CutPanel(blade!!, mod, shaping, if (blade.keep == 0 && nozzles > 1 && (m?.mesh?.make?.filaments?.size ?: 1) > 1) "With both halves on the bed, each prints in one color. Keep one at a time to print it in all of its colors." else null, { cutting = false }) { slicer.divide(blade.slash, blade.keep != 2, blade.keep != 1, blade.pins()) } }
                 if (maxWidth > maxHeight) Row { picture(Modifier.weight(1f).fillMaxHeight()); tools(Modifier.width(400.dp).fillMaxHeight()) }
                 else Column { picture(Modifier.fillMaxWidth().weight(1f)); tools(Modifier.fillMaxWidth().heightIn(max = most)) }
@@ -955,9 +1016,6 @@ private fun Nozzles(p: PrinterState, spools: Spools?, chosen: Set<Int>, several:
 /** What the fitted nozzles don't go with. Suggestions: slicing works as ever. */
 @Composable
 private fun NozzleNotes(p: PrinterState, profile: JSONObject, used: List<Int>, preset: (Int) -> String, materials: Map<String, String>, harden: (List<Int>) -> Unit) {
-    val sizes = profile.optJSONArray("nozzle_diameter").doubles()
-    val other = used.filter { n -> val fitted = p.snap?.nozzles?.get(n)?.size ?: 0.0; fitted > 0 && sizes.getOrNull(n)?.let { abs(it - fitted) > 0.01 } == true }
-    if (other.isNotEmpty()) Text("The printer says ${nozzleWords(other.toSet())} ${if (other.size == 1) "is" else "are"} ${other.map { Inside.trim(p.snap!!.nozzles.getValue(it).size) }.distinct().joinToString(" and ")} mm, but this preset is for ${other.map { Inside.trim(sizes[it]) }.distinct().joinToString(" and ")} mm.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
     val worn = used.filter { it !in p.printer.hardened && Fitted.wears(profile, it, preset(it), materials[preset(it)].orEmpty()) }
     if (worn.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(corner()).box(edged = false).padding(16.dp, 10.dp, 8.dp, 2.dp)) { OnBox {
         Text("This filament wears down a nozzle that isn't hardened, and ${nozzleWords(worn.toSet())} ${if (worn.size == 1) "isn't" else "aren't"} marked as hardened.", Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
@@ -971,7 +1029,7 @@ private fun OnView(icon: androidx.compose.ui.graphics.vector.ImageVector, name: 
     FilledTonalButton(tap, Modifier.heightIn(min = 44.dp), enabled, contentPadding = PaddingValues(14.dp, 8.dp, 18.dp, 8.dp), elevation = ButtonDefaults.filledTonalButtonElevation(2.dp)) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(name) }
 
 @Composable
-private fun PlacePanel(pose: Pose, placed: Placed, enabled: Boolean, change: ((Pose) -> Pose) -> Unit, shape: ((Boolean) -> Unit, (Mesh, Turn) -> Turn?) -> Unit, lay: () -> Unit, cut: () -> Unit, remove: () -> Unit) = Panel {
+private fun PlacePanel(pose: Pose, placed: Placed, enabled: Boolean, change: ((Pose) -> Pose) -> Unit, shape: ((Boolean) -> Unit, (Mesh, Turn) -> Turn?) -> Unit, lay: () -> Unit, cut: () -> Unit, mold: () -> Unit, mods: Int, remove: () -> Unit) = Panel {
     var sizing by remember { mutableStateOf(false) }; var flipping by remember { mutableStateOf(false) }
     fun by(t: Turn) = shape({}) { _, now -> now.then(t) }
     fun turn(axis: Int, by: Int) = change { it.copy(turn = it.turn.then(Turn.about(axis, by))) }
@@ -995,11 +1053,12 @@ private fun PlacePanel(pose: Pose, placed: Placed, enabled: Boolean, change: ((P
             1 -> Box(m) { Pick(Icons.Outlined.Flip, "Mirror", null, enabled, Modifier.fillMaxWidth()) { flipping = true }
                 DropdownMenu(flipping, { flipping = false }) { listOf("Left to right" to Turn.stretch(-1.0, 1.0, 1.0), "Front to back" to Turn.stretch(1.0, -1.0, 1.0), "Top to bottom" to Turn.stretch(1.0, 1.0, -1.0)).forEach { (n, t) -> DropdownMenuItem({ Text(n) }, { flipping = false; by(t) }) } } }
             2 -> Pick(Icons.Outlined.ContentCut, "Cut", null, enabled, m, cut)
+            3 -> Pick(Icons.Outlined.Category, if (mods > 0) "Modifiers ($mods)" else "Modifiers", null, enabled, m, mold)
             else -> Pick(Icons.Outlined.DeleteOutline, "Remove", null, enabled, m, remove)
         } }
-        // With large letters they need two rows.
-        if (maxWidth > 270.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale) Row(row, gap) { repeat(4) { cell(it, Modifier.weight(1f)) } }
-        else Column(verticalArrangement = gap) { Row(row, gap) { cell(0, Modifier.weight(1f)); cell(1, Modifier.weight(1f)) }; Row(row, gap) { cell(2, Modifier.weight(1f)); cell(3, Modifier.weight(1f)) } }
+        // With large letters they need more rows.
+        val rows = (maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale).let { w -> if (w > 460.dp) listOf(listOf(0, 1, 2, 3, 4)) else if (w > 250.dp) listOf(listOf(0, 1, 4), listOf(2, 3)) else listOf(listOf(0, 1), listOf(2, 3), listOf(4)) }
+        Column(verticalArrangement = gap) { rows.forEach { l -> Row(row, gap) { l.forEach { cell(it, Modifier.weight(1f)) } } } }
     }
     if (!pose.turn.none || pose.copy(x = 0.0, y = 0.0, by = null) != Pose(turn = pose.turn)) TextButton({ change { Pose(x = it.x, y = it.y, by = it.by) } }, enabled = enabled) { Text("Start over") }
     if (sizing) SizeDialog(pose.percent, placed.size, { sizing = false }, ::by) { k -> change { it.copy(percent = k) } }

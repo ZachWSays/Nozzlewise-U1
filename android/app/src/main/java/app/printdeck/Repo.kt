@@ -617,6 +617,18 @@ class Repo(private val ctx: Context) {
             wake(); why.ifEmpty { null }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
     }
+    /** Notes the [size] of nozzle [n]: on a U1, where every device sees it, or else only here. Returns what went wrong. */
+    suspend fun setSize(id: String, n: Int, size: Double): String? {
+        val s = state(id) ?: return "That printer isn't in Nozzlewise any more."; if (!s.isU1) { edit(s.printer.copy(sizes = s.printer.sizes + (n to size))); return null }
+        val c = client(id) ?: return "That printer isn't in Nozzlewise any more."
+        return try {
+            val why = withTimeoutOrNull(20_000) { c.setSize(n, size) ?: "" } ?: "The printer didn't answer. Try again."
+            if (why.isEmpty()) state(id)?.printer?.let { edit(it.copy(sizes = it.sizes + (n to size))) }
+            wake(); why.ifEmpty { null }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
+    }
+    /** See [Moonraker.habits]. Null when the printer doesn't answer. */
+    suspend fun habits(id: String, n: Int): Habits? = try { withTimeoutOrNull(10_000) { client(id)?.habits(n) } } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
     fun setHardened(id: String, n: Int, on: Boolean) { state(id)?.printer?.let { edit(it.harden(n, on)) } }
 
     fun hold(id: String) { command(id, quiet = true) { pause() }; notifier.clear(id); alerts.drop { it.printer == id && (it.offerPause || it.camera) } }
@@ -671,6 +683,7 @@ class Repo(private val ctx: Context) {
                         failures = 0; turned = false; noteGone(id, 0)
                         lan?.here?.value?.place?.let { at -> state(id)?.printer?.let { p -> if (way == Way.Home && at !in p.places) edit(p.copy(places = (listOf(at) + p.places).take(4))) } }
                         if (snap.nozzles.values.any { it.high != null }) { val high = snap.nozzles.filterValues { it.high == true }.keys; state(id)?.printer?.let { p -> if (p.highFlow != high) edit(p.copy(highFlow = high)) } } // to slice with while it is off
+                        snap.nozzles.filterValues { it.size > 0 }.mapValues { it.value.size }.takeIf { it.isNotEmpty() }?.let { now -> state(id)?.printer?.let { p -> if (p.sizes != now) edit(p.copy(sizes = now)) } }
                         val clock = SystemClock.elapsedRealtime()
                         // An empty answer may only mean the camera service was still starting, so ask again now and then.
                         val camerasToo = camsAgain.remove(id)

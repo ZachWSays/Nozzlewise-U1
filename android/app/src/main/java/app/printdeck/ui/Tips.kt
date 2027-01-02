@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Brush
@@ -46,7 +48,7 @@ private class Tip(val icon: ImageVector, val title: String, val text: String)
 private val TIPS = listOf(
     "Printers" to listOfNotNull(
         Tip(Icons.Outlined.TouchApp, "Hold a printer in the list", if (BuildConfig.U1) "For updates, print history, maintenance, settings and remote access." else "For updates, print history, maintenance, settings and power."),
-        Tip(Icons.Outlined.Palette, if (BuildConfig.U1) "Tap a toolhead" else "Tap a U1 toolhead", "To set its filament, color, temperature and nozzle, or to load and unload it. With Spoolman on the paxx12 firmware, also to choose its spool."),
+        Tip(Icons.Outlined.Palette, if (BuildConfig.U1) "Tap a toolhead" else "Tap a U1 toolhead", "To set its filament, color, temperature and nozzle size, or to load and unload it. With Spoolman on the paxx12 firmware, also to choose its spool."),
         Tip(Icons.Outlined.Straighten, if (BuildConfig.U1) "Calibrate the printer" else "Calibrate the U1", "In the menu at the top right of its page, or in the list's own menu. The app says which ones run by themselves and which need you."),
         if (BuildConfig.U1) null else Tip(Icons.Outlined.Palette, "Tap Loaded filament", "On the Creator Pro, to say which filament and color is in it."),
         Tip(Icons.Outlined.SwapHoriz, if (BuildConfig.U1) "Print with other nozzles" else "Print with other U1 nozzles", "In the window before a print starts, tap the nozzle beside a color. It is for that print only, and nothing has to be sliced again."),
@@ -62,6 +64,8 @@ private val TIPS = listOf(
         Tip(Icons.Outlined.ZoomOutMap, "Use two fingers", "To zoom and slide the view at any time."),
         Tip(Icons.Outlined.OpenWith, "Tap Lay on a face", "Then tap the side of the model that should sit on the bed."),
         Tip(Icons.Outlined.ContentCut, "Cut a model in two", "Tap Cut under the model's size. It can add pins and holes, so the halves line up when you put them back together."),
+        Tip(Icons.Outlined.Category, "Change only part of a model", "Tap Modifiers beside Cut. Put a shape over the part, then give it more infill or walls, another filament, a hole, or its own supports."),
+        Tip(Icons.Outlined.Science, "Print a calibration", "With the sliders at the top of the Slice tab. Start with the temperature tower, then tap the part that came out best. The app saves it for that filament."),
         Tip(Icons.Outlined.Tune, "Speed, temperature and surface", "They are under Advanced settings in the Slice tab, with ironing, fuzzy skin and vase mode. Your presets stay as they are."),
         Tip(Icons.Outlined.Brush, "Paint supports", "Open Supports in the Slice tab with Normal or Tree on. Blue gets a support, red never does. Fill a whole face with one tap."),
         Tip(Icons.Outlined.FormatColorFill, "Paint colors", "On a U1, under Print with in the Slice tab. Paint the model with your loaded spools, by brush or a whole face at a time."),

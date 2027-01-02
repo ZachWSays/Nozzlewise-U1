@@ -104,9 +104,9 @@ class Knife(val axis: Int, val at: Double, val low: Boolean, val high: Boolean)
  * Everything in one picture. Colors are 0xRRGGBB. [tints] are those of the model's filaments, or none to draw it all in [body]. With [spools], by nozzle,
  * the layers are in the colors they print in. [tower] is the room kept for the tower, drawn in [ground] with an edge in [edge].
  * [coats] are what is painted on the model, for its supports or in color, in the colors [dyes], which are [glow] times as bright as the model's own. [parts], if there are any, are drawn instead of the [copies], the wrong ones in
- * [alarm]. [ring] goes around what is being moved, as a strip of points. The [knife] shows as a line around the model.
+ * [alarm]. [ring] goes around what is being moved, as a strip of points. The [knife] shows as a line around the model, and [ghosts] as see-through shapes over it.
  */
-class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList(), val glow: Float = 1.4f, val parts: List<Chunk> = emptyList(), val alarm: Int = body, val ring: FloatArray? = null, val knife: Knife? = null)
+class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList(), val glow: Float = 1.4f, val parts: List<Chunk> = emptyList(), val alarm: Int = body, val ring: FloatArray? = null, val knife: Knife? = null, val ghosts: List<Ghost> = emptyList())
 
 object Shaders {
     const val MODEL = """#version 300 es
@@ -136,6 +136,19 @@ void main() {
     color.rgb = mix(color.rgb, uPaper, d < 0.0 ? uFade.x : uFade.y);
     if (abs(d) < fwidth(d) * 1.6) color.rgb = uEdge;
   }
+}"""
+    /** See-through, and lit like the model. */
+    const val GHOST = """#version 300 es
+precision highp float;
+in vec3 vAt;
+flat in int vTone;
+uniform vec3 uColor, uBack;
+uniform float uAlpha;
+out vec4 color;
+void main() {
+  vec3 n = normalize(cross(dFdx(vAt), dFdy(vAt)));
+  float l = 0.62 + 0.42 * abs(dot(n, uBack));
+  color = vec4(min(uColor * l, vec3(1.0)) * uAlpha, uAlpha);
 }"""
     const val FLAT = """#version 300 es
 precision highp float;
@@ -233,7 +246,8 @@ abstract class Drawer(private val broken: () -> Unit) : GLSurfaceView.Renderer {
 /** Draws [scene] each time it is asked to. */
 class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
     @Volatile var scene: Scene? = null
-    private var model = 0; private var flat = 0; private var line = 0
+    private var model = 0; private var flat = 0; private var line = 0; private var glass = 0
+    private val shapes = HashMap<FloatArray, Int>()
     private var bar = 0; private var body = 0; private var bodyOf: java.nio.FloatBuffer? = null; private var tones = 0
     /** What is painted, with its places and its tones in the graphics memory. */
     private var coats = HashMap<Drawn, Pair<Int, Int>>()
@@ -242,9 +256,9 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // A new surface has lost everything that was put in the graphics memory.
-        bodyOf = null; plateOf = null; linesOf = null; coats.clear(); lines = IntArray(0); body = 0; tones = 0; plate = 0; dead = false
+        bodyOf = null; plateOf = null; linesOf = null; coats.clear(); shapes.clear(); lines = IntArray(0); body = 0; tones = 0; plate = 0; dead = false
         guard {
-            model = program(Shaders.MODEL, Shaders.FACET); flat = program(Shaders.MODEL, Shaders.FLAT); line = program(Shaders.LINE, Shaders.PLAIN)
+            model = program(Shaders.MODEL, Shaders.FACET); flat = program(Shaders.MODEL, Shaders.FLAT); line = program(Shaders.LINE, Shaders.PLAIN); glass = program(Shaders.MODEL, Shaders.GHOST)
             bar = buffer(floats(Shaders.BAR))
         }
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -306,6 +320,14 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
                 for (p in c.copies) { set(model, "uPlace", p); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, c.look.tone.size * 3) }
             }
             GLES30.glDisableVertexAttribArray(1); GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
+        }
+        shapes.keys.filter { k -> s.ghosts.none { it.xyz === k } }.forEach { k -> shapes.remove(k)?.let(::drop) }
+        if (s.ghosts.isNotEmpty()) {
+            GLES30.glUseProgram(glass); set(glass, "uEye", eye); GLES30.glUniform3fv(at(glass, "uBack"), 1, back, 0); GLES30.glVertexAttrib1f(1, 0f); GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            // Faintly through the model first, then what is in front of it.
+            for (through in listOf(true, false)) { if (through) GLES30.glDisable(GLES30.GL_DEPTH_TEST) else GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+                for (g in s.ghosts) { points(shapes.getOrPut(g.xyz) { buffer(floats(g.xyz)) }); set(glass, "uPlace", g.place); color(glass, g.color); GLES30.glUniform1f(at(glass, "uAlpha"), (if (through) 0.16f else 0.3f) * if (g.strong) 1.5f else 1f); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, g.xyz.size / 3) } }
+            GLES30.glDisable(GLES30.GL_BLEND)
         }
         s.path?.let { p ->
             if (linesOf !== p) { lines.forEach(::drop); lines = IntArray(0); linesOf = null; lines = IntArray(p.chunks.size) { buffer(p.chunks[it], p.chunks[it].capacity()) }; linesOf = p }

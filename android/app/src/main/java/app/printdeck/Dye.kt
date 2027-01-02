@@ -56,6 +56,6 @@ fun Mesh.dyed(): Marks {
 fun Mesh.dyed(d: Dye): Mesh {
     val from = make; val pieces = from?.pieces?.takeIf { it.isNotEmpty() } ?: listOf(Piece(Role.Solid, 1, FloatArray(xyz.capacity()) { xyz.get(it) }, IntArray(triangles * 3) { it }, null, Piece.HERE)); var before = 0
     val now = pieces.map { p -> if (p.role != Role.Solid) p else { val n = p.corners.size / 3; val at = before; before += n; val over = p.mirrored; var some = false
-        val paint = Array(n) { t -> d.marks.text(at + t, over)?.also { some = true } }; Piece(p.role, p.filament, p.xyz, p.corners, paint.takeIf { some }, p.at) } }
+        val paint = Array(n) { t -> d.marks.text(at + t, over)?.also { some = true } }; Piece(p.role, p.filament, p.xyz, p.corners, paint.takeIf { some }, p.at, p.set) } }
     return Mesh(xyz, (from ?: Make(emptyList(), emptyList())).of(now, d.inks).takeIf { it.cuts || it.filaments.size > 1 }, painted)
 }

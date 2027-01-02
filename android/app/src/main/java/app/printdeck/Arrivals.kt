@@ -78,6 +78,8 @@ class ThreeMf private constructor(private val title: String, private val main: S
     private class Settings { val names = HashMap<Int, String>(); val kinds = HashMap<Pair<Int, Int>, String>(); val plates = ArrayList<Plate>()
         /** The filament each model is set to, and each of its parts that has its own, by model and part. */
         val filament = HashMap<Int, Int>(); val own = HashMap<Pair<Int, Int>, Int>()
+        /** What is said about a part that changes what is inside it. */
+        val said = HashMap<Pair<Int, Int>, HashMap<String, String>>()
         /** The colors of the filaments, and for each plate whether its maker set a color change or a pause at some height. */
         var colours: List<Int?> = emptyList(); val changes = HashSet<Int>(); val pauses = HashSet<Int>() }
 
@@ -104,7 +106,7 @@ class ThreeMf private constructor(private val title: String, private val main: S
     }
 
     private fun offer(name: String, about: String, items: List<Item>, stops: String?): Offer? {
-        var n = 0L; for (i in items) walk(i) { s, _, kind, _ -> if (kind == NORMAL) n += s.corners.size / 3 }
+        var n = 0L; for (i in items) walk(i) { s, _, kind, _, _ -> if (kind == NORMAL) n += s.corners.size / 3 }
         if (n == 0L) return null
         return Offer(name, about, stops?.let { "Its maker made it so that the print $it at a certain height. Nozzlewise leaves that out." }) { mesh(items, n) }
     }
@@ -112,9 +114,12 @@ class ThreeMf private constructor(private val title: String, private val main: S
     private fun mesh(items: List<Item>, n: Long): Mesh {
         if (n > Mesh.MOST) throw Mesh.TooDetailed()
         val out = Mesh.room(n.toInt() * 9); val pieces = ArrayList<Piece>(); val cuts = ArrayList<Pair<Item, DoubleArray>>(); val solids = ArrayList<Pair<Item, DoubleArray>>(); val said = ArrayList<Twig?>(); var some = false
-        for (i in items) walk(i) { s, m, kind, filament ->
-            val role = Role.entries.find { it.word == kind }?.takeIf { it != Role.Zone || filament != null } ?: return@walk
-            val p = Piece(role, filament ?: settings.filament[i.id] ?: 1, s.xyz, s.corners, s.paint.takeIf { role == Role.Solid }, m); pieces += p
+        val mods = ArrayList<Mod>(); var nth = 0
+        for (i in items) walk(i) { s, m, kind, filament, part ->
+            val role = Role.entries.find { it.word == kind } ?: return@walk; val set = settings.said[i.id to part].orEmpty()
+            // Shapes that only change settings or supports can be changed in the app, like those put there by hand.
+            if (role == Role.Block || role == Role.Hold || role == Role.Zone && (filament == null || filament == (settings.filament[i.id] ?: 1))) { nth++; if (mods.size < Mod.MOST) Mod.of(role, s.xyz, s.corners, m, set, nth)?.takeIf { !it.idle }?.let { mods += it }; return@walk }
+            val p = Piece(role, filament ?: settings.filament[i.id] ?: 1, s.xyz, s.corners, s.paint.takeIf { role == Role.Solid }, m, if (role == Role.Zone) Extra.of(set).settings(org.json.JSONObject()) else emptyMap()); pieces += p
             if (items.size > 1 && role != Role.Zone) (if (role == Role.Cut) cuts else solids) += i to box(p)
             if (role != Role.Solid) return@walk
             val flipped = p.mirrored; if (s.supports != null) some = true
@@ -125,7 +130,7 @@ class ThreeMf private constructor(private val title: String, private val main: S
         if (cuts.any { (i, c) -> solids.any { (j, s) -> i !== j && (0..2).all { c[it] < s[3 + it] && s[it] < c[3 + it] } } }) throw NoModel("A shape that cuts a hole in one of these models also reaches into another. Open the models one at a time.")
         val make = Make(pieces, settings.colours).takeIf { it.cuts || it.filaments.size > 1 }
         if (some) while (said.size < n) said += null
-        return Mesh(out.apply { rewind() }, make, if (some) Marks.of(said) else null).checked() ?: throw NoModel("This 3MF file is damaged.")
+        return Mesh(out.apply { rewind() }, make, if (some) Marks.of(said) else null, mods).checked() ?: throw NoModel("This 3MF file is damaged.")
     }
     private fun box(p: Piece): DoubleArray {
         val b = DoubleArray(6) { if (it < 3) Double.MAX_VALUE else -Double.MAX_VALUE }
@@ -133,16 +138,16 @@ class ThreeMf private constructor(private val title: String, private val main: S
         return b
     }
 
-    /** Visits the shapes an item is made of, each with its place, what it's for, and its filament if it has one of its own. */
-    private fun walk(i: Item, visit: (Shape, DoubleArray, String, Int?) -> Unit) {
+    /** Visits the shapes an item is made of, each with its place, what it's for, its filament if it has one of its own, and which part it is or belongs to. */
+    private fun walk(i: Item, visit: (Shape, DoubleArray, String, Int?, Int) -> Unit) {
         var steps = 0
-        fun go(path: String?, id: Int, at: DoubleArray, kind: String, filament: Int?, depth: Int) {
+        fun go(path: String?, id: Int, at: DoubleArray, kind: String, filament: Int?, depth: Int, top: Int) {
             val s = shape(path, id) ?: return
             if (depth > 16 || steps++ > 20_000) throw NoModel("This 3MF file is put together in a way Nozzlewise can't follow.")
-            if (s.corners.isNotEmpty()) visit(s, at, kind, filament)
-            for (p in s.parts) { val part = i.id to p.id; go(p.path ?: path, p.id, then(p.at, at), settings.kinds[part]?.takeIf { depth == 0 } ?: kind, settings.own[part]?.takeIf { depth == 0 } ?: filament, depth + 1) }
+            if (s.corners.isNotEmpty()) visit(s, at, kind, filament, top)
+            for (p in s.parts) { val part = i.id to p.id; go(p.path ?: path, p.id, then(p.at, at), settings.kinds[part]?.takeIf { depth == 0 } ?: kind, settings.own[part]?.takeIf { depth == 0 } ?: filament, depth + 1, if (depth == 0) p.id else top) }
         }
-        go(i.path, i.id, i.at, settings.kinds[i.id to i.id] ?: NORMAL, settings.own[i.id to i.id], 0)
+        go(i.path, i.id, i.at, settings.kinds[i.id to i.id] ?: NORMAL, settings.own[i.id to i.id], 0, i.id)
     }
 
     companion object {
@@ -238,6 +243,7 @@ class ThreeMf private constructor(private val title: String, private val main: S
                         "plater_name" -> plate?.name = v
                         "object_id" -> if (inModel) id = v.toIntOrNull() ?: -1
                         "instance_id" -> if (inModel) nth = v.toIntOrNull() ?: 0
+                        else -> if (plate == null && part >= 0 && to.kinds[model to part] == Role.Zone.word) to.said.getOrPut(model to part) { HashMap() }[a.getValue("key").orEmpty()] = v
                     } }
                 }
             }

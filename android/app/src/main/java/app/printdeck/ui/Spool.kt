@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,11 +48,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.printdeck.Filaments
+import app.printdeck.Inside
 import app.printdeck.Printer
 import app.printdeck.PrinterState
 import app.printdeck.Tint
 import app.printdeck.Shared
 import app.printdeck.repo
+import kotlinx.coroutines.launch
 
 /** A cardboard spool with this color wound on it; grey when the color isn't known. */
 @Composable
@@ -133,6 +136,12 @@ fun LoadedMenu(s: PrinterState, close: () -> Unit) = OnBox {
         if (p.loaded.isNotEmpty()) {
             Text("Color", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleMedium)
             Colours(p.loadedColour, 6) { x -> set { it.copy(loadedColour = x) } }
+        }
+        Column(Modifier.padding(horizontal = 24.dp), Arrangement.spacedBy(4.dp)) {
+            val size = p.sizes[0]; val scope = rememberCoroutineScope()
+            Text("Nozzle size", style = MaterialTheme.typography.titleMedium)
+            Sizes(size ?: 0.4, true) { to -> scope.launch { repo.setSize(p.id, 0, to) } }
+            Quiet("Layer heights and speeds in the slicer follow it. This is only saved here." + (if (size != null && size != 0.4) " Klipper has to know as well: set nozzle_diameter to ${Inside.trim(size)} in printer.cfg." else if (size != null) " In printer.cfg, nozzle_diameter has to say 0.4 as well." else ""))
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             if (p.loaded.isNotEmpty()) TextButton({ set { it.copy(loaded = "", loadedColour = null) }; close() }) { Text("Not set") }

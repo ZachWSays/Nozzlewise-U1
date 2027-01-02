@@ -29,6 +29,8 @@ data class Printer(
     val loadedAt: Long = 0, val hardenedAt: Map<Int, Long> = emptyMap(),
     /** Whether its page shows the print in 3D instead of the camera, while there is one. */
     val solid: Boolean = false,
+    /** The size of each nozzle in mm, as the U1 last said or as the person did for another printer. Empty when nobody has. */
+    val sizes: Map<Int, Double> = emptyMap(),
 ) {
     val base get() = "http://$host:$port"
     fun harden(n: Int, on: Boolean, at: Long = Shared.now(hardenedAt[n] ?: 0)) = copy(hardened = if (on) hardened + n else hardened - n, hardenedAt = hardenedAt + (n to at))
@@ -36,7 +38,7 @@ data class Printer(
     val web get() = "http://$host"
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("host", host).put("port", port)
-        .put("apiKey", apiKey).put("watchCamera", watchCamera).put("autoPause", autoPause).put("camera", camera).put("plug", plug?.toJson()).put("loaded", loaded).put("loadedColour", loadedColour).put("care", JSONArray(care.map { it.toJson() })).put("layout", JSONObject().apply { layout.forEach { (k, v) -> put(k, JSONArray(v)) } }).apply { if (serial.isNotEmpty()) put("serial", serial); if (places.isNotEmpty()) put("places", JSONArray(places)); if (away.isNotEmpty()) put("away", away); if (tail.isNotEmpty()) put("tail", tail); if (loadedAt > 0) put("loadedAt", loadedAt); if (solid) put("solid", true); if (highFlow.isNotEmpty()) put("highFlow", JSONArray(highFlow.sorted())); if (hardened.isNotEmpty()) put("hardened", JSONArray(hardened.sorted())); if (hardenedAt.isNotEmpty()) put("hardenedAt", JSONObject().apply { hardenedAt.forEach { (n, at) -> put("$n", at) } }) }
+        .put("apiKey", apiKey).put("watchCamera", watchCamera).put("autoPause", autoPause).put("camera", camera).put("plug", plug?.toJson()).put("loaded", loaded).put("loadedColour", loadedColour).put("care", JSONArray(care.map { it.toJson() })).put("layout", JSONObject().apply { layout.forEach { (k, v) -> put(k, JSONArray(v)) } }).apply { if (serial.isNotEmpty()) put("serial", serial); if (places.isNotEmpty()) put("places", JSONArray(places)); if (away.isNotEmpty()) put("away", away); if (tail.isNotEmpty()) put("tail", tail); if (loadedAt > 0) put("loadedAt", loadedAt); if (solid) put("solid", true); if (sizes.isNotEmpty()) put("sizes", JSONObject().apply { sizes.forEach { (n, mm) -> put("$n", mm) } }); if (highFlow.isNotEmpty()) put("highFlow", JSONArray(highFlow.sorted())); if (hardened.isNotEmpty()) put("hardened", JSONArray(hardened.sorted())); if (hardenedAt.isNotEmpty()) put("hardenedAt", JSONObject().apply { hardenedAt.forEach { (n, at) -> put("$n", at) } }) }
 
     companion object {
         private fun numbers(o: JSONObject, key: String) = o.optJSONArray(key).doubles().map { it.toInt() }.toSet()
@@ -46,6 +48,7 @@ data class Printer(
             o.optJSONObject("layout")?.let { l -> listOf(Arrange.PRINT, Arrange.CONTROL).filter(l::has).associateWith { l.optJSONArray(it).strings() } }.orEmpty(),
             o.optString("serial"), o.optJSONArray("places")?.strings().orEmpty(), o.optString("away"), numbers(o, "highFlow"), numbers(o, "hardened"), o.optString("tail"), o.optLong("loadedAt"),
             o.optJSONObject("hardenedAt")?.let { h -> h.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.let { it to h.optLong(k) } }.toMap() }.orEmpty(), o.optBoolean("solid"),
+            o.optJSONObject("sizes")?.let { h -> h.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.let { it to h.optDouble(k) } }.filter { it.second in 0.1..2.0 }.toMap() }.orEmpty(),
         )
     }
 }
@@ -69,6 +72,8 @@ data class Heater(val name: String, val temp: Double, val target: Double, val nu
 /** What the printer says about the nozzle in one toolhead. Snapmaker's firmware knows its size and its flow, older ones not the flow. Whether it is hardened, none does. */
 data class Fitted(val size: Double, val high: Boolean?) {
     companion object {
+        /** The sizes the U1 knows, and the slicers have presets for. */
+        val SIZES = listOf(0.2, 0.4, 0.6, 0.8)
         const val HIGH = "high_flow"
         private val ROUGH = Regex("[- ](CF|GF)\\b|glow|wood|metal", RegexOption.IGNORE_CASE)
         /** Whether the filament of this preset wears down a nozzle that isn't hardened: by what the preset asks for, or by its name. */

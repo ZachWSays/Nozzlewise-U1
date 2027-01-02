@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.printdeck.BuildConfig
 import app.printdeck.Filaments
+import app.printdeck.Fitted
 import app.printdeck.Heater
 import app.printdeck.Inside
 import app.printdeck.PrinterState
@@ -87,15 +90,15 @@ private enum class Page(val title: String) { All(""), Spool("Spool"), Filament("
 /** What opens from a toolhead: the filament the printer has on record for it, its color, and the nozzle's temperature. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NozzleSheet(s: PrinterState, h: Heater, close: () -> Unit) =
-    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainer) { NozzleMenu(s, h, close) }
+fun NozzleSheet(s: PrinterState, h: Heater, tip: Boolean = false, close: () -> Unit) =
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainer) { NozzleMenu(s, h, tip, close) }
 
 @Composable
-fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
+fun NozzleMenu(s: PrinterState, first: Heater, tip: Boolean = false, close: () -> Unit) = OnBox { // [tip]: open at the nozzle itself
     val repo = LocalContext.current.repo; val scope = rememberCoroutineScope()
     val h = s.snap?.heaters?.find { it.name == first.name } ?: first
     val n = h.tool ?: 0; val slot = s.snap?.spools?.slots?.getOrNull(n)
-    var page by remember { mutableStateOf(Page.All) }
+    var page by remember { mutableStateOf(if (tip) Page.Tip else Page.All) }
     var saving by remember { mutableStateOf(false) }; var trouble by remember { mutableStateOf<String?>(null) }
     val store = LocalContext.current.presets; val names by store.named.collectAsState(); val named = store.nameOf(s.printer.id, n, slot, names)
     val bundles by store.bundles.collectAsState(); val size = s.snap?.nozzles?.get(n)?.size
@@ -135,7 +138,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
                 if (s.isU1) {
                     HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                     val f = s.snap?.nozzles?.get(n)
-                    Line("Nozzle", listOfNotNull(f?.size?.takeIf { it > 0 }?.let { "${Inside.trim(it)} mm" }, if (n in s.printer.highFlow) "high flow" else "standard flow", if (n in s.printer.hardened) "hardened" else null).joinToString(", "), true) { page = Page.Tip }
+                    Line("Nozzle", listOfNotNull((f?.size?.takeIf { it > 0 } ?: s.printer.sizes[n])?.let { "${Inside.trim(it)} mm" }, if (n in s.printer.highFlow) "high flow" else "standard flow", if (n in s.printer.hardened) "hardened" else null).joinToString(", "), true) { page = Page.Tip }
                 }
                 if (s.isU1 && Feeder.MACRO in s.macros) { HorizontalDivider(Modifier.padding(horizontal = 24.dp)); Feeding(s, n, slot) }
                 if (saving) LinearProgressIndicator(Modifier.fillMaxWidth().padding(24.dp, 12.dp).semantics { contentDescription = "Saving on the printer" })
@@ -148,6 +151,10 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
             } ?: FilamentList(slot) { save(it, null) }
             Page.Colour -> Colours(slot?.color) { save(null, it) }
             Page.Tip -> Column(Modifier.padding(24.dp, 8.dp), Arrangement.spacedBy(12.dp)) {
+                val size = s.snap?.nozzles?.get(n)?.size?.takeIf { it > 0 } ?: s.printer.sizes[n]; val fixed = when { s.snap == null -> "Turn the printer on to change this."; s.snap.busy -> "It's printing. This can be changed after the print."; s.snap.nozzles[n]?.high == null -> "Set this on the printer's own screen."; else -> null }
+                Text("Size", style = MaterialTheme.typography.titleMedium)
+                Sizes(size, fixed == null && !saving) { to -> saving = true; trouble = null; scope.launch { try { trouble = repo.setSize(s.printer.id, n, to) } finally { saving = false } } }
+                Quiet(fixed ?: "Saved on the printer. Layer heights, speeds and filament settings in the slicer follow it.")
                 val high = n in s.printer.highFlow; val told = s.snap?.nozzles?.get(n)?.high != null; val busy = told && s.snap?.busy == true
                 fun flow(to: Boolean) { if (to == high || saving) return; saving = true; trouble = null; scope.launch { try { trouble = repo.setFlow(s.printer.id, n, to) } finally { saving = false } } }
                 Text("Flow", style = MaterialTheme.typography.titleMedium)
@@ -159,7 +166,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
                 trouble?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 val hard = n in s.printer.hardened
                 Row(Modifier.fillMaxWidth().toggleable(hard, role = Role.Switch) { repo.setHardened(s.printer.id, n, it) }.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("Hardened", style = MaterialTheme.typography.titleMedium); Quiet("For filaments with carbon or glass fibre, which wear down other nozzles. The printer can't tell, so " + if (BuildConfig.U1) "it's kept in this app." else "say it here. Your other devices with Nozzlewise take it over.") }
+                    Column(Modifier.weight(1f)) { Text("Hardened", style = MaterialTheme.typography.titleMedium); Quiet("For filaments with carbon or glass fiber, which wear down other nozzles. The printer can't tell, so " + if (BuildConfig.U1) "it's kept in this app." else "say it here. Your other devices with Nozzlewise take it over.") }
                     Switch(hard, null)
                 }
             }
@@ -173,6 +180,13 @@ fun NozzleMenu(s: PrinterState, first: Heater, close: () -> Unit) = OnBox {
             }
         }
     }
+}
+
+/** What size a nozzle has, in mm. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Sizes(size: Double?, enabled: Boolean, choose: (Double) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Fitted.SIZES.forEach { x -> val on = size != null && kotlin.math.abs(size - x) < 0.01; FilterChip(on, { if (!on) choose(x) }, { Text("${Inside.trim(x)} mm") }, enabled = enabled) }
 }
 
 /** Load and Unload, and how far the printer is with it. */

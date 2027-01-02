@@ -5,18 +5,18 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-/** How a model was set up when it was last on the bench. Colors follow the spools, so of those only "all in one" is kept. [marks] is [Marks.kept], [CLEARED], or null for what the file itself says, and so is [dye] for its painted colors, with [inks] for those the file has none for. */
-data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val inside: Inside = Inside(), val one: Boolean = false, val base: Int? = null, val face: Int? = null, val tower: TowerWish = TowerWish(), val only: Boolean = false, val bore: String? = null, val marks: String? = null, val dye: String? = null, val inks: Map<Int, Int> = emptyMap()) {
+/** How a model was set up when it was last on the bench. Colors follow the spools, so of those only "all in one" is kept. [marks] is [Marks.kept], [CLEARED], or null for what the file itself says, and so is [dye] for its painted colors, with [inks] for those the file has none for. [mods] is what [Mod] writes, or null for the shapes that the file has. */
+data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val inside: Inside = Inside(), val one: Boolean = false, val base: Int? = null, val face: Int? = null, val tower: TowerWish = TowerWish(), val only: Boolean = false, val bore: String? = null, val marks: String? = null, val dye: String? = null, val inks: Map<Int, Int> = emptyMap(), val mods: String? = null) {
     fun toJson(): JSONObject = JSONObject().put("turn", JSONArray(pose.turn.m.toList())).put("percent", pose.percent).put("copies", pose.copies).put("x", pose.x).put("y", pose.y).put("one", one).apply {
         supports?.let { put("supports", it) }; inside.walls?.let { put("walls", it) }; inside.infill?.let { put("infill", it) }; inside.pattern?.let { put("pattern", it) }
         inside.layer?.let { put("layer", it) }; inside.brim?.let { put("brim", it) }; inside.brimWidth?.let { put("brimWidth", it) }; inside.top?.let { put("top", it) }; inside.bottom?.let { put("bottom", it) }; inside.seam?.let { put("seam", it) }
         inside.more.let { m -> m.speed?.let { put("speed", it) }; if (m.nozzles.isNotEmpty()) put("hotter", JSONObject(m.nozzles.mapKeys { "${it.key}" })); m.bed?.let { put("warmer", it) }; m.iron?.let { put("iron", it) }; m.fuzzy?.let { put("fuzzy", it) }; if (m.vase) put("vase", true); m.holes?.let { put("holes", it) }; m.foot?.let { put("foot", it) } }
         base?.let { put("base", it) }; face?.let { put("face", it) }; if (!tower.on) put("noTower", true); tower.wall?.let { put("towerWall", it) }; if (tower.moved) put("towerX", tower.x).put("towerY", tower.y)
-        pose.by?.let { l -> put("by", JSONArray(l.map { JSONArray(listOf(it.x, it.y)) })) }; if (only) put("onlyPainted", true); bore?.let { put("bore", it) }; marks?.let { put("marks", it) }; dye?.let { put("dye", it); put("inks", JSONObject(inks.mapKeys { (n, _) -> "$n" })) }
+        pose.by?.let { l -> put("by", JSONArray(l.map { JSONArray(listOf(it.x, it.y)) })) }; if (only) put("onlyPainted", true); bore?.let { put("bore", it) }; marks?.let { put("marks", it) }; dye?.let { put("dye", it); put("inks", JSONObject(inks.mapKeys { (n, _) -> "$n" })) }; mods?.let { put("mods", JSONArray(it)) }
     }
     /** The colors that were painted on a model with this many triangles, or null when none were. */
     fun dyed(triangles: Int): Dye? = dye?.let { if (it == CLEARED) Marks.blank(triangles) else Marks.of(it, triangles, Dye.MOST) }?.let { Dye(it, inks) }
-    val plain get() = pose.turn.none && pose.percent == 100.0 && pose.copies == 1 && pose.x == 0.0 && pose.y == 0.0 && pose.by == null && supports == null && inside == Inside() && !one && base == null && face == null && tower.copy(kind = null) == TowerWish() && !only && bore == null && marks == null && dye == null
+    val plain get() = pose.turn.none && pose.percent == 100.0 && pose.copies == 1 && pose.x == 0.0 && pose.y == 0.0 && pose.by == null && supports == null && inside == Inside() && !one && base == null && face == null && tower.copy(kind = null) == TowerWish() && !only && bore == null && marks == null && dye == null && mods == null
 
     companion object {
         /** For [marks] and [dye] when the owner took out all that the file came with. */
@@ -31,7 +31,7 @@ data class Setup(val pose: Pose = Pose(), val supports: Boolean? = null, val ins
                     o.optString("iron").ifEmpty { null }, o.optString("fuzzy").ifEmpty { null }, o.optBoolean("vase"), num("holes")?.coerceIn(-1.0, 1.0), num("foot")?.coerceIn(0.0, 1.0))), o.optBoolean("one"),
                 num("base")?.toInt()?.takeIf { it >= 0 }, num("face")?.toInt()?.takeIf { it >= 0 }, TowerWish(!o.optBoolean("noTower"), null, num("towerWall")?.toInt()?.takeIf { it >= 0 }, num("towerX"), num("towerY")).let { if (it.moved) it else it.copy(x = null, y = null) },
                 o.optBoolean("onlyPainted"), o.optString("bore").ifEmpty { null }, o.optString("marks").ifEmpty { null }, o.optString("dye").ifEmpty { null },
-                o.optJSONObject("inks")?.let { h -> h.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.takeIf { it in 1..Dye.MOST }?.let { it to (h.optInt(k) and 0xFFFFFF) } }.toMap() }.orEmpty())
+                o.optJSONObject("inks")?.let { h -> h.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.takeIf { it in 1..Dye.MOST }?.let { it to (h.optInt(k) and 0xFFFFFF) } }.toMap() }.orEmpty(), o.optJSONArray("mods")?.toString())
         }
     }
 }

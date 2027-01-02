@@ -84,6 +84,14 @@ class SliceTest {
             val dir = File(System.getenv("SLICE"), "dyed $n").apply { deleteRecursively(); mkdirs() }; m.prepare(dir, resolver.flatten(u1, process, listOf(pla)).json); var last: SliceService.Said? = null; SliceService(dir).run { last = it }
             assertTrue("$n ${(last as? SliceService.Said.Failed)?.why}", last is SliceService.Said.Done); m.check(n, File(dir, "finished.gcode"), JSONObject(File(dir, "place.json").readText()).getJSONArray("copies").objects().map(Copy::from))
         } }
+        case("molded") { for ((n, m) in Molded.cases) {
+            val dir = File(System.getenv("SLICE"), "molded $n").apply { deleteRecursively(); mkdirs() }; m.prepare(dir, resolver.flatten(u1, process, listOf(pla)).json); var last: SliceService.Said? = null; SliceService(dir).run { last = it }
+            assertTrue("$n ${(last as? SliceService.Said.Failed)?.why}", last is SliceService.Said.Done); m.check(n, File(dir, "finished.gcode"), JSONObject(File(dir, "place.json").readText()).getJSONArray("copies").objects().map(Copy::from))
+        } }
+        case("trials") { val flat = if (System.getenv("PAINTED_BY") == "Creator") Tried.sized(resolver, creator, "Fine", listOf("Mine")) else Tried.sized(resolver, u1, process, listOf(pla)); for (k in Trial.entries) if (System.getenv("MIX") == null || k.name in System.getenv("MIX").split(',')) {
+            val dir = File(System.getenv("SLICE"), "trial $k").apply { deleteRecursively(); mkdirs() }; val t = Tryout.of(k, flat, false, Tried.habits); Tried.prepare(dir, t, flat); var last: SliceService.Said? = null; SliceService(dir).run { last = it }
+            assertTrue("$k ${(last as? SliceService.Said.Failed)?.why}", last is SliceService.Said.Done); Tried.check(k.name, t, flat, File(dir, "finished.gcode"), JSONObject(File(dir, "place.json").readText()).getJSONArray("copies").objects().map(Copy::from))
+        } }
         case("marks") { for ((n, m) in Painted.cases) if (System.getenv("MIX") == null || n in System.getenv("MIX").split(',')) {
             val dir = File(System.getenv("SLICE"), "marks $n").apply { deleteRecursively(); mkdirs() }; m.prepare(dir, (if (System.getenv("PAINTED_BY") == "Creator") resolver.flatten(creator, "Fine", listOf("Mine")) else resolver.flatten(u1, process, listOf(pla))).json); var last: SliceService.Said? = null; SliceService(dir).run { last = it }
             assertTrue("$n ${(last as? SliceService.Said.Failed)?.why}", last is SliceService.Said.Done); m.check(n, File(dir, "finished.gcode"), JSONObject(File(dir, "place.json").readText()).getJSONArray("copies").objects().map(Copy::from))

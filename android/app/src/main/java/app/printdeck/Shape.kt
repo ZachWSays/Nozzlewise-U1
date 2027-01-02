@@ -115,7 +115,7 @@ class Cutter private constructor(private val low: Boolean, private val high: Boo
                 for ((h, to, into) in listOf(Triple(s.low, pieces.first, twigs.first), Triple(s.high, pieces.second, twigs.second))) {
                     if (h.count == 0) continue
                     val paint = p.paint?.let { all -> Array(h.count) { i -> h.from(i).let { f -> if (f < 0) null else all[f]?.let { old -> h.part[i]?.let { Regrow.paint(old, it, size(h.p.v, i)) } ?: old } } } }
-                    to += Piece(p.role, p.filament, h.p.v.copyOf(h.p.n), IntArray(h.count * 3) { it }, paint, p.at)
+                    to += Piece(p.role, p.filament, h.p.v.copyOf(h.p.n), IntArray(h.count * 3) { it }, paint, p.at, p.set)
                     if (p.role == Role.Solid) into += if (marks == null) emptyList() else said(h, 0) { f -> twig(start + f)?.let { if (p.mirrored) it.turnedOver() else it } }.map { if (p.mirrored) it?.turnedOver() else it }
                 }
                 if (p.role == Role.Solid) before += p.corners.size / 3
