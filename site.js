@@ -66,7 +66,7 @@ const F = [
   ['Make it yours', 'Your own layout', 'Drag the boxes on the printer\'s page into your order and make them wide or narrow.', 'your-own-layout'],
   ['Make it yours', 'Themes and your own photo', 'Fourteen themes, or your own colors, font and background picture.', 'themes'],
   ['Make it yours', 'Reorder the slicer', 'Put the settings you use most at the top.', 'slice-order'],
-  ['Make it yours', 'The same app on Linux', 'In a window on your computer, for Mint, Ubuntu, Debian, Fedora, openSUSE and Arch.', 'linux'],
+  ['Make it yours', 'The same app on your computer', 'In a window on Windows 10 and 11, Mint, Ubuntu, Debian, Fedora, openSUSE and Arch.', 'linux'],
 ];
 let cat = 'All', sel = F[0], q = '', every = false;
 const cats = ['All', ...new Set(F.map(f => f[0]))], pic = f => `<img src="img/${f[3]}.jpg" alt="${f[1]}: ${f[2].replace(/"/g, '')}" loading="lazy" ${f[3] === 'linux' ? '' : 'width="864" height="1080"'}>`;
@@ -99,15 +99,16 @@ $('#themes').onclick = e => { const b = e.target.closest('button'); if (b) { the
 $('#mini').innerHTML = bar('Snapmaker U1', 'Printing') + `<div class="body"><div class="box"><div class="big">${mainPic('planter')}<span><strong>62%</strong><br>Twisted planter</span></div><div class="prog"><i style="width:62%"></i></div><div class="trio"><span>Left<b>34 min</b></span><span>Done at<b>3:22 PM</b></span><span>Layer<b>124 of 200</b></span></div></div><div class="pair"><span class="p">Pause</span><span class="p w">Cancel</span></div>${headBox().replace(/<button/g, '<button tabindex="-1"').replace(' id="heads"', '').replace(/ id="t\d"/g, '')}</div>`;
 
 // ---------- will it work ----------
-const dev = ['Android phone', 'iPhone', 'Linux computer', 'Windows or Mac'], fw = ['Snapmaker\'s own firmware', 'paxx12\'s extended firmware', 'I don\'t know'];
+const dev = ['Android phone', 'iPhone', 'Windows computer', 'Linux computer', 'Mac'], fw = ['Snapmaker\'s own firmware', 'paxx12\'s extended firmware', 'I don\'t know'];
 let d = 0, w = 0;
 function setup() {
   const chips = (l, n) => l.map((x, i) => `<button type="button" class="${i === n ? 'on' : ''}" aria-pressed="${i === n}" data-i="${i}">${x}</button>`).join('');
-  $('#dev').innerHTML = chips(dev, d); $('#fw').innerHTML = chips(fw, w); const ok = d === 0 || d === 2, li = [];
+  $('#dev').innerHTML = chips(dev, d); $('#fw').innerHTML = chips(fw, w); const ok = d === 0 || d === 2 || d === 3, li = [];
   if (d === 0) li.push([1, 'Android 8 or newer on a 64-bit ARM phone, which is nearly all of them']);
-  if (d === 2) li.push([1, 'Packages for Mint, Ubuntu, Debian, Fedora, openSUSE and Arch, and an AppImage for others'], [1, 'Slicing uses OrcaSlicer, which the app gets for you with a button']);
-  if (d === 1) li.push([0, 'There is no iPhone version'], [1, 'An Android phone or a Linux computer in the house will do']);
-  if (d === 3) li.push([0, 'There is no Windows or Mac version'], [1, 'The app does it all on an Android phone, without a computer']);
+  if (d === 2) li.push([1, 'Windows 10 or 11, 64-bit'], [1, 'Slicing uses OrcaSlicer, which the app gets for you with a button'], [0, 'The installer isn\'t signed yet, so Windows warns you first. Click More info, then Run anyway']);
+  if (d === 3) li.push([1, 'Packages for Mint, Ubuntu, Debian, Fedora, openSUSE and Arch, and an AppImage for others'], [1, 'Slicing uses OrcaSlicer, which the app gets for you with a button']);
+  if (d === 1) li.push([0, 'There is no iPhone version'], [1, 'An Android phone or a Windows or Linux computer in the house will do']);
+  if (d === 4) li.push([0, 'There is no Mac version'], [1, 'The app does it all on an Android phone, without a computer']);
   if (ok) {
     li.push([1, 'Slicing, printing, filament and calibration, without an account']);
     if (w === 1) li.push([1, 'Real video from the camera, and a USB camera if you have one'], [1, 'Spoolman and chamber heaters, once they are on in the firmware'], [1, 'Remote access through the firmware\'s own Tailscale']);
