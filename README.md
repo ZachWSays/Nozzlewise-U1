@@ -46,7 +46,7 @@ Nozzlewise tells you when there is a new version.
 
 The same app also runs in a window on your computer.
 
-- **Windows 10 and 11:** [download the installer](https://github.com/ZachWSays/Nozzlewise-U1/releases/download/linux-0.2.34/nozzlewise-u1-0.2.34-setup.exe). It isn't signed yet, so Windows warns you first: [what to click](nozzlewise-linux/README.md#windows).
+- **Windows 10 and 11:** [download the installer](https://github.com/ZachWSays/Nozzlewise-U1/releases/download/linux-0.2.35/nozzlewise-u1-0.2.35-setup.exe). It isn't signed yet, so Windows warns you first: [what to click](nozzlewise-linux/README.md#windows).
 - **Linux:** Mint, Ubuntu, Debian, Fedora, openSUSE and Arch, and an AppImage for others. [Pick your file](nozzlewise-linux/README.md#which-file-to-download).
 
 ## From search to print, on your phone
@@ -81,7 +81,10 @@ The same list is in the app under **Settings**, then **Tips**.
 | Close what you just opened, or go one page back | The phone's **back**. In the **Slice** tab the arrow at the top does the same |
 | Lay a model on another side | Tap **Lay on a face**, then tap that side |
 | Change only part of a model | **Modifiers** beside **Cut**, then drag the shape over that part |
-| Print a calibration for a filament | The sliders at the top of the **Slice** tab, or **Show them** while no model is open |
+| Print a calibration for a filament | **Calibration prints** in the **Slice** tab, or **Tune** beside a filament of your own |
+| Add, rename or delete a filament of your own | The list where you choose a filament: **Add filament**, or **⋮** beside its name |
+| See the speed, flow or temperature of every line | After slicing, **Color by** under the layers |
+| Keep filaments the same on all your devices | **Settings**, **Share filaments** |
 | Print a sliced file with other nozzles | In the window before a print starts, tap the nozzle beside a color |
 | Watch the print in 3D | Tap **3D print** on the video. Drag sideways to turn it, zoom with two fingers, tap twice for the whole print |
 | See the camera full screen | **Tap** the video, then the full screen button. Zoom with two fingers, or tap twice |
@@ -175,6 +178,10 @@ The same list is in the app under **Settings**, then **Tips**.
 <td width="50%"><img src="docs/screenshots/3d-view.jpg" alt="One finger looks, moves or lays the model on a face; two fingers zoom and slide"></td>
 </tr>
 <tr>
+<td width="50%"><img src="docs/screenshots/own-filament.jpg" alt="Add a filament under your own name, and tune it right away or later"></td>
+<td width="50%"><img src="docs/screenshots/layer-colors.jpg" alt="The finished layers, colored by speed"></td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/screenshots/modifiers.jpg" alt="Tap Modifiers, drag the shape over a part of the model and pick what changes inside it"></td>
 <td width="50%"><img src="docs/screenshots/calibration-prints.jpg" alt="Calibration prints: pick a test, print it and tap the part that came out best"></td>
 </tr>
@@ -208,7 +215,10 @@ The same list is in the app under **Settings**, then **Tips**.
 - Screw holes with a step inside (counterbore holes) can get a sacrificial layer that you push or drill out, or be bridged bit by bit, so they need no supports.
 - Lay a model flat, mirror it, stretch one side, cut it in two with pins to line the halves up, or take it off the bed.
 - Modifiers: put a box, cylinder, ball or cone over part of a model, and give that part other infill, walls, speed or filament, cut a hole with it, or say where supports go. Shapes like that in a downloaded 3MF are read too.
-- Calibration prints for a filament: temperature tower, flow rate, pressure advance, retraction and fastest flow. Tap the part that came out best and the app saves it to your own copy of the filament. For the printer: tolerance, speed rings, ringing and cornering. There the app explains the result and changes nothing on the printer. The U1's own flow calibration, which you can tick when you start a print, sets pressure advance itself and wins over a saved one.
+- Your own filaments: tap **Add filament**, give it any name and say which one it is closest to. The app then offers to tune it with the calibration prints and ticks off what is done. Rename or delete it any time.
+- **Share filaments between my devices**, in Settings, keeps your own filaments and what is chosen for each toolhead the same on your phones and computers. It is off until you turn it on, and is kept on your own printer. Anyone else who uses Nozzlewise with that printer and turns it on sees them too.
+- After slicing, color the layers by line type, filament, speed, flow, temperature, fan speed, layer time, layer height, line width, acceleration or pressure advance, as in Orca.
+- Calibration prints for a filament: temperature tower, flow rate, pressure advance, retraction and fastest flow. Tap the part that came out best and the app saves it in a filament of your own. For the printer: tolerance, speed rings, ringing and cornering. There the app explains the result and changes nothing on the printer. The U1's own flow calibration, which you can tick when you start a print, sets pressure advance itself and wins over a saved one.
 - **Basic settings**: layer height, walls, top and bottom layers, infill and its pattern, brim and seam. It tells you when a part seems to need supports.
 - **Advanced settings**, folded away until you want them: speed, nozzle and bed temperature, ironing, fuzzy skin, vase mode, wider holes and a narrower first layer. Your presets stay as they are.
 - Look through the finished layers in 3D, then send the file or save the G-code.

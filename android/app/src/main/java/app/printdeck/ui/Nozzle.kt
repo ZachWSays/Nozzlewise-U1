@@ -34,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,7 +84,7 @@ import kotlinx.coroutines.withContext
 import app.printdeck.tool
 import kotlinx.coroutines.launch
 
-private class Shelf(val brands: List<Brands.Brand>, val materials: Map<String, String>)
+private class Shelf(val brands: List<Brands.Brand>, val materials: Map<String, String>, val printer: String)
 
 private enum class Page(val title: String) { All(""), Spool("Spool"), Filament("Filament"), Colour("Color"), Heat("Temperature"), Tip("Nozzle") }
 
@@ -102,11 +103,12 @@ fun NozzleMenu(s: PrinterState, first: Heater, tip: Boolean = false, close: () -
     var saving by remember { mutableStateOf(false) }; var trouble by remember { mutableStateOf<String?>(null) }
     val store = LocalContext.current.presets; val names by store.named.collectAsState(); val named = store.nameOf(s.printer.id, n, slot, names)
     val bundles by store.bundles.collectAsState(); val size = s.snap?.nozzles?.get(n)?.size
-    val shelf by produceState<Shelf?>(null, bundles, size, s.isU1) { value = if (!s.isU1) null else withContext(Dispatchers.Default) { store.forU1(s.printer.id, size)?.let { b -> val m = store.materials(b.name); Shelf(Brands.of(b.filamentNames, m, b.custom), m) } } }
+    val shelf by produceState<Shelf?>(null, bundles, size, s.isU1) { value = if (!s.isU1) null else withContext(Dispatchers.Default) { store.forU1(s.printer.id, size)?.let { b -> val m = store.materials(b.name); Shelf(Brands.of(b.filamentNames, m, b.custom), m, b.name) } } }
     /** [name] is the preset that was chosen, if it was one. With a new color the preset stays. */
     fun save(reel: Reel?, colour: Int?, name: String? = if (reel == null) named else null) {
         page = Page.All; saving = true; trouble = null
-        scope.launch { try { trouble = repo.setSpool(s.printer.id, n, reel, colour, name) } finally { saving = false } }
+        // Done to the end, also when the Slice tab takes over to tune it.
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { try { trouble = withContext(kotlinx.coroutines.NonCancellable) { repo.setSpool(s.printer.id, n, reel, colour, name) } } finally { saving = false } }
     }
     fun save(roll: Roll?) {
         page = Page.All; saving = true; trouble = null
@@ -147,7 +149,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, tip: Boolean = false, close: () -
             }
             Page.Spool -> SpoolList(s, n, slot, ::save)
             Page.Filament -> shelf?.let { l ->
-                FilamentPick(null, named.orEmpty(), l.brands, Filaments.all, slot?.takeIf { named == null && it.type.isNotEmpty() }?.let { x -> Filaments.all.find { it.type == x.type && it.kind == x.kind } }, { save(it, null) }) { f -> save(Filaments.reel(f, l.materials[f].orEmpty().ifEmpty { FilamentCheck.family(f) }), null, f) }
+                CompositionLocalProvider(LocalOwner provides Owner(l.printer, n)) { FilamentPick(null, named.orEmpty(), l.brands, Filaments.all, slot?.takeIf { named == null && it.type.isNotEmpty() }?.let { x -> Filaments.all.find { it.type == x.type && it.kind == x.kind } }, { save(it, null) }, close) { f -> save(Filaments.reel(f, (l.materials[f] ?: store.materials(l.printer)[f]).orEmpty().ifEmpty { FilamentCheck.family(f) }), null, f) } }
             } ?: FilamentList(slot) { save(it, null) }
             Page.Colour -> Colours(slot?.color) { save(null, it) }
             Page.Tip -> Column(Modifier.padding(24.dp, 8.dp), Arrangement.spacedBy(12.dp)) {
@@ -166,7 +168,7 @@ fun NozzleMenu(s: PrinterState, first: Heater, tip: Boolean = false, close: () -
                 trouble?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 val hard = n in s.printer.hardened
                 Row(Modifier.fillMaxWidth().toggleable(hard, role = Role.Switch) { repo.setHardened(s.printer.id, n, it) }.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("Hardened", style = MaterialTheme.typography.titleMedium); Quiet("For filaments with carbon or glass fiber, which wear down other nozzles. The printer can't tell, so " + if (BuildConfig.U1) "it's kept in this app." else "say it here. Your other devices with Nozzlewise take it over.") }
+                    Column(Modifier.weight(1f)) { Text("Hardened", style = MaterialTheme.typography.titleMedium); Quiet("For filaments with carbon or glass fiber, which wear down other nozzles. The printer can't tell, so " + if (BuildConfig.U1 && !repo.settings.collectAsState().value.share) "it's kept in this app." else "say it here. Your other devices with Nozzlewise take it over.") }
                     Switch(hard, null)
                 }
             }

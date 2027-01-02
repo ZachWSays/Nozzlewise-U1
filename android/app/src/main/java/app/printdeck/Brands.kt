@@ -19,5 +19,10 @@ object Brands {
     fun of(names: List<String>, materials: Map<String, String>, custom: Set<String>): List<Brand> = names.groupBy { n -> if (n in custom) CUSTOM else n.substringBefore(' ').let { if (it in POLYMAKER) "Polymaker" else it } }
         .map { (b, all) -> Brand(b, all.groupBy { kind(it, materials[it].orEmpty()) }.map { (k, l) -> Kind(k, l) }.sortedBy { KINDS.indexOf(it.name) }) }
         .sortedWith(compareBy({ FIRST.indexOf(it.name).let { i -> if (i < 0) FIRST.size else i } }, { it.name.lowercase() }))
+    private fun words(s: String) = s.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+    private val STUFF = KNOWN.map { it.lowercase() }.toSet()
+    /** The one of [names] that a new filament called [title] most likely resembles, or null when its name doesn't say what it is made of. */
+    fun closest(title: String, names: List<String>): String? { val w = words(title).toSet(); if (w.none { it in STUFF }) return null
+        return names.map { n -> val x = words(n.substringBefore(" @")); n to x.sumOf { if (it !in w) (if (it in STUFF) -6.0 else -0.1) else if (it in STUFF) 6.0 else if (it == x.first()) 2.0 else 1.0 } + (if (x.firstOrNull() == "generic") 0.5 else 0.0) }.filter { it.second > 3 }.maxByOrNull { it.second }?.first }
     fun search(all: List<Brand>, what: String): List<String> = what.lowercase().split(' ').filter { it.isNotEmpty() }.let { w -> all.flatMap { b -> b.kinds.flatMap { it.filaments }.filter { f -> w.all { it in "${b.name} $f".lowercase() } } } }
 }

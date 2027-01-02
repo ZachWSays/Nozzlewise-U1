@@ -130,6 +130,13 @@ fun SettingsScreen(t: TailState, snack: SnackbarHostState, back: () -> Unit, upd
             }
         }
         if (!BuildConfig.U1) GoveePanel(s.goveeKey)
+        if (BuildConfig.U1) Panel {
+            val went by repo.shared.collectAsState(); val all by repo.printers.collectAsState()
+            PanelTitle("Share filaments")
+            Toggle("Share filaments between my devices", "What you choose for each toolhead, and the filaments you add and tune, are the same in Nozzlewise on every phone and computer that has this on.", s.share) { repo.setSettings(s.copy(share = it)) }
+            if (s.share) all.forEach { p -> went[p.printer.id].let { why -> if (p.printer.id in went) Quiet(if (why == null) "Working with ${p.printer.name}." else "${p.printer.name} didn't take it: $why") else Quiet("Starts when ${p.printer.name} is on.") } }
+            Quiet("It's kept on your own printer and goes nowhere else. Keys and passwords are never shared. Anyone else who uses Nozzlewise with this printer and has this on sees these filaments too, and can change them.")
+        }
         BackupPanel(snack)
         if (BuildConfig.U1) Panel {
             val all by repo.printers.collectAsState(); PanelTitle("Remote access"); Quiet("Use Nozzlewise away from home, over a free private connection.")

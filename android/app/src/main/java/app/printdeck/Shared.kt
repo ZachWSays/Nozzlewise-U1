@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /**
  * What every phone should know about a printer's filament, kept in Moonraker's own storage on that printer: what is loaded, which preset goes
- * with it, which nozzles are hardened, and the presets of an Orca export. Each entry says when a person last changed it, and the newest one counts. An entry from before
+ * with it, which nozzles are hardened, the presets of an Orca export, and the filaments that were added or tuned in the app. Each entry says when a person last changed it, and the newest one counts. An entry from before
  * this was kept has 0 there and gives way to whatever the printer already has.
  */
 object Shared {
@@ -33,6 +33,10 @@ object Shared {
         else -> a == b
     }
     fun hash(text: String) = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+    /** [o] written down the same way on every device, whatever order it keeps things in. */
+    fun plain(o: Any): String = when (o) { is JSONObject -> o.keys().asSequence().toList().sorted().joinToString(",", "{", "}") { JSONObject.quote(it) + ":" + plain(o.get(it)) }; is JSONArray -> (0 until o.length()).joinToString(",", "[", "]") { plain(o.get(it)) }; is String -> JSONObject.quote(o); else -> o.toString() }
+    /** Where one filament of the person's own is. */
+    fun mineKey(bundle: String, title: String) = "mine-" + hash("$bundle|$title").take(16)
     /** Where the presets themselves are. Moonraker would split a name at its dots. */
     fun bodyKey(preset: String) = "export-" + hash(preset).take(16)
 

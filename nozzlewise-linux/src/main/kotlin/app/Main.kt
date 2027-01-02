@@ -191,6 +191,7 @@ private fun Root(repo: Repo, wide: Boolean, quit: () -> Unit) {
     fun jump(s: String) { stack = listOf("home", s) }
     fun back() { stack = stack.dropLast(1).ifEmpty { listOf("home") } }
     LaunchedEffect(Unit) { repo.messages.collect { m -> snack.currentSnackbarData?.dismiss(); launch { snack.showSnackbar(m) } } }
+    val wish by LocalContext.current.slicer.wish.collectAsState(); LaunchedEffect(wish) { if (wish != null && stack.last() != "slice") jump("slice") }
     LaunchedEffect(Desk.target) { Desk.target?.let { jump(it); Desk.target = null } }
     BackHandler(stack.size > 1) { back() }
 

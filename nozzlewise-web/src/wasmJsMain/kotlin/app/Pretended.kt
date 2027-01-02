@@ -310,16 +310,17 @@ class Pretended(private val puts: List<Make.Put>, private val at: List<Spot>, pr
     private val slow = num("initial_layer_speed", 50.0).coerceAtLeast(5.0)
 
     private suspend fun write(all: List<List<List<Stroke>>>, began: Long): Out {
+        val gauge = app.printdeck.Gauge(); val heat = List(16) { i -> p.optJSONArray("nozzle_temperature")?.let { a -> a.optString(minOf(i, a.length() - 1)).toDoubleOrNull() } ?: 210.0 }; val breeze = num("fan_max_speed", 100.0); val rush = num("default_acceleration", 5000.0); val calm = num("initial_layer_acceleration", 500.0); val press = num("pressure_advance", 0.02); var told = -1
         val chunks = ArrayList<ByteBuffer>(); var total = 0; val starts = ArrayList<Int>(); val heights = ArrayList<Float>(); val kinds = HashSet<Int>(); val used = HashSet<Int>(); val volume = DoubleArray(count); var block = 0.0; var seconds = 0.0; var now = -1; var x = 0f; var y = 0f; var lastX = 0f; var lastY = 0f
-        fun layer(z: Double) { if (starts.isNotEmpty() && starts.last() == total) { starts.removeAt(starts.lastIndex); heights.removeAt(heights.lastIndex) }; starts += total; heights += z.toFloat(); seconds += 0.6 }
-        fun tool(t: Int) { if (t != now) { if (now >= 0) seconds += 6.0; now = t; used += t } }
+        fun layer(z: Double) { if (starts.isNotEmpty() && starts.last() == total) { starts.removeAt(starts.lastIndex); heights.removeAt(heights.lastIndex) }; starts += total; heights += z.toFloat(); seconds += 0.6; gauge.layer(heights.size); told = -1 }
+        fun tool(t: Int) { if (t != now) { if (now >= 0) seconds += 6.0; now = t; used += t; told = -1 } }
         fun short(v: Double) = (v / Toolpath.STEP).roundToInt().coerceIn(0, 65535).toShort()
         fun move(ax: Float, ay: Float, bx: Float, by: Float, z: Double, tall: Double, kind: Int, part: Int) {
             if (total == 2_500_000) throw NoModel("This would be more lines than a web page can draw. Make it smaller, or print fewer of them. The app on a phone has room for more.")
             if (total % Toolpath.CHUNK == 0) chunks += ByteBuffer.allocateDirect(Toolpath.CHUNK * Toolpath.EACH).order(ByteOrder.nativeOrder())
             if (bx < bed.left - 0.05 || bx > bed.right + 0.05 || by < bed.front - 0.05 || by > bed.back + 0.05) throw NoModel("Something would be printed over the edge of the bed, probably the brim, skirt or supports around the model. Move the model further in, or make it smaller.")
             val w = if (kind == 14) 0.3 else wide; chunks.last().putFloat(ax).putFloat(ay).putFloat(bx).putFloat(by).putShort(short(z)).putShort(short(w)).putShort(short(tall)).putShort((kind + 16 * now + 256 * part).toShort()); total++; kinds += kind
-            val l = hypot(bx - ax, by - ay).toDouble(); val v = if (starts.size == 1) min(slow, speeds[kind]) else speeds[kind]; seconds += l / v + 0.012; val q = l * w * tall * if (kind == 14) 0.1 else 1.0; volume[now] += q; if (kind == 15) block += q; lastX = bx; lastY = by
+            val l = hypot(bx - ax, by - ay).toDouble(); val v = if (starts.size == 1) min(slow, speeds[kind]) else speeds[kind]; seconds += l / v + 0.012; if (told < 0) { told = now; gauge.tool(now); gauge.set(heat[now.coerceIn(0, 15)], if (starts.size == 1) 0.0 else breeze, if (starts.size == 1) calm else rush, press) }; gauge.line(v, v * w * tall); gauge.took(l / v + 0.012); val q = l * w * tall * if (kind == 14) 0.1 else 1.0; volume[now] += q; if (kind == 15) block += q; lastX = bx; lastY = by
         }
         fun draw(s: Stroke, dx: Float, dy: Float, z: Double, tall: Double, part: Int) { seconds += hypot(s.xy[0] + dx - lastX, s.xy[1] + dy - lastY) / 300.0 + 0.05; for (i in 1 until s.n) { x = s.xy[2 * i - 2] + dx; y = s.xy[2 * i - 1] + dy; move(x, y, s.xy[2 * i] + dx, s.xy[2 * i + 1] + dy, z, tall, s.kind, part) } }
         // Every copy of every model, in the order of their names.
@@ -341,7 +342,7 @@ class Pretended(private val puts: List<Make.Put>, private val at: List<Spot>, pr
         if (total == 0) throw NoModel("There's nothing to print here.")
         if (starts.last() == total) { starts.removeAt(starts.lastIndex); heights.removeAt(heights.lastIndex) }; starts += total; chunks.forEach { it.rewind() }
         val solid = p.optJSONArray("filament_density"); val each = volume.mapIndexed { i, v -> v / 1000 * (solid?.optString(i)?.toDoubleOrNull() ?: 1.24) }; val round = PI * 0.875 * 0.875 * 1000
-        val path = Toolpath(chunks, starts.toIntArray(), heights.toFloatArray(), kinds, used, IntArray(total) { 30 * (it + 1) }, copies.map { it.name })
+        val path = Toolpath(chunks, starts.toIntArray(), heights.toFloatArray(), kinds, used, IntArray(total) { 30 * (it + 1) }, copies.map { it.name }, gauge.done(heights.size))
         return Out(seconds + 60, each.sum(), volume.sum() / round, heights.size, (System.nanoTime() - began) / 1e9, each, block / round, used, path)
     }
     /** What nozzle number [i] of [many] puts on the tower on this layer: a ring and its part of the lines inside. */

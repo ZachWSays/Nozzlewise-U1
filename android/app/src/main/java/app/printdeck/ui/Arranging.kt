@@ -29,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.DragIndicator
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -142,12 +144,13 @@ fun Arranging(parts: List<Section>, m: Modifier, save: (List<Section>) -> Unit, 
         fun far(to: Int): Float { val l = Arrange.move(list, from, to); val c = Arrange.pack(l.map { it.half })[to]; return abs(c.row * step - at.y) + abs(left(c.col) - at.x) * 0.6f }
         val to = list.indices.minBy(::far); if (to != from && far(to) < far(from) - slop) { list = Arrange.move(list, from, to); tick() } }
     fun size(id: String, half: Boolean) { val i = list.indexOfFirst { it.id == id }; if (i >= 0 && list[i].fits && list[i].half != half) { list = list.toMutableList().also { it[i] = it[i].copy(half = half) }; tick() } }
+    fun hide(id: String) { list = list.map { if (it.id == id) it.copy(off = !it.off) else it }; tick(); keep(list) }
     // Near the edge of the screen the page moves along.
     val pull by remember(step) { derivedStateOf { if (held == null) 0 else (start + at.y - scroll.value).let { y -> if (y < step * 0.3f && scroll.canScrollBackward) -1 else if (y + step > tall - step * 0.2f && scroll.canScrollForward) 1 else 0 } } }
     LaunchedEffect(pull) { while (pull != 0) { withFrameNanos { }; val gone = scroll.scrollBy(pull * step / 9); if (gone == 0f) break; at = at.copy(y = at.y + gone); settle() } }
     Column(m.fillMaxSize().onSizeChanged { tall = it.height.toFloat() }.verticalScroll(scroll).padding(16.dp, 4.dp, 16.dp, 28.dp), Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().onSizeChanged { start = it.height + with(density) { 16.dp.toPx() } }, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Quiet(if (list.any { it.fits }) "Drag the dots to move a box, and the bar on its edge to make it half or full width." else "Drag into the order you like.", Modifier.weight(1f)); if (reset != null) TextButton(reset) { Text("Reset") }
+            Quiet(if (list.any { it.fits }) "Drag the dots to move a box, and the bar on its edge to make it half or full width." else "Drag into the order you like." + if (list.any { it.hides }) " The eye leaves a box out." else "", Modifier.weight(1f)); if (reset != null) TextButton(reset) { Text("Reset") }
         }
         Box(Modifier.fillMaxWidth().height((high + gap) * rows).onSizeChanged { wide = it.width.toFloat() }.pointerInput(step) {
             awaitEachGesture {
@@ -161,6 +164,7 @@ fun Arranging(parts: List<Section>, m: Modifier, save: (List<Section>) -> Unit, 
                     if (ended && far <= slop) size(s.id, !c.half)
                     sizing = null; keep(list); return@awaitEachGesture
                 }
+                if (s.hides && out < dots) { down.consume(); var far = 0f; if (drag(down.id) { e -> far = maxOf(far, (e.position - p).getDistance()); e.consume() } && far <= slop) hide(s.id); return@awaitEachGesture }
                 val grip = if (c.col == 1 && s.fits) x - edge else x
                 if (grip < dots) down.consume() else awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
                 val corner = Offset(left(c.col), c.row * step); val grab = p - corner; at = corner; held = s.id; feel.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -177,7 +181,7 @@ fun Arranging(parts: List<Section>, m: Modifier, save: (List<Section>) -> Unit, 
                 Box(Modifier.zIndex(if (up || pulled) 1f else 0f).offset { IntOffset(x.roundToInt(), y.roundToInt()) }.width(with(density) { w.toDp() }).height(high)) {
                     Tile(now, up || pulled, c.col == 1, Modifier.testTag("part ${s.id}").semantics(mergeDescendants = true) { customActions = listOfNotNull(
                         CustomAccessibilityAction("Move up") { list = Arrange.move(list, i, i - 1); keep(list); true }.takeIf { i > 0 }, CustomAccessibilityAction("Move down") { list = Arrange.move(list, i, i + 1); keep(list); true }.takeIf { i < list.lastIndex },
-                        CustomAccessibilityAction(if (s.half) "Make full width" else "Make half width") { size(s.id, !s.half); keep(list); true }.takeIf { s.fits }) })
+                        CustomAccessibilityAction(if (s.half) "Make full width" else "Make half width") { size(s.id, !s.half); keep(list); true }.takeIf { s.fits }, CustomAccessibilityAction(if (s.off) "Show it" else "Leave it out") { hide(s.id); true }.takeIf { s.hides }) })
                 }
             } }
         }
@@ -192,9 +196,10 @@ private fun Tile(s: Section, up: Boolean, right: Boolean, m: Modifier) = OnBox {
         if (right) bar()
         Box(Modifier.width(44.dp), Alignment.Center) { Icon(Icons.Outlined.DragIndicator, null, Modifier.size(24.dp), tint = faint) }
         Column(Modifier.weight(1f).padding(end = if (right || !s.fits) 12.dp else 0.dp)) {
-            Text(s.name, color = ink, style = MaterialTheme.typography.titleSmall, maxLines = if (s.now == null) 2 else 1, overflow = TextOverflow.Ellipsis)
+            Text(s.name, color = if (s.off) faint else ink, style = MaterialTheme.typography.titleSmall, maxLines = if (s.now == null) 2 else 1, overflow = TextOverflow.Ellipsis)
             s.now?.let { Text(it, color = faint, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
+        if (s.hides) Box(Modifier.width(48.dp), Alignment.Center) { Icon(if (s.off) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (s.off) "Left out" else "Shown", tint = if (s.off) faint else c.primary) }
         if (!right) bar()
     }
 }

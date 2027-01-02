@@ -1,7 +1,7 @@
 package app.printdeck
 
 /** A box on a printer's page that can be moved. [now] says when it shows, if that isn't always. [fits] is whether it can be half as wide as the page, [half] whether it is. */
-data class Section(val id: String, val name: String, val now: String? = null, val fits: Boolean = true, val half: Boolean = false)
+data class Section(val id: String, val name: String, val now: String? = null, val fits: Boolean = true, val half: Boolean = false, /** Whether it can be left out, and whether it is. */ val hides: Boolean = false, val off: Boolean = false)
 
 /** Where a box stands on a page two columns wide. */
 data class Cell(val row: Int, val col: Int, val half: Boolean)
@@ -9,10 +9,10 @@ data class Cell(val row: Int, val col: Int, val half: Boolean)
 /** The boxes on a printer's page, in the order and size the owner likes. */
 object Arrange {
     const val PRINT = "print"; const val CONTROL = "control"; const val SLICE = "slice"
-    private const val HALF = "|half"
+    private const val HALF = "|half"; private const val OFF = "|off"
     /** How a box is written down: "camera", or "camera|half". */
-    private fun Section.word() = if (half) id + HALF else id
-    private fun id(word: String) = word.removeSuffix(HALF)
+    private fun Section.word() = if (half) id + HALF else if (off) id + OFF else id
+    private fun id(word: String) = word.removeSuffix(HALF).removeSuffix(OFF)
 
     /** [mine] with what it doesn't know put after the one it normally follows. That is something newly fitted, or from a later version. */
     private fun weave(all: List<String>, mine: List<String>): List<String> {
@@ -21,8 +21,8 @@ object Arrange {
     /** [normal] in the order and sizes of [mine]. */
     fun order(normal: List<Section>, mine: List<String>?): List<Section> {
         if (mine == null) return normal
-        val size = mine.associate { id(it) to it.endsWith(HALF) }; val by = normal.associateBy { it.id }
-        return weave(normal.map { it.id }, mine.map(::id)).mapNotNull { k -> by[k]?.let { s -> s.copy(half = s.fits && (size[k] ?: s.half)) } }
+        val size = mine.associate { id(it) to it.endsWith(HALF) }; val gone = mine.filter { it.endsWith(OFF) }.map(::id).toSet(); val by = normal.associateBy { it.id }
+        return weave(normal.map { it.id }, mine.map(::id)).mapNotNull { k -> by[k]?.let { s -> s.copy(half = s.fits && (size[k] ?: s.half), off = s.hides && k in gone) } }
     }
     /** What to remember when the owner has put [shown] in order. What isn't there now, such as an unplugged top cover, keeps its place in [before]. */
     fun words(before: List<String>?, shown: List<Section>): List<String> {
@@ -42,7 +42,7 @@ object Arrange {
 
     /** The boxes of the Slice tab that can be moved. What it prints with stays above them. */
     fun slice(nozzles: Int, mine: List<String>?): List<Section> = order(listOfNotNull(Section("bed", "Models on the bed", fits = false), Section("place", "Size and place", fits = false), Section("order", "Order", "With several models", false).takeIf { nozzles > 1 }, Section("supports", "Supports", fits = false),
-        Section("tower", "Prime tower", "With several nozzles in one print", false).takeIf { nozzles > 1 }, Section("basic", "Basic settings", fits = false), Section("finer", "Advanced settings", fits = false)), mine)
+        Section("tower", "Prime tower", "With several nozzles in one print", false).takeIf { nozzles > 1 }, Section("basic", "Basic settings", fits = false), Section("finer", "Advanced settings", fits = false), Section("trials", "Calibration prints", fits = false, hides = true)), mine)
 
     private fun normal(page: String, s: PrinterState): List<Section> {
         val n = s.snap ?: return emptyList(); val tools = n.heaters.count { it.tool != null }; val heat = n.heaters.filter { tools < 2 || it.tool == null }

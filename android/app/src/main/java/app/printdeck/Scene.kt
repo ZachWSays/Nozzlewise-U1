@@ -106,7 +106,7 @@ class Knife(val axis: Int, val at: Double, val low: Boolean, val high: Boolean)
  * [coats] are what is painted on the model, for its supports or in color, in the colors [dyes], which are [glow] times as bright as the model's own. [parts], if there are any, are drawn instead of the [copies], the wrong ones in
  * [alarm]. [ring] goes around what is being moved, as a strip of points. The [knife] shows as a line around the model, and [ghosts] as see-through shapes over it.
  */
-class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList(), val glow: Float = 1.4f, val parts: List<Chunk> = emptyList(), val alarm: Int = body, val ring: FloatArray? = null, val knife: Knife? = null, val ghosts: List<Ghost> = emptyList())
+class Scene(val eye: Eye, val bed: Bed, val mesh: Mesh?, val copies: List<FloatArray>, val path: Toolpath?, val layer: Int, val paper: Int, val plate: Int, val line: Int, val body: Int, val tints: List<Int> = emptyList(), val spools: List<Int> = emptyList(), val tower: DoubleArray? = null, val edge: Int = body, val ground: Int = plate, val coats: List<Coat> = emptyList(), val dyes: List<Int> = emptyList(), val glow: Float = 1.4f, val parts: List<Chunk> = emptyList(), val alarm: Int = body, val ring: FloatArray? = null, val knife: Knife? = null, val ghosts: List<Ghost> = emptyList(), /** Gives each line a color of its own, in place of the other two ways. */ val shades: Shades? = null)
 
 object Shaders {
     const val MODEL = """#version 300 es
@@ -161,8 +161,9 @@ precision highp float;
 layout(location=0) in vec4 aCorner;
 layout(location=1) in vec4 aEnds;
 layout(location=2) in vec4 aShape;
+layout(location=3) in float aShade;
 uniform mat4 uEye;
-uniform vec3 uBack, uKinds[16], uSpools[4];
+uniform vec3 uBack, uKinds[16], uSpools[4], uRamp[${Ramp.COLORS}];
 uniform float uTop, uDim;
 uniform int uByNozzle;
 out vec3 vColor;
@@ -178,7 +179,8 @@ void main() {
   vec3 n = normalize(vec3(s * aCorner.y + d * out_ * aCorner.w, aCorner.z));
   float l = 0.45 + 0.3 * max(dot(n, uBack), 0.0) + 0.3 * max(dot(n, normalize(vec3(-0.35, -0.45, 0.82))), 0.0);
   int w = int(aShape.w + 0.5);
-  vColor = (uByNozzle == 1 ? uSpools[(w >> 4) & 3] : uKinds[w & 15]) * l * (size.x < uTop ? uDim : 1.0);
+  float r = aShade / 255.0 * ${Ramp.COLORS - 1}.0; int a = min(int(r), ${Ramp.COLORS - 2});
+  vColor = (uByNozzle == 2 ? mix(uRamp[a], uRamp[a + 1], r - float(a)) : uByNozzle == 1 ? uSpools[(w >> 4) & 3] : uKinds[w & 15]) * l * (size.x < uTop ? (uByNozzle == 2 ? max(uDim, 0.85) : uDim) : 1.0);
   gl_Position = uEye * vec4(p, z, 1.0);
 }"""
     const val PLAIN = """#version 300 es
@@ -252,11 +254,11 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
     /** What is painted, with its places and its tones in the graphics memory. */
     private var coats = HashMap<Drawn, Pair<Int, Int>>()
     private var plate = 0; private var plateOf: Bed? = null; private var gridPoints = 0
-    private var lines = IntArray(0); private var linesOf: Toolpath? = null
+    private var lines = IntArray(0); private var linesOf: Toolpath? = null; private var shades = IntArray(0); private var shadesOf: Shades? = null
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // A new surface has lost everything that was put in the graphics memory.
-        bodyOf = null; plateOf = null; linesOf = null; coats.clear(); shapes.clear(); lines = IntArray(0); body = 0; tones = 0; plate = 0; dead = false
+        bodyOf = null; plateOf = null; linesOf = null; coats.clear(); shapes.clear(); lines = IntArray(0); shadesOf = null; shades = IntArray(0); body = 0; tones = 0; plate = 0; dead = false
         guard {
             model = program(Shaders.MODEL, Shaders.FACET); flat = program(Shaders.MODEL, Shaders.FLAT); line = program(Shaders.LINE, Shaders.PLAIN); glass = program(Shaders.MODEL, Shaders.GHOST)
             bar = buffer(floats(Shaders.BAR))
@@ -278,6 +280,7 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
         }
         // Whatever isn't shown any more gives its graphics memory back first.
         if (s.path == null && linesOf != null) { lines.forEach(::drop); lines = IntArray(0); linesOf = null }
+        val shade = s.shades?.takeIf { s.path != null && it.of === s.path }; if (shadesOf != null && shadesOf !== shade) { shades.forEach(::drop); shades = IntArray(0); shadesOf = null }
         if (s.mesh == null && bodyOf != null) { drop(body); drop(tones); body = 0; tones = 0; bodyOf = null }
 
         GLES30.glUseProgram(flat); set(flat, "uEye", eye); set(flat, "uPlace", STILL)
@@ -334,7 +337,8 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
             val shown = p.starts[s.layer + 1]
             GLES30.glUseProgram(line); set(line, "uEye", eye); GLES30.glUniform3fv(at(line, "uBack"), 1, back, 0)
             GLES30.glUniform3fv(at(line, "uKinds"), Toolpath.kinds.size, COLORS, 0)
-            GLES30.glUniform1i(at(line, "uByNozzle"), if (s.spools.isEmpty()) 0 else 1)
+            GLES30.glUniform1i(at(line, "uByNozzle"), if (shade != null) 2 else if (s.spools.isEmpty()) 0 else 1)
+            if (shade != null) { if (shadesOf == null) { shades = IntArray(shade.chunks.size) { buffer(shade.chunks[it], shade.chunks[it].capacity()) }; shadesOf = shade }; GLES30.glUniform3fv(at(line, "uRamp"), Ramp.COLORS, RAMP, 0); GLES30.glEnableVertexAttribArray(3); GLES30.glVertexAttribDivisor(3, 1) } else GLES30.glVertexAttrib1f(3, 0f)
             if (s.spools.isNotEmpty()) FloatArray(12) { i -> Shaders.rgb(Shaders.lit(s.spools.getOrElse(i / 3) { 0x808080 }))[i % 3] }.let { GLES30.glUniform3fv(at(line, "uSpools"), 4, it, 0) }
             GLES30.glUniform1f(at(line, "uTop"), p.heights[s.layer] - 0.02f); GLES30.glUniform1f(at(line, "uDim"), if (s.layer == p.layers - 1) 1f else 0.55f)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, bar); GLES30.glEnableVertexAttribArray(0); GLES30.glVertexAttribPointer(0, 4, GLES30.GL_FLOAT, false, 16, 0)
@@ -344,8 +348,10 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
                 val n = (shown - i * Toolpath.CHUNK).coerceAtMost(Toolpath.CHUNK); if (n <= 0) break
                 GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, lines[i])
                 GLES30.glVertexAttribPointer(1, 4, GLES30.GL_FLOAT, false, Toolpath.EACH, 0); GLES30.glVertexAttribPointer(2, 4, GLES30.GL_UNSIGNED_SHORT, false, Toolpath.EACH, 16)
+                if (shade != null) { GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, shades[i]); GLES30.glVertexAttribPointer(3, 1, GLES30.GL_UNSIGNED_BYTE, false, 0, 0) }
                 GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLES, 0, corners, n)
             }
+            if (shade != null) { GLES30.glVertexAttribDivisor(3, 0); GLES30.glDisableVertexAttribArray(3) }
             GLES30.glVertexAttribDivisor(1, 0); GLES30.glVertexAttribDivisor(2, 0); GLES30.glDisableVertexAttribArray(1); GLES30.glDisableVertexAttribArray(2)
         }
     }
@@ -355,6 +361,7 @@ class SceneDrawer(broken: () -> Unit) : Drawer(broken) {
 
     private companion object {
         val STILL = FloatArray(16) { if (it % 5 == 0) 1f else 0f }
+        val RAMP = Ramp.all.flatMap { Shaders.rgb(it).toList() }.toFloatArray()
         val COLORS = Toolpath.kinds.flatMap { Shaders.rgb(it.second).toList() }.toFloatArray()
     }
 }

@@ -52,6 +52,7 @@ fun main() {
                 LaunchedEffect(model) { started = false }
                 val step = if (started) 3 else if (state is SliceState.Done) 2 else if (model != null) 1 else 0
                 LaunchedEffect(step, stack) { tell("nozzlewise-step:$step:${stack.last().substringBefore('/')}") }
+                val wish by phone.slicer.wish.collectAsState(); LaunchedEffect(wish) { if (wish != null && stack.last() != "slice") stack = listOf("home", "slice") }
                 val scope = androidx.compose.runtime.rememberCoroutineScope()
                 LaunchedEffect(Unit) { asked { m -> scope.launch {
                     val what = m.substringAfter(':')

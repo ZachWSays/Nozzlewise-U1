@@ -45,7 +45,7 @@ Everything is on the [releases page](https://github.com/ZachWSays/Nozzlewise-U1/
 
 ### Windows
 
-1. Download **[nozzlewise-u1-0.2.34-setup.exe](https://github.com/ZachWSays/Nozzlewise-U1/releases/download/linux-0.2.34/nozzlewise-u1-0.2.34-setup.exe)**.
+1. Download **[nozzlewise-u1-0.2.35-setup.exe](https://github.com/ZachWSays/Nozzlewise-U1/releases/download/linux-0.2.35/nozzlewise-u1-0.2.35-setup.exe)**.
 2. Your browser or Windows will probably warn you, because the file isn't signed yet and few people have downloaded it. In the browser, choose to **keep** it. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
 3. Click **Install**. It installs for you alone, so Windows doesn't ask for a password.
 
@@ -58,35 +58,35 @@ Open a terminal in the folder you downloaded to.
 **Mint, Ubuntu, Debian:**
 
 ```bash
-sudo apt install ./nozzlewise-u1_0.2.34_amd64.deb
+sudo apt install ./nozzlewise-u1_0.2.35_amd64.deb
 ```
 
 **Fedora:**
 
 ```bash
-sudo dnf install ./nozzlewise-u1-0.2.34-1.x86_64.rpm
+sudo dnf install ./nozzlewise-u1-0.2.35-1.x86_64.rpm
 ```
 
 **openSUSE** (the file has no signature of its own, so zypper has to be told that's fine):
 
 ```bash
-sudo zypper install --allow-unsigned-rpm ./nozzlewise-u1-0.2.34-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./nozzlewise-u1-0.2.35-1.x86_64.rpm
 ```
 
 **Arch and its relatives:**
 
 ```bash
-sudo pacman -U ./nozzlewise-u1-0.2.34-1-x86_64.pkg.tar.zst
+sudo pacman -U ./nozzlewise-u1-0.2.35-1-x86_64.pkg.tar.zst
 ```
 
 **The AppImage** is one file that needs no installing. Put it where it can stay, allow it to run, and open it:
 
 ```bash
-chmod +x nozzlewise-u1-0.2.34-x86_64.AppImage
+chmod +x nozzlewise-u1-0.2.35-x86_64.AppImage
 ```
 
 ```bash
-./nozzlewise-u1-0.2.34-x86_64.AppImage
+./nozzlewise-u1-0.2.35-x86_64.AppImage
 ```
 
 **Settings**, **Check for updates** in the app can add it to your start menu. If it says "Cannot mount AppImage", install `fuse3`, or start it with `--appimage-extract-and-run`.

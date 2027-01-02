@@ -124,6 +124,7 @@ private fun Root(repo: Repo, target: String?, opened: () -> Unit, openPage: (Str
     BackHandler(stack.size > 1) { back() }
 
     val slicer = LocalContext.current.slicer; val updater = LocalContext.current.updater
+    val wish by slicer.wish.collectAsStateWithLifecycle(); LaunchedEffect(wish) { if (wish != null && stack.last() != "slice") stack = listOf("home", "slice") }
     val online by repo.online.collectAsStateWithLifecycle()
     var offline by remember { mutableStateOf(!online) }
     LaunchedEffect(online) { if (online) offline = false else { delay(2_000); offline = true } } // ignore the blink when moving from Wi-Fi to mobile data

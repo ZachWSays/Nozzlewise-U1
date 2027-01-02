@@ -1,6 +1,6 @@
 What the website's demo takes from the phone's source, and what it does differently. buildSrc/src/main/kotlin/SharedSource.kt explains the signs.
 
-+ Live.kt LiveScene.kt Scene.kt Toolpath.kt Model3d.kt ui/LivePicture.kt
++ Live.kt LiveScene.kt Scene.kt Toolpath.kt Gauge.kt Model3d.kt ui/LivePicture.kt
 + Slicer.kt Presets.kt Make.kt Mix.kt Marks.kt Dye.kt Shape.kt Layout.kt Plate.kt Mod.kt Trial.kt Floors.kt Rough.kt Hanging.kt Shelf.kt Arrivals.kt Haul.kt Preview.kt
 + ui/SliceScreen.kt ui/View3d.kt ui/Painting.kt ui/Mixing.kt ui/Haul.kt ui/Cutting.kt ui/Modifying.kt ui/Trying.kt
 + Alerts.kt Picture.kt Repo.kt Power.kt Model.kt Look.kt Arrange.kt Filament.kt Brands.kt Roll.kt Route.kt Prelude.kt PrintWatcher.kt Care.kt Calibration.kt Feeder.kt Extra.kt ui/Extra.kt PrinterUpdates.kt PastPrint.kt
@@ -119,9 +119,9 @@ import java.io.File
 ===
 >>>
 <<<
-fun read(f: File)
+fun read(f: File,
 ===
-fun read(f: ByteArray)
+fun read(f: ByteArray,
 >>>
 <<<
             f.inputStream().use { from ->
@@ -255,7 +255,7 @@ import kotlinx.coroutines.CoroutineScope
             told(Pretended(puts, if (plate != null) at.spots.take(1) else at.spots, profile, count, mixed, tower, copies, f.bed))
 ]]]
 <<<
-            try { path.value = withContext(Dispatchers.IO) { Toolpath.read(gcode) } } catch
+            try { path.value = withContext(Dispatchers.IO) { Toolpath.read(gcode, true) } } catch
 ===
             try { path.value = made } catch
 >>>

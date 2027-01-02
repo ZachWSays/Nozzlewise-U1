@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.AddCircle
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Brush
@@ -65,7 +66,9 @@ private val TIPS = listOf(
         Tip(Icons.Outlined.OpenWith, "Tap Lay on a face", "Then tap the side of the model that should sit on the bed."),
         Tip(Icons.Outlined.ContentCut, "Cut a model in two", "Tap Cut under the model's size. It can add pins and holes, so the halves line up when you put them back together."),
         Tip(Icons.Outlined.Category, "Change only part of a model", "Tap Modifiers beside Cut. Put a shape over the part, then give it more infill or walls, another filament, a hole, or its own supports."),
-        Tip(Icons.Outlined.Science, "Print a calibration", "With the sliders at the top of the Slice tab. Start with the temperature tower, then tap the part that came out best. The app saves it for that filament."),
+        Tip(Icons.Outlined.Science, "Print a calibration", "Under Calibration prints in the Slice tab, or with Tune beside a filament of your own. Tap the part that came out best and the app saves it for that filament."),
+        Tip(Icons.Outlined.AddCircle, "Add your own filament", "In the list where you choose one, tap Add filament. Give it any name and say which one it is closest to. You can rename or delete it there too."),
+        Tip(Icons.Outlined.Palette, "Color the layers by speed or heat", "After slicing, tap Color by to see the speed, flow, temperature, fan, layer time and more of every line."),
         Tip(Icons.Outlined.Tune, "Speed, temperature and surface", "They are under Advanced settings in the Slice tab, with ironing, fuzzy skin and vase mode. Your presets stay as they are."),
         Tip(Icons.Outlined.Brush, "Paint supports", "Open Supports in the Slice tab with Normal or Tree on. Blue gets a support, red never does. Fill a whole face with one tap."),
         Tip(Icons.Outlined.FormatColorFill, "Paint colors", "On a U1, under Print with in the Slice tab. Paint the model with your loaded spools, by brush or a whole face at a time."),

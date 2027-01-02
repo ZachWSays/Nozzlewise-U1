@@ -88,6 +88,8 @@ data class Settings(
     val goveeKey: String = "",
     /** Show the cameras in the list of printers all the time, not only of those that are printing. */
     val cameras: Boolean = true,
+    /** In the app for any U1: keep the filaments even between the person's own devices, through their printer. The owner's own app always does. */
+    val share: Boolean = false,
 )
 
 /** A sliced file on its way to a printer. [cut] tells which slice it is. */
@@ -637,14 +639,17 @@ class Repo(private val ctx: Context) {
 
     private fun set(id: String, f: (PrinterState) -> PrinterState) = printers.update { l -> l.map { if (it.printer.id == id) f(it) else it } }
 
+    /** How that went last, by printer: null when it worked, or what was wrong. */
+    val shared = MutableStateFlow<Map<String, String?>>(emptyMap())
     /** Evens out with the printer what the phones know of its filament. Whatever goes wrong is tried again later, and nothing is said of it. */
     suspend fun share(id: String) {
-        if (BuildConfig.U1) return // for the owner's own app until they say otherwise
+        if (BuildConfig.U1 && !settings.value.share) return // theirs to turn on: whoever can reach the printer could read it
         val s = state(id) ?: return; val c = client(id) ?: return; val store = ctx.presets; if (s.snap == null) return
         try { withTimeoutOrNull(30_000) { even(c, store, s.printer, s.isU1, s.tellsLoaded && !s.isU1) { all ->
             if (s.tellsLoaded && !s.isU1) state(id)?.printer?.let { p -> Shared.loaded(p, all) }?.let(::edit)
             state(id)?.printer?.let { p -> Shared.hardened(p, all) }?.let(::edit)
-        } } } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+            shared.update { it + (id to null) }
+        } } } catch (e: CancellationException) { throw e } catch (e: Exception) { shared.update { it + (id to explain(e)) } }
     }
 
     /** Asks how long the printer has printed, and says which jobs around it are due. */
@@ -928,7 +933,7 @@ class Repo(private val ctx: Context) {
         b.printers.forEach { p -> add(p.copy(apiKey = was.find { it.host == p.host && it.port == p.port }?.apiKey.orEmpty())) }
         setSettings(settingsFrom(b.settings).copy(goveeKey = settings.value.goveeKey)); setLook(b.look.copy(picture = b.look.picture?.takeIf { Picture.file(ctx, it.file).exists() } ?: look.value.picture))
     }
-    private fun settingsFrom(o: JSONObject) = Settings(o.optBoolean("watch", true), o.optJSONArray("notify").strings().mapNotNull { n -> Kind.entries.find { it.name == n } }.toSet() + (if (o.has("third")) emptySet() else setOf(Kind.ThirdLayer)) + (if (o.has("care")) emptySet() else setOf(Kind.Care)), o.optDouble("threshold", 0.75).toFloat(), o.optString("goveeKey"), o.optBoolean("cameras", true))
+    private fun settingsFrom(o: JSONObject) = Settings(o.optBoolean("watch", true), o.optJSONArray("notify").strings().mapNotNull { n -> Kind.entries.find { it.name == n } }.toSet() + (if (o.has("third")) emptySet() else setOf(Kind.ThirdLayer)) + (if (o.has("care")) emptySet() else setOf(Kind.Care)), o.optDouble("threshold", 0.75).toFloat(), o.optString("goveeKey"), o.optBoolean("cameras", true), o.optBoolean("share", false))
 
     private fun load() {
         val list = JSONArray(prefs.getString("printers", "[]")).objects().map(Printer::from)
@@ -942,7 +947,7 @@ class Repo(private val ctx: Context) {
     private fun save() {
         val s = settings.value
         prefs.edit().putString("printers", JSONArray(printers.value.map { it.printer.toJson() }).toString())
-            .putString("settings", JSONObject().put("third", true).put("care", true).put("watch", s.watch).put("notify", JSONArray(s.notify.map { it.name })).put("threshold", s.threshold.toDouble()).put("goveeKey", s.goveeKey).put("cameras", s.cameras).toString()).apply()
+            .putString("settings", JSONObject().put("third", true).put("care", true).put("watch", s.watch).put("notify", JSONArray(s.notify.map { it.name })).put("threshold", s.threshold.toDouble()).put("goveeKey", s.goveeKey).put("cameras", s.cameras).put("share", s.share).toString()).apply()
     }
 
     companion object {
@@ -956,6 +961,11 @@ class Repo(private val ctx: Context) {
                 if (h != exports(mine).optJSONObject(n)?.str("hash")) c.kept(Shared.bodyKey(n))?.str("text")?.let { t -> withContext(Dispatchers.IO) { store.receive(p.id, n, t, x) } }
                 else if (h != exports(theirs).optJSONObject(n)?.str("hash")) store.body(n)?.takeIf { Shared.hash(it) == h }?.let { c.keep(Shared.bodyKey(n), JSONObject().put("text", it)) }
             }
+            fun own(o: JSONObject, b: String, t: String) = o.optJSONObject("mine")?.optJSONObject(b)?.optJSONObject(t)
+            all.optJSONObject("mine")?.let { l -> for (b in l.keys()) { if (store.bundles.value.none { it.name == b }) continue; val f = l.optJSONObject(b) ?: continue
+                for (t in f.keys()) { val x = f.optJSONObject(t) ?: continue; val at = x.optLong(Shared.AT)
+                    if (at > (own(mine, b, t)?.optLong(Shared.AT) ?: 0)) { if (x.optBoolean("gone")) withContext(Dispatchers.IO) { store.receiveMine(b, t, null, x) } else c.kept(Shared.mineKey(b, t))?.str("text")?.let { s -> withContext(Dispatchers.IO) { store.receiveMine(b, t, s, x) } } }
+                    else if (x.has("hash") && x.str("hash") != own(theirs, b, t)?.str("hash")) store.mineBody(b, t)?.takeIf { Shared.hash(it) == x.str("hash") }?.let { c.keep(Shared.mineKey(b, t), JSONObject().put("text", it)) } } } }
             store.take(p.id, u1, all); load(all)
             if (!Shared.same(all, theirs)) c.keep(Shared.KEY, all)
         }

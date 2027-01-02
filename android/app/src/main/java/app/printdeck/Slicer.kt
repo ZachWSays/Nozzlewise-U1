@@ -309,6 +309,12 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     fun answered(t: Tested) = tests(tested.value - t)
     /** What still waits for [filament] goes into the copy that was just made of it, [copy], too. */
     fun tuned(printer: String, filament: String, copy: String) { if (copy != filament) tests(tested.value.map { if (it.printer == printer && it.filament == filament) Tested(it.at, printer, copy, it.nozzle, it.tryout, it.was) else it }) }
+    /** What goes on under [old] here goes on under [new], or not at all when that is null. */
+    fun renamed(printer: String, old: String, new: String?) { if (new != null) tuned(printer, old, new) else tests(tested.value.filter { it.printer != printer || it.filament != old })
+        colouring.value.let { c -> if (old in c.filaments.values) colouring.value = c.copy(filaments = if (new == null) c.filaments.filterValues { it != old } else c.filaments.mapValues { if (it.value == old) new else it.value }) } }
+    /** A filament to calibrate, asked for somewhere else in the app. [nozzle] is where it is loaded, if that is known. The Slice tab opens with it. */
+    class Wish(val printer: String, val filament: String, val nozzle: Int?)
+    val wish = MutableStateFlow<Wish?>(null)
     private fun tests(l: List<Tested>) { tested.value = l; prefs.edit().putString("tested", JSONArray(l.map(Tested::toJson)).toString()).apply() }
     /** Whether to use supports is chosen for each model. The kind, once chosen, stays. */
     val supports = MutableStateFlow(kinds())
@@ -660,7 +666,7 @@ class Slicer(private val ctx: Context, private val scope: CoroutineScope = MainS
     /** Lets the owner look at the layers. Without them the result is still good, so a failure here only takes the picture away. */
     private fun show() {
         job = scope.launch {
-            try { path.value = withContext(Dispatchers.IO) { Toolpath.read(gcode) } } catch (e: Toolpath.TooDetailed) { pathTrouble.value = "This print has too many lines to draw on a phone. The file itself is fine."
+            try { path.value = withContext(Dispatchers.IO) { Toolpath.read(gcode, true) } } catch (e: Toolpath.TooDetailed) { pathTrouble.value = "This print has too many lines to draw on a phone. The file itself is fine."
             } catch (e: OutOfMemoryError) { pathTrouble.value = "The phone doesn't have enough free memory to draw the layers. The file itself is fine."
             } catch (e: java.io.IOException) { pathTrouble.value = "The layers couldn't be read back: ${e.message}" }
             // Only a suggestion, so if it can't be worked out nothing is said.

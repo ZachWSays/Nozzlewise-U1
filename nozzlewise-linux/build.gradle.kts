@@ -7,7 +7,7 @@ plugins {
 }
 
 /** The number of the Linux and Windows apps. It says nothing about the phone app's. */
-version = "0.2.34"
+version = "0.2.35"
 
 /** One code for two apps, as on the phone: the owner's own ("own") and the public one for the Snapmaker U1 ("u1"). Set in gradle.properties, or -Pedition=u1 for one build. They can be installed side by side. */
 val u1 = findProperty("edition") == "u1"; val edition = if (u1) "u1" else "own"; val app = if (u1) "nozzlewise-u1" else "nozzlewise"

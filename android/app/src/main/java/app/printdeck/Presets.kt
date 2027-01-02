@@ -82,6 +82,14 @@ class EngineSettings(text: String) {
 object Findings {
     /** In a filament preset: settings that only count for one size of nozzle, by that size. */
     const val SIZES = "nozzlewise_sizes"
+    /** The calibrations that were saved into it, by [Trial]'s own names, with the size of the nozzle where it counts. */
+    const val DONE = "nozzlewise_done"
+    private val LEFT = mapOf("filament_flow_ratio" to Trial.Flow, "pressure_advance" to Trial.Advance, "filament_retraction_length" to Trial.Retract, "filament_max_volumetric_speed" to Trial.Fastest)
+    private fun word(t: Trial, size: String) = if (t == Trial.Heat) t.name else "${t.name} $size"
+    fun add(o: JSONObject, t: Trial, size: String) { val l = o.optJSONArray(DONE)?.strings().orEmpty(); o.put(DONE, JSONArray((l + word(t, size)).distinct())) }
+    /** What has been calibrated in the filament preset [o] for nozzles of this [size]. What was saved before this was kept shows in what it left. */
+    fun done(o: JSONObject, size: String): Set<Trial> { val l = o.optJSONArray(DONE)?.strings().orEmpty(); val at = o.optJSONObject(SIZES)?.optJSONObject(size)
+        return Trial.entries.filter { it.filament && word(it, size) in l }.toSet() + LEFT.filterKeys { at?.has(it) == true }.values }
 }
 
 /** The nozzles that are really fitted, in order: which are high flow, and which of them this print uses. */
@@ -333,7 +341,7 @@ class PresetResolver(private val engine: EngineSettings, private val builtIn: (S
         /** Lists that are not one value per nozzle. */
         val WHOLE = setOf("printable_area", "bed_exclude_area", "head_wrap_detect_zone", "nozzle_diameter", "upward_compatible_machine", "compatible_printers", "compatible_prints", "extruder_variant_list", "printer_flow_support", "process_flow_support", "filament_flow_support")
         /** About the preset itself, or about features this engine never had and the G-code doesn't show. */
-        val ABOUT = setOf("name", "set", Findings.SIZES, "print_settings_id", "from", "inherits", "version", "is_custom_defined", "compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition",
+        val ABOUT = setOf("name", "set", Findings.SIZES, Findings.DONE, "print_settings_id", "from", "inherits", "version", "is_custom_defined", "compatible_printers", "compatible_printers_condition", "compatible_prints", "compatible_prints_condition",
             "print_extruder_id", "print_extruder_variant", "filament_extruder_variant", "process_flow_support", "filament_flow_support", "wipe_tower_wall_type")
     }
 }
@@ -537,7 +545,25 @@ class PresetStore(private val ctx: Context) {
         val mine = of(id, u1, bundles.value).map { it.name }; val names = bundles.value.map { it.name }.sortedByDescending { it.length }; val spools = mine.associateWith { JSONObject() }; val all = prefs.all
         for ((k, v) in all) if (k.startsWith(SPOOL) && v is String) { val rest = k.removePrefix(SPOOL); val b = names.find { rest.startsWith("$it ") } ?: continue; spools[b]?.put(rest.removePrefix("$b "), JSONObject().put("filament", v).put(Shared.AT, (all["when $k"] as? String)?.toLongOrNull() ?: 0)) }
         return o.put("spools", JSONObject().apply { spools.forEach { (b, x) -> if (x.length() > 0) put(b, x) } }).put("exports", JSONObject().apply { of(id, u1, own()).forEach { put(it.name, export(it)) } })
+            .put("mine", JSONObject().apply { mine.forEach { b -> stamps(b).let { if (it.length() > 0) put(b, it) } } })
     }
+    /** When each filament that was added or tuned in the app last changed and what it was, or that it is gone. One from before this was kept gives way to nothing and replaces nothing. */
+    private fun stamps(name: String): JSONObject { val o = prefs.getString("$STAMPS$name", null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        mine(name).forEach { f -> val t = f.getString("name"); if (o.optJSONObject(t)?.has("hash") != true) o.put(t, JSONObject().put("hash", Shared.hash(Shared.plain(Backup.clean(f)))).put(Shared.AT, 1)) }; return o }
+    /** The filament [title] as the other devices get it. */
+    fun mineBody(name: String, title: String) = mine(name).find { it.getString("name") == title }?.let { Shared.plain(Backup.clean(it)) }
+    /** Keeps the filament [title] that another device changed last, or takes it away when [text] is null. */
+    @Synchronized fun receiveMine(name: String, title: String, text: String?, x: JSONObject): Boolean {
+        val at = x.optLong(Shared.AT); if (at <= (stamps(name).optJSONObject(title)?.optLong(Shared.AT) ?: 0)) return false
+        val o = if (text == null) null else { if (Shared.hash(text) != x.str("hash")) return false; runCatching { JSONObject(text) }.getOrNull()?.takeIf { it.str("name") == title } ?: return false }
+        write(name, mine(name).filter { it.getString("name") != title } + listOfNotNull(o), mapOf(title to x)); choice.value = last(choice.value?.printer)
+        return true
+    }
+    private fun write(name: String, l: List<JSONObject>, changed: Map<String, JSONObject>) { val s = stamps(name); changed.forEach { (t, x) -> s.put(t, x) }
+        prefs.edit().putString("$TUNED$name", JSONArray(l).toString()).putString("$STAMPS$name", s.toString()).apply(); bundles.value = load() }
+    /** Keeps [l] as the person's own filaments, with the ones in [titles] changed here and now. */
+    private fun change(name: String, l: List<JSONObject>, vararg titles: String) { val s = stamps(name)
+        write(name, l, titles.associateWith { t -> val o = JSONObject().put(Shared.AT, Shared.now(s.optJSONObject(t)?.optLong(Shared.AT) ?: 0)); l.find { it.getString("name") == t }?.let { o.put("hash", Shared.hash(Shared.plain(Backup.clean(it)))) } ?: o.put("gone", true) }); changes.value++ }
     /** Takes over what is newer in [all]. Something changed here in the meantime stays. */
     fun take(id: String, u1: Boolean, all: JSONObject) {
         if (u1) all.optJSONObject("nozzles")?.let { o -> for (k in o.keys()) { val n = k.toIntOrNull() ?: continue; val x = o.optJSONObject(k) ?: continue; val was = named.value["$id|$n"]
@@ -569,17 +595,36 @@ class PresetStore(private val ctx: Context) {
      * Keeps what a calibration print found for [filament] of the printer [name], as the person's own copy of it, and says what that is called. The preset it came from
      * stays as it was. What depends on the nozzle counts for nozzles of this [size] only; a temperature is good for all.
      */
-    fun tune(name: String, filament: String, size: Double, found: Map<String, String>): String {
+    @Synchronized fun tune(name: String, filament: String, size: Double, found: Map<String, String>, trial: Trial? = null): String {
         val b = bundles.value.find { it.name == name } ?: return filament; val all = mine(name); val was = all.find { it.getString("name") == filament }; val from = b.find("filament", filament) ?: return filament
         val title = if (was != null) filament else generateSequence(1) { it + 1 }.map { "${filament.substringBefore(" @")} tuned" + if (it > 1) " $it" else "" }.first { t -> b.find("filament", t) == null }
         val o = JSONObject(from.toString()).put("name", title).put("filament_settings_id", JSONArray(listOf(title)))
         val word = Inside.trim(size); val at = o.optJSONObject(Findings.SIZES) ?: JSONObject().also { o.put(Findings.SIZES, it) }; val here = at.optJSONObject(word) ?: JSONObject().also { at.put(word, it) }
-        found.forEach { (k, v) -> (if (k.startsWith("nozzle_temperature")) o else here).put(k, JSONArray(listOf(v))) }
-        prefs.edit().putString("$TUNED$name", JSONArray(all.filter { it !== was } + o).toString()).apply(); changes.value++; bundles.value = load()
+        found.forEach { (k, v) -> (if (k.startsWith("nozzle_temperature")) o else here).put(k, JSONArray(listOf(v))) }; trial?.let { Findings.add(o, it, word) }
+        change(name, all.filter { it !== was } + o, title)
         return title
     }
-    /** Takes a tuned copy away again. */
-    fun forget(name: String, filament: String) { prefs.edit().putString("$TUNED$name", JSONArray(mine(name).filter { it.getString("name") != filament }).toString()).apply(); changes.value++; bundles.value = load(); choice.value = last(choice.value?.printer) }
+    /** The filaments that were added or tuned in the app. These can be renamed and taken away. */
+    fun added(name: String): Set<String> = mine(name).map { it.getString("name") }.toSet()
+    /** What has been calibrated for [filament] with nozzles of this [size]. */
+    fun done(name: String, filament: String, size: Double): Set<Trial> = mine(name).find { it.getString("name") == filament }?.let { Findings.done(it, Inside.trim(size)) }.orEmpty()
+    /** Why a filament can't be called [title], or null. */
+    fun taken(name: String, title: String): String? { val t = title.trim(); return if (t.isEmpty()) "Give it a name." else if (t.length > 80) "That name is too long." else if (bundles.value.find { it.name == name }?.filamentNames.orEmpty().any { it.equals(t, true) }) "There is already a filament with that name." else null }
+    /** Adds a filament of the person's own, named [title], which starts out like [base]. Answers with its name, or null when that can't be. */
+    @Synchronized fun add(name: String, title: String, base: String): String? { val t = title.trim(); if (taken(name, t) != null) return null
+        val from = bundles.value.find { it.name == name }?.find("filament", base) ?: return null
+        val o = JSONObject(from.toString()).put("name", t).put("filament_settings_id", JSONArray(listOf(t))).apply { remove(Findings.DONE) }
+        change(name, mine(name) + o, t); return t }
+    /** Gives one of the person's own filaments another name, everywhere it is used. */
+    @Synchronized fun rename(name: String, old: String, title: String): String? { val t = title.trim(); if (t == old) return old; if (!t.equals(old, true) && taken(name, t) != null || t.isEmpty() || t.length > 80) return null
+        val all = mine(name); val was = all.find { it.getString("name") == old } ?: return null; val mine = choice.value
+        change(name, all.filter { it !== was } + JSONObject(was.toString()).put("name", t).put("filament_settings_id", JSONArray(listOf(t))), old, t)
+        val e = prefs.edit(); for ((k, v) in prefs.all) if (k.startsWith("$SPOOL$name ") && v == old) e.putString(k, t).putString("when $k", "${Shared.now(prefs.getString("when $k", null)?.toLongOrNull() ?: 0)}")
+        if (prefs.getString("filament of $name", null) == old) e.putString("filament of $name", t); e.apply()
+        named.value.forEach { (k, x) -> if (x.filament == old && printerOf(name).let { it == null || it == k.substringBeforeLast('|') }) put(k.substringBeforeLast('|'), k.substringAfterLast('|').toInt(), Named(t, x.spool, Shared.now(x.at))) }
+        choice.value = if (mine?.printer == name && mine.filament == old) mine.copy(filament = t) else last(mine?.printer); changes.value++; return t }
+    /** Takes one of them away. */
+    @Synchronized fun forget(name: String, filament: String) { change(name, mine(name).filter { it.getString("name") != filament }, filament); choice.value = last(choice.value?.printer) }
     @Volatile private var sizes = emptyMap<String, Double>()
     /** Has the presets [name] follow nozzles of this [size], or the ones they were made for when that isn't known. This may take a moment. */
     @Synchronized fun fit(name: String, size: Double?) {
@@ -651,7 +696,7 @@ class PresetStore(private val ctx: Context) {
 
     companion object {
         private val SIZE = Regex(", 0\\.\\d mm nozzles$"); private const val USUAL = "0.4"
-        private const val TUNED = "tuned of "; private const val AT = "loaded at "; private const val SPOOL = "spool of "
+        private const val TUNED = "tuned of "; private const val STAMPS = "stamps of "; private const val AT = "loaded at "; private const val SPOOL = "spool of "
         private fun mark(s: Slot) = listOf(s.type, s.kind, s.vendor, s.color ?: "", s.spool).joinToString("|").uppercase()
         /** Orca's plates, and the setting that holds each one's temperature. */
         val PLATES = linkedMapOf("Textured PEI Plate" to "textured_plate_temp", "High Temp Plate" to "hot_plate_temp", "Cool Plate" to "cool_plate_temp", "Textured Cool Plate" to "textured_cool_plate_temp", "Engineering Plate" to "eng_plate_temp", "Supertack Plate" to "supertack_plate_temp")

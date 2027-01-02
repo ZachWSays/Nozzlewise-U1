@@ -50,7 +50,7 @@ fun WebFont(id: Int, weight: FontWeight = FontWeight.Normal, style: FontStyle = 
     androidx.compose.ui.text.platform.Font("$id-${weight.weight}", R.bytes(id), weight, style, variationSettings)
 
 object Notifier { fun finishTime(remaining: Double): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(System.currentTimeMillis() + (remaining * 1000).toLong())) }
-object Shared { const val AT = "at"; fun now(before: Long) = maxOf(System.currentTimeMillis(), before + 1); fun hash(s: String) = "${s.hashCode()}" }
+object Shared { const val AT = "at"; fun plain(o: org.json.JSONObject) = o.toString(); fun now(before: Long) = maxOf(System.currentTimeMillis(), before + 1); fun hash(s: String) = "${s.hashCode()}" }
 object Backup { fun clean(o: org.json.JSONObject) = o }
 class LruCache<K, V>(private val most: Int) { private val all = LinkedHashMap<K, V>(); operator fun get(k: K): V? = all.remove(k)?.also { all[k] = it }; fun put(k: K, v: V) { all.remove(k); all[k] = v; if (all.size > most) all.remove(all.keys.first()) } }
 
