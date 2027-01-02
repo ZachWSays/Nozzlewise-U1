@@ -57,6 +57,8 @@ const F = [
   ['Slice', 'Paint where supports go', 'Blue where you want them, red where you don\'t.', 'paint-supports'],
   ['Slice', 'Prime tower you can move', 'Drag it, choose its shape and which nozzle prints its outside, or switch it off.', 'prime-tower'],
   ['Slice', 'Change just one part of a model', 'Put a shape over it for more infill or walls, another filament, a hole, or its own supports.', 'modifiers'],
+  ['Slice', 'Your own filaments', 'Add one under any name, tune it with small test prints, and have it on all your devices if you like.', 'own-filament'],
+  ['Slice', 'Color the layers', 'See the speed, flow, temperature, fan, layer time and more of every line, like in Orca.', 'layer-colors'],
   ['Slice', 'Calibration prints', 'Print a temperature tower, tap the part that came out best, and the app saves it for that filament. Eight more tests are there too.', 'calibration-prints'],
   ['Slice', 'Cut a model in two', 'With pins to line the halves up again.', 'cut-a-model'],
   ['Slice', 'Lay flat, mirror and stretch', 'The tools are right under the model.', 'model-tools'],
