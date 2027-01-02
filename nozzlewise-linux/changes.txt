@@ -38,7 +38,7 @@ per_page=100
 <<<
 "There is no release with an app on GitHub yet."
 ===
-"There is no Linux version on GitHub yet."
+"There is no $SYSTEM version on GitHub yet."
 >>>
 [[[
 /** Looks for a newer Nozzlewise on GitHub and hands it to Android

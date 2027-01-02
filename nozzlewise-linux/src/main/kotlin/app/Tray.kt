@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,20 +21,25 @@ object Tray {
     /** Keeps the screen from going dark while this is on. The small program asks the desktop for it, which forgets it when that program ends. */
     fun awake(on: Boolean) { awake.value = on }
 
+    private val notices = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    /** On Windows the small program shows the notifications too. */
+    fun notice(o: JSONObject) { notices.trySend(o.toString()) }
+
     fun start(repo: Repo, scope: CoroutineScope) {
-        val beside = System.getProperty("compose.application.resources.dir")
-        val file = File(System.getProperty("nozzlewise.tray") ?: File(beside ?: return, "nozzlewise-tray").path); val icon = File(file.parentFile, "tray.png")
+        val file = File(System.getProperty("nozzlewise.tray") ?: (Win.beside("nozzlewise-tray") ?: return).path); val icon = File(file.parentFile, if (WINDOWS) "tray.ico" else "tray.png")
         val p = try { started(file.path, icon.path, BuildConfig.NAME).redirectError(ProcessBuilder.Redirect.DISCARD).start() } catch (e: java.io.IOException) { Log.w("PrintDeck", "No tray icon", e); return }
         program = p
         Thread({ runCatching { p.inputStream.bufferedReader().forEachLine(::said) }; here = false }, "tray").apply { isDaemon = true; start() }
         scope.launch(Dispatchers.IO) {
             val to = p.outputStream.bufferedWriter()
-            merge(repo.printers.map(::news).distinctUntilChanged(), awake.map { JSONObject().put("awake", it).toString() }).collect { runCatching { to.write(it); to.newLine(); to.flush() } }
+            merge(repo.printers.map(::news).distinctUntilChanged(), awake.map { JSONObject().put("awake", it).toString() }, notices.receiveAsFlow()).collect { runCatching { to.write(it); to.newLine(); to.flush() } }
         }
     }
     fun stop() { runCatching { program?.outputStream?.close() }; program?.destroy() }
 
     private fun said(w: String) { when (w) { "here" -> here = true; "gone" -> here = false
+        else -> if (w.startsWith("trouble ")) Log.w("PrintDeck", w) else said2(w) } }
+    private fun said2(w: String) { when (w) {
         else -> java.awt.EventQueue.invokeLater { when { w == "open" -> Desk.show(); w == "quit" -> Desk.quit(); w.startsWith("printer ") -> Desk.show("printer/" + w.substringAfter(' ')) } } } }
 
     private fun news(all: List<PrinterState>): String {

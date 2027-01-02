@@ -24,16 +24,19 @@ enum class Pack(val ending: String, private val ask: (String) -> List<String>, p
     Rpm(".rpm", { listOf("rpm", "-qp", "--nosignature", "--queryformat", "Package: %{NAME}\nVersion: %{VERSION}\n", it) }, { if (File("/usr/bin/zypper").exists()) listOf("zypper", "--non-interactive", "install", "--allow-unsigned-rpm") else listOf("dnf", "install", "-y") }),
     Arch(".pkg.tar.zst", { listOf("pacman", "-Qip", it) }, { listOf("pacman", "-U", "--noconfirm") }),
     /** One file with everything in it, for any other Linux. It needs no password: the new file takes the place of the old one. */
-    AppImage(".AppImage", { emptyList() }, { emptyList() });
+    AppImage(".AppImage", { emptyList() }, { emptyList() }),
+    /** The installer for Windows, for this person only, so that Windows doesn't ask for a password. It can't replace files in use, so it goes to work once this copy has ended. */
+    Setup(".exe", { emptyList() }, { emptyList() });
 
     /** The name and version inside a package, or null when it can't be read. */
-    fun inside(f: File): Pair<String, String>? = if (this == AppImage) unpacked(f) else say(ask(f.path))?.let(::read)
+    fun inside(f: File): Pair<String, String>? = if (this == AppImage) unpacked(f) else if (this == Setup) Win.details(f) else say(ask(f.path))?.let(::read)
     fun command(f: File) = listOf("pkexec") + put() + f.path
 
     companion object {
         /** The kind this copy was installed from. Null when it wasn't, as when it runs from its own source. */
         val here: Pack? by lazy {
             System.getProperty("nozzlewise.pack")?.let { valueOf(it) } ?: when {
+                WINDOWS -> Setup.takeIf { System.getProperty("compose.application.resources.dir")?.let { File(File(it).parentFile.parentFile, "uninstall.exe").exists() } == true }
                 file != null -> AppImage
                 File("/var/lib/dpkg/info/${BuildConfig.APP}.list").exists() -> Deb
                 File("/var/lib/pacman/local").list()?.any { it.matches(Regex(Regex.escape(BuildConfig.APP) + "-[0-9][^-]*-[0-9]+")) } == true -> Arch
@@ -151,6 +154,7 @@ class Updater(private val ctx: Context, private val scope: CoroutineScope = Main
         }
         withContext(Dispatchers.IO) { wrong(p.inside(file), r)?.let { file.delete(); throw UpdateError(it) } }
         have = r; step.value = Step.Installing(r)
+        if (p == Pack.Setup) { step.value = Step.Done(r); if (free()) restart(); return@run }
         val (code, said) = withContext(Dispatchers.IO) { val own = Pack.file; if (p == Pack.AppImage && own != null) { Pack.swap(file, own); 0 to "" } else put(p.command(file)) }
         if (code != 0) { Log.w("PrintDeck", "The update didn't go in ($code): $said"); why(code, said)?.let { throw UpdateError(it) }; step.value = Step.Found(r); return@run }
         file.delete(); have = null; step.value = Step.Done(r); if (free()) restart()
@@ -195,6 +199,8 @@ class Updater(private val ctx: Context, private val scope: CoroutineScope = Main
 
         /** Ends this copy and opens the new one. A small shell waits for the end, as there can only be one copy, and ends it if it gets stuck. */
         fun restart() {
+            // By way of the shell: what this copy starts itself ends with it. The installer knows by its name that it should ask nothing and open the app afterwards.
+            if (WINDOWS) { runCatching { started("explorer.exe", File(android.Folders.cache, "nozzlewise-update.exe").path).start() }.onSuccess { java.awt.EventQueue.invokeLater { Desk.quit() } }.onFailure { Log.w("PrintDeck", "No restart", it) }; return }
             Desk.after("exec ${Pack.start}").onSuccess { java.awt.EventQueue.invokeLater { Desk.quit() } }.onFailure { Log.w("PrintDeck", "No restart", it) }
         }
     }

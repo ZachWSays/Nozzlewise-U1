@@ -28,11 +28,13 @@ import app.printdeck.SliceState
 import app.printdeck.Updater
 import app.printdeck.Updater.Step
 import app.printdeck.repo
+import app.printdeck.SYSTEM
+import app.printdeck.WINDOWS
 import app.printdeck.slicer
 import app.printdeck.updater
 
 @Composable
-fun UpdatesLink(open: () -> Unit) = Panel(Modifier.clip(corner()).clickable(onClick = open)) { PanelTitle("Check for updates"); Quiet("This is Nozzlewise ${BuildConfig.VERSION_NAME} for Linux") }
+fun UpdatesLink(open: () -> Unit) = Panel(Modifier.clip(corner()).clickable(onClick = open)) { PanelTitle("Check for updates"); Quiet("This is Nozzlewise ${BuildConfig.VERSION_NAME} for $SYSTEM") }
 
 /** The phone's page, with what differs on a computer. */
 @Composable
@@ -48,7 +50,7 @@ fun UpdatesScreen(snack: SnackbarHostState, back: () -> Unit) {
 
     Page("Updates", back, snack) {
         Panel {
-            PanelTitle("Nozzlewise ${BuildConfig.VERSION_NAME} for Linux")
+            PanelTitle("Nozzlewise ${BuildConfig.VERSION_NAME} for $SYSTEM")
             when (val s = step) {
                 Step.Idle -> if (!u.open) Quiet("It can look for new versions once you give it a GitHub access key, below.")
                 Step.Checking -> Text("Looking on GitHub")
@@ -57,11 +59,11 @@ fun UpdatesScreen(snack: SnackbarHostState, back: () -> Unit) {
                     Text("Version ${s.r.version} is available, %.0f MB.".format(s.r.bytes / 1e6))
                     if (s.r.notes.isNotEmpty()) Quiet(s.r.notes)
                     Primary("Download and install", Modifier.fillMaxWidth(), wait == null) { u.install(s.r) { busy() == null } }
-                    Quiet(wait ?: (if (Pack.here == Pack.AppImage) "It takes the place of the file you started." else "Your computer asks for your password, then installs it.") + " Nozzlewise closes and opens again by itself. Your printers, presets and settings stay, and a print that is running isn't affected.")
+                    Quiet(wait ?: (if (WINDOWS) "Windows won't ask for anything." else if (Pack.here == Pack.AppImage) "It takes the place of the file you started." else "Your computer asks for your password, then installs it.") + " Nozzlewise closes and opens again by itself. Your printers, presets and settings stay, and a print that is running isn't affected.")
                 }
                 is Step.Getting -> { Text("Downloading ${s.r.version}, ${s.percent}%"); LinearProgressIndicator({ s.percent / 100f }, Modifier.fillMaxWidth()); Secondary("Stop") { u.stop() } }
-                is Step.Installing -> { Text("Installing ${s.r.version}"); if (Pack.here != Pack.AppImage) Quiet("Enter your password in the window your computer opens. After that it takes a minute.") }
-                is Step.Done -> { Text("Version ${s.r.version} is installed."); Primary("Restart Nozzlewise", Modifier.fillMaxWidth(), wait == null) { Updater.restart() }; wait?.let { Quiet(it) } }
+                is Step.Installing -> { Text("Installing ${s.r.version}"); if (!WINDOWS && Pack.here != Pack.AppImage) Quiet("Enter your password in the window your computer opens. After that it takes a minute.") }
+                is Step.Done -> { Text(if (WINDOWS) "Version ${s.r.version} is ready. It goes in when Nozzlewise restarts." else "Version ${s.r.version} is installed."); Primary("Restart Nozzlewise", Modifier.fillMaxWidth(), wait == null) { Updater.restart() }; wait?.let { Quiet(it) } }
             }
             trouble?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (u.open && (step is Step.Idle || step is Step.Newest || step is Step.Found)) Secondary("Check again", Modifier.fillMaxWidth()) { u.check() }

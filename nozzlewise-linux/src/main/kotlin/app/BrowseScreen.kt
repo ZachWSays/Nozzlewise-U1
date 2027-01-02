@@ -1,5 +1,6 @@
 package app.printdeck.ui
 
+import app.printdeck.WINDOWS
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
@@ -63,6 +64,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.awt.Cursor
 import java.awt.event.KeyEvent
+import org.json.JSONObject
 import java.awt.event.MouseEvent
 
 /** Something that is fetched once, before a page can be used. */
@@ -88,12 +90,13 @@ private fun clip() = runCatching { java.awt.Toolkit.getDefaultToolkit().systemCl
 private val EDIT = mapOf(KeyEvent.VK_C to "c", KeyEvent.VK_V to "v", KeyEvent.VK_X to "x", KeyEvent.VK_A to "a", KeyEvent.VK_Z to "z", KeyEvent.VK_Y to "y")
 
 /** A web page only gets a mouse from here. So a tap is a click, dragging turns the wheel and lets the page glide on, and dragging after holding still drags, for a slider or a handle in the page. */
-private suspend fun PointerInputScope.finger(b: Browser, scale: Float, wake: () -> Unit) = coroutineScope {
+internal suspend fun PointerInputScope.finger(order: (String, JSONObject.() -> Unit) -> Unit, scale: Float, wake: () -> Unit) = coroutineScope {
     var glide: Job? = null; var before = 0L; var where = Offset.Zero
-    fun mouse(id: Int, at: Offset, n: Int = 0, button: Int = 0, mods: Int = 0) = b.order("mouse") { put("id", id); put("mods", mods); put("x", (at.x / scale).toInt()); put("y", (at.y / scale).toInt()); put("n", n); put("b", button) }
+    fun mouse(id: Int, at: Offset, n: Int = 0, button: Int = 0, mods: Int = 0) = order("mouse") { put("id", id); put("mods", mods); put("x", (at.x / scale).toInt()); put("y", (at.y / scale).toInt()); put("n", n); put("b", button) }
     awaitEachGesture {
-        val down = awaitFirstDown(); val at = down.position; val caught = glide?.isActive == true; glide?.cancel(); wake(); down.consume()
-        val steps = Steps(scale) { along, by -> b.order("wheel") { put("mods", if (along) MouseEvent.SHIFT_DOWN_MASK else 0); put("x", (at.x / scale).toInt()); put("y", (at.y / scale).toInt()); put("by", by); put("n", 1) } }
+        // Only fingers. PageView passes a mouse on as it is; taken for a finger as well, it pushed the page the wrong way at its scrollbar, and clicked twice.
+        val down = awaitFirstDown(); if (down.type != PointerType.Touch) return@awaitEachGesture; val at = down.position; val caught = glide?.isActive == true; glide?.cancel(); wake(); down.consume()
+        val steps = Steps(scale) { along, by -> order("wheel") { put("mods", if (along) MouseEvent.SHIFT_DOWN_MASK else 0); put("x", (at.x / scale).toInt()); put("y", (at.y / scale).toInt()); put("by", by); put("n", 1) } }
         val speed = VelocityTracker(); speed.addPosition(down.uptimeMillis, at); var along: Boolean? = null; var drags = false; var last = at; val holds = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
         while (true) {
             val ev = if (along == null && !drags) { val left = holds - System.currentTimeMillis(); if (left <= 0) null else withTimeoutOrNull(left) { awaitPointerEvent() } } else awaitPointerEvent()
@@ -117,6 +120,10 @@ private suspend fun PointerInputScope.finger(b: Browser, scale: Float, wake: () 
 /** Whole steps for the page out of a finger's way over the screen. What is left of one counts for the next. */
 class Steps(private val scale: Float, private val turn: (along: Boolean, by: Int) -> Unit) { private var rest = 0f; fun go(along: Boolean, by: Float) { rest += by / scale; val n = rest.toInt(); if (n != 0) { rest -= n; turn(along, n) } } }
 
+/** The place of a key on the keyboard, which Java keeps to itself. Chromium goes by it on Windows. */
+private val SCAN by lazy { runCatching { KeyEvent::class.java.getDeclaredField("scancode").apply { isAccessible = true } }.getOrNull() }
+private fun scan(e: KeyEvent): Long = runCatching { SCAN?.getLong(e) }.getOrNull() ?: 0L
+
 /** The page of [b], with mouse and keys passed on. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -127,9 +134,9 @@ fun PageView(b: Browser, modifier: Modifier) {
     Box(modifier.onSizeChanged { s -> if (s.width > 0 && s.height > 0) b.order("size") { put("w", s.width); put("h", s.height); put("scale", scale.toDouble()) } }
         .focusRequester(focus).onFocusChanged { f -> b.order("focus") { put("on", f.isFocused) } }
         .onPreviewKeyEvent { k -> val e = k.awtEventOrNull; val edit = if (e != null && e.isControlDown && !e.isAltDown) EDIT[e.keyCode] else null
-            if (e == null || e.isControlDown && e.keyCode in setOf(KeyEvent.VK_Q, KeyEvent.VK_W)) false else if (edit != null) { if (e.id == KeyEvent.KEY_PRESSED) b.order("edit") { put("what", if (edit == "z" && e.isShiftDown) "y" else edit); if (edit == "v") put("text", clip()) }; true } else { b.order("key") { put("id", e.id); put("mods", e.modifiersEx); put("code", e.keyCode); put("char", e.keyChar.code) }; true } }
+            if (e == null || e.isControlDown && e.keyCode in setOf(KeyEvent.VK_Q, KeyEvent.VK_W)) false else if (edit != null) { if (e.id == KeyEvent.KEY_PRESSED) b.order("edit") { put("what", if (edit == "z" && e.isShiftDown) "y" else edit); if (edit == "v") put("text", clip()) }; true } else { b.order("key") { put("id", e.id); put("mods", e.modifiersEx); put("code", e.keyCode); put("char", e.keyChar.code); if (WINDOWS) put("scan", scan(e)) }; true } }
         .focusable().pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(b.cursor.takeIf { it in 0..13 } ?: 0)))
-        .pointerInput(b) { awaitPointerEventScope { while (true) {
+        .pointerInput(b) { var rest = 0f; awaitPointerEventScope { while (true) {
             val ev = awaitPointerEvent(); val c = ev.changes.firstOrNull() ?: continue; if (c.type == PointerType.Touch) continue; val e = ev.awtEventOrNull; val at = c.position
             when (ev.type) {
                 PointerEventType.Press -> { val side = Sideways.of(e?.button ?: 0)
@@ -137,10 +144,11 @@ fun PageView(b: Browser, modifier: Modifier) {
                     else { runCatching { focus.requestFocus() }; if (e != null && e.button <= 3) mouse(e, at.x, at.y) } }
                 PointerEventType.Release -> if (e != null && e.button <= 3) mouse(e, at.x, at.y)
                 PointerEventType.Move, PointerEventType.Exit -> if (e != null) mouse(e, at.x, at.y, if (ev.type == PointerEventType.Exit) MouseEvent.MOUSE_EXITED else if (e.modifiersEx and (MouseEvent.BUTTON1_DOWN_MASK or MouseEvent.BUTTON2_DOWN_MASK or MouseEvent.BUTTON3_DOWN_MASK) != 0) MouseEvent.MOUSE_DRAGGED else MouseEvent.MOUSE_MOVED)
-                PointerEventType.Scroll -> { val d = c.scrollDelta; b.order("wheel") { put("mods", (e?.modifiersEx ?: 0) or if (d.x != 0f && d.y == 0f) MouseEvent.SHIFT_DOWN_MASK else 0); put("x", (at.x / scale).toInt()); put("y", (at.y / scale).toInt()); val n = if (d.y != 0f) d.y else d.x; put("by", -100); put("n", if (n > 0) maxOf(1, n.toInt()) else minOf(-1, n.toInt())) } }
+                PointerEventType.Scroll -> { val d = c.scrollDelta; rest += (if (d.y != 0f) d.y else d.x) * 100; val by = rest.toInt(); rest -= by // a touchpad sends parts of a step
+                    if (by != 0) b.order("wheel") { put("mods", (e?.modifiersEx ?: 0) or if (d.x != 0f && d.y == 0f) MouseEvent.SHIFT_DOWN_MASK else 0); put("x", (at.x / scale).toInt()); put("y", (at.y / scale).toInt()); put("by", -by); put("n", 1) } }
             }
             ev.changes.forEach { it.consume() }
-        } } }.pointerInput(b) { finger(b, scale) { runCatching { focus.requestFocus() } } }) { Spacer(Modifier.fillMaxSize().clipToBounds().drawBehind { drawIntoCanvas { b.picture.draw(it.nativeCanvas) } }) }
+        } } }.pointerInput(b) { finger(b::order, scale) { runCatching { focus.requestFocus() } } }) { Spacer(Modifier.fillMaxSize().clipToBounds().drawBehind { drawIntoCanvas { b.picture.draw(it.nativeCanvas) } }) }
 }
 
 /** How far a page is isn't known. This moves a few times a second: one that glides has the whole window drawn again 60 times a second, for as long as a page loads. */

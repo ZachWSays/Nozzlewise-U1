@@ -100,7 +100,8 @@ import androidx.compose.ui.input.key.key as pressed
 private const val WIDE = 900
 
 /** On Linux, Java tells of a scroll to the side as a press of button 4 or 5, which elsewhere are Back and Forward. Those are 6 and 7 here. */
-object Sideways { const val BACK = 6; fun of(button: Int) = when (button) { 4 -> -1; 5 -> 1; else -> 0 } }
+/** On Windows they are what they are, and a scroll to the side is one. */
+object Sideways { val BACK = if (WINDOWS) 4 else 6; fun of(button: Int) = if (WINDOWS) 0 else when (button) { 4 -> -1; 5 -> 1; else -> 0 } }
 
 /**
  * The camera check has to load before anything is drawn. The drawing library has a C++ library of its own inside, and if that one comes first,
@@ -113,8 +114,10 @@ fun main(args: Array<String>) {
     if ("--browser" in args) return org.cef.browser.browser()
     // The window's name for the desktop, so that it goes with the icon in the menu.
     runCatching { val t = java.awt.Toolkit.getDefaultToolkit(); t.javaClass.getDeclaredField("awtAppClassName").apply { isAccessible = true }.set(t, BuildConfig.APP) }
-    if (!Desk.first(if ("--quit" in args) "quit" else "show")) return
-    loadFirst()
+    if (!Desk.first(args.firstOrNull { it.startsWith("hit ") } ?: if ("--quit" in args) "quit" else "show")) return
+    if (WINDOWS && !BuildConfig.TEST_SERVER) runCatching { // started from the menu, what it reports would go nowhere
+        val f = java.io.File(android.Folders.cache.also { it.mkdirs() }, "app.log"); if (f.exists()) f.copyTo(java.io.File(f.parentFile, "app before.log"), true); java.io.PrintStream(java.io.FileOutputStream(f), true).let { System.setErr(it); System.setOut(it) } }
+    loadFirst(); Win.angle()
     System.setProperty("org.bytedeco.javacpp.cachedir", java.io.File(android.Folders.cache, "native").path)
     Menu.follow(); val app = App(); val prefs = app.getSharedPreferences("window", 0)
     Sizing.start(prefs.getInt("size", 0)) { prefs.edit().putInt("size", it).apply() }
@@ -127,7 +130,7 @@ fun main(args: Array<String>) {
         fun end() {
             // Half a calibration would leave the printer hot and waiting, so quitting takes a second time.
             if (repo.calibrating.value.isNotEmpty() && !sure) { sure = true; Desk.shown = true; Desk.front++; repo.messages.tryEmit("The printer is still calibrating. Stop that first, or quit once more."); return }
-            Desk.after(); Tray.stop(); Notifier.finish(); app.fetcher.close(); app.slicer.cancel(); android.FilePreferences.finish(); exitApplication()
+            if (!WINDOWS) Desk.after(); Tray.stop(); Notifier.finish(); app.fetcher.close(); app.slicer.cancel(); android.FilePreferences.finish(); exitApplication()
         }
         Desk.quit = ::end
         LaunchedEffect(Unit) { Tray.start(repo, this) }
@@ -223,7 +226,7 @@ private fun Root(repo: Repo, wide: Boolean, quit: () -> Unit) {
     LaunchedEffect(Desk.shown) { if (Desk.shown) updater.glance() }
     @Composable fun list(beside: Boolean) = Home(printers, tail, searching, settings.watch, if (beside) quiet else snack, { if (beside) jump("printer/$it") else go("printer/$it") }, { if (!beside) Tabs(part, ::tab) }, { if (beside) jump("add") else go("add") }, { if (beside) jump("settings") else go("settings") }, go = { if (beside) jump(it) else go(it) }, refresh = { updater.glance(now = true) }, news = news, update = { if (beside) jump("updates") else go("updates") }, notNow = updater::notNow, hint = hint, hinted = repo::hinted)
     @Composable fun setup(): Boolean {
-        if (offline) { NoNetwork { runCatching { started("nm-connection-editor").start() } }; return true }
+        if (offline) { NoNetwork { runCatching { if (WINDOWS) started("explorer.exe", "ms-settings:network").start() else started("nm-connection-editor").start() } }; return true }
         if (repo.lan != null) { // the U1 edition: no sign-in, a search on the home network
             if (printers.isNotEmpty()) return false
             Box(Modifier.fillMaxSize(), Alignment.TopCenter) { Box(Modifier.widthIn(max = 620.dp)) { if (at in setOf("add", "settings", "updates", "tips", "look")) page(at) else Welcome { go("add") } } }

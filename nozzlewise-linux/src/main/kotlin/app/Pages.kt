@@ -1,5 +1,7 @@
 package app.printdeck.ui
 
+import app.printdeck.OrcaKit
+import app.printdeck.WINDOWS
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -101,7 +103,7 @@ fun Later(title: String, text: String) = Column(Modifier.fillMaxSize().padding(4
     Text(title, color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.headlineMedium); Quiet(text, Modifier.widthIn(max = 460.dp))
 }
 
-private val orca = app.printdeck.ui.Getting { on, tell -> var p: Process? = null; Thread({ while (on()) Thread.sleep(300); p?.destroy() }, "orca").apply { isDaemon = true; start() }; Orca.fetch({ p = it }, tell) }
+private val orca = app.printdeck.ui.Getting { on, tell -> var p: Process? = null; Thread({ while (on()) Thread.sleep(300); p?.destroy() }, "orca").apply { isDaemon = true; start() }; if (WINDOWS) OrcaKit.fetch(on, tell) else Orca.fetch({ p = it }, tell) }
 
 /** Offers to get OrcaSlicer when it isn't there. */
 @Composable
@@ -110,7 +112,7 @@ fun OrcaPanel() {
     val there by produceState<Boolean?>(null, done) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Orca.version() != null } }
     if (there != false) return
     Panel {
-        PanelTitle("OrcaSlicer isn't here yet"); Quiet("It does the slicing, behind this page and without its own window. Nozzlewise can get it from Flathub, for you alone and without a password. That is about 1 GB to download and 2.5 GB on the disk, with all it runs on. An OrcaSlicer from Flathub that you already use is used here too.")
+        PanelTitle("OrcaSlicer isn't here yet"); Quiet(if (WINDOWS) "It does the slicing, behind this page and without its own window. Nozzlewise can get it from its makers, about 200 MB to download and 600 MB on the disk. An OrcaSlicer that you already use stays as it is." else "It does the slicing, behind this page and without its own window. Nozzlewise can get it from Flathub, for you alone and without a password. That is about 1 GB to download and 2.5 GB on the disk, with all it runs on. An OrcaSlicer from Flathub that you already use is used here too.")
         t?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val n = p; if (n == null) Primary("Get OrcaSlicer") { orca.start() } else { if (n > 0) LinearProgressIndicator({ n / 100f }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth()); Quiet("This can take several minutes. You can go on using Nozzlewise."); Secondary("Stop") { orca.stop() } }
     }

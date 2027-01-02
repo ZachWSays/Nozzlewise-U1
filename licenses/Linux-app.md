@@ -16,3 +16,12 @@ Fetched when they are first needed, and not part of the packages:
 
 - **Chromium Embedded Framework** (BSD 3) with **Chromium** (BSD 3 and others), built by jcefmaven. https://github.com/jcefmaven/jcefmaven
 - **OrcaSlicer** (AGPL 3) from Flathub, unchanged, run as a program of its own. https://github.com/OrcaSlicer/OrcaSlicer
+
+## Only in the Windows app
+
+- **ANGLE** (`libEGL.dll`, `libGLESv2.dll`), by the ANGLE Project Authors, BSD-3-Clause, as packed for Skiko by JetBrains (Apache-2.0). It draws the 3D views through Direct3D.
+- **Native File Dialog Extended**, by Bernard Teo and Michael Labbe, zlib licence, through LWJGL (BSD-3-Clause). Windows' window for choosing files.
+- **go-ole**, by Yasuhiro Matsumoto and others, MIT. The notifications.
+- The program that starts the app is jpackage's launcher from OpenJDK, GPL-2.0 with the Classpath exception.
+- The installer is made with **NSIS**, zlib/libpng licence.
+- **OrcaSlicer** (AGPL-3.0) and **Chromium** with JCEF (BSD-3-Clause) are fetched from their makers when they are first wanted, and are not part of the download.

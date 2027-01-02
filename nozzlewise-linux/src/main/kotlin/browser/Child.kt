@@ -10,6 +10,7 @@ import org.cef.handler.*
 import org.cef.misc.BoolRef
 import org.cef.network.CefRequest
 import app.printdeck.Ads
+import app.printdeck.WINDOWS
 import org.json.JSONObject
 import java.awt.Point
 import java.awt.Rectangle
@@ -30,17 +31,17 @@ import javax.swing.SwingUtilities
  * The browser behind the 3Drop tab and a printer's own page. It runs as a process of its own, started with --browser, so that nothing a web page does
  * can stop print watching. Pictures go to the app through a file both can see, everything else as lines: orders come in, news goes out after [MARK].
  */
-object Frames { const val WIDE = 3840; const val HIGH = 2400; const val EACH = WIDE.toLong() * HIGH * 4; const val TILE = 256; const val MARK = "@nw@ " }
+object Frames { const val WIDE = 5120; const val HIGH = 2880; const val EACH = WIDE.toLong() * HIGH * 4; const val TILE = 256; const val MARK = "@nw@ " }
 
 private fun say(what: String, fill: JSONObject.() -> Unit = {}) = synchronized(Frames) { println(Frames.MARK + JSONObject().put("is", what).apply(fill)) }
 
-/** Pictures a second. */
-private const val QUICK = 24; private const val CALM = 10
+/** Pictures a second. Windows computers are seldom short of power, and their screens show 60 and more; 24 looked slow there. */
+private val QUICK = if (WINDOWS) 60 else 24; private val CALM = if (WINDOWS) 30 else 10
 
 /** A browser that is drawn into memory. In CEF's own package because its base is only open there. */
 private class Hidden(client: CefClient, private val url: String, file: File, private val panel: JPanel) : CefBrowser_N(client, url, null, null, null, CefBrowserSettings()), CefRenderHandler {
     @Volatile var wide = 900; @Volatile var high = 700; @Volatile var scale = 1.0
-    private val out: MappedByteBuffer = RandomAccessFile(file, "rw").use { f -> f.setLength(Frames.EACH); f.channel.map(FileChannel.MapMode.READ_WRITE, 0, Frames.EACH) }
+    private val out: MappedByteBuffer = RandomAccessFile(file, "rw").use { f -> if (f.length() != Frames.EACH) f.setLength(Frames.EACH); f.channel.map(FileChannel.MapMode.READ_WRITE, 0, Frames.EACH) }
     private var base = ByteBuffer.allocate(0); private var bw = 0; private var bh = 0; private var list: Rectangle? = null; private var listBits: ByteArray? = null; private var lw = 0
     /** The tiles that changed since the app last got some, and whether it is still busy with those. */
     private val due = java.util.BitSet(); private var busy = false; private var resting = false
@@ -115,6 +116,8 @@ private fun key(id: Int, code: Int, mods: Int, char: Int): Char? = when {
 private val OWN = setOf(KeyEvent.VK_BACK_SPACE, KeyEvent.VK_DELETE, KeyEvent.VK_DOWN, KeyEvent.VK_ENTER, KeyEvent.VK_ESCAPE, KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_TAB, KeyEvent.VK_UP)
 private val NAMES = mapOf(KeyEvent.VK_HOME to 0xff50, KeyEvent.VK_END to 0xff57, KeyEvent.VK_INSERT to 0xff63, KeyEvent.VK_PAGE_UP to 0xff55, KeyEvent.VK_PAGE_DOWN to 0xff56, KeyEvent.VK_SHIFT to 0xffe1, KeyEvent.VK_CONTROL to 0xffe3, KeyEvent.VK_ALT to 0xffe9, KeyEvent.VK_CAPS_LOCK to 0xffe5, KeyEvent.VK_ALT_GRAPH to 0xfe03)
 
+private val SCAN by lazy { KeyEvent::class.java.getDeclaredField("scancode").apply { isAccessible = true } }
+
 private const val OPENS = "@nw opens"; private const val ALIVE = "@nw alive"
 /** There is one page here, so what wants a window of its own takes its place. The library would drop it without a word. */
 private const val ONE = "(()=>{if(window.__one)return;window.__one=1;const go=u=>{if(u&&u!='about:blank'){console.debug('$OPENS');top.location.href=new URL(u,document.baseURI).href}};" +
@@ -134,13 +137,15 @@ fun browser() {
     Thread.setDefaultUncaughtExceptionHandler { t, e -> System.err.println("${t.name}: $e" + e.stackTrace.take(12).joinToString("") { "\n    $it" }) }
     val orders = System.`in`.bufferedReader(); val o = JSONObject(orders.readLine() ?: return) // the first line says how to start
     val kit = File(o.getString("kit")); val room = File(o.getString("room")).apply { mkdirs() }; val most = o.getLong("most"); val proxy = o.optString("proxy"); val key = o.optString("key")
+    // Windows wakes a waiting program only every 16 ms, and Chromium's work is done by a timer here. While a thread sleeps for a time that isn't a multiple of ten, Java asks for 1 ms.
+    if (WINDOWS) Thread { runCatching { Thread.sleep(Long.MAX_VALUE) } }.apply { isDaemon = true; name = "fine timer"; start() }
     SystemBootstrap.setLoader { }
-    System.loadLibrary("jawt"); System.load(File(kit, "libcef.so").path); System.load(File(kit, "libjcef.so").path)
-    val args = listOf("--no-sandbox", "--ozone-platform=headless" /* without a link to the desktop: it would take the clipboard and then not answer the other programs */, "--disable-features=SpareRendererForSitePerProcess,Translate,MediaRouter,NetworkTimeServiceQuerying,OptimizationHints,AutofillServerCommunication,ChromeWhatsNewUI", "--allow-browser-signin=false", "--gaia-url=http://127.0.0.1:9", "--google-base-url=http://127.0.0.1:9" /* it says hello to Google at every start; pages can still use Google */, "--force-dark-mode=0", "--disable-spell-checking", "--no-first-run", "--disable-chrome-login-prompt" /* the question for a password comes here */, "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-domain-reliability", "--disable-default-apps", "--no-pings", "--metrics-recording-only", "--password-store=basic") + if (proxy.isEmpty()) emptyList() else listOf("--proxy-server=$proxy", "--proxy-bypass-list=<-loopback>")
+    System.loadLibrary("jawt"); (if (WINDOWS) listOf("chrome_elf.dll", "libcef.dll", "jcef.dll") else listOf("libcef.so", "libjcef.so")).forEach { System.load(File(kit, it).path) }
+    val args = listOfNotNull("--no-sandbox", if (WINDOWS) null else "--ozone-platform=headless" /* without a link to the desktop: it would take the clipboard and then not answer the other programs */, "--disable-features=SpareRendererForSitePerProcess,Translate,MediaRouter,NetworkTimeServiceQuerying,OptimizationHints,AutofillServerCommunication,ChromeWhatsNewUI", "--allow-browser-signin=false", "--gaia-url=http://127.0.0.1:9", "--google-base-url=http://127.0.0.1:9" /* it says hello to Google at every start; pages can still use Google */, "--force-dark-mode=0", "--disable-spell-checking", "--no-first-run", "--disable-chrome-login-prompt" /* the question for a password comes here */, "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-domain-reliability", "--disable-default-apps", "--no-pings", "--metrics-recording-only", "--password-store=basic") + if (proxy.isEmpty()) emptyList() else listOf("--proxy-server=$proxy", "--proxy-bypass-list=<-loopback>")
     if (!CefApp.startup(args.toTypedArray())) { say("lost"); return }
     CefApp.addAppHandler(object : CefAppHandlerAdapter(args.toTypedArray()) { override fun stateHasChanged(s: CefApp.CefAppState) { if (s == CefApp.CefAppState.TERMINATED) Runtime.getRuntime().halt(0) } })
     val app = CefApp.getInstance(CefSettings().apply {
-        windowless_rendering_enabled = true; browser_subprocess_path = File(kit, "jcef_helper").path; resources_dir_path = kit.path; locales_dir_path = File(kit, "locales").path
+        windowless_rendering_enabled = true; browser_subprocess_path = File(kit, if (WINDOWS) "jcef_helper.exe" else "jcef_helper").path; resources_dir_path = kit.path; locales_dir_path = File(kit, "locales").path
         root_cache_path = o.getString("keep"); cache_path = o.getString("keep"); persist_session_cookies = true; log_severity = CefSettings.LogSeverity.LOGSEVERITY_DISABLE
     })
     // Adverts. The list takes a moment to read, so that starts right away; a printer's own page has none.
@@ -217,7 +222,7 @@ fun browser() {
         "mouse" -> b.mouse(MouseEvent(panel, x.getInt("id"), System.currentTimeMillis(), x.getInt("mods"), x.getInt("x"), x.getInt("y"), x.getInt("n"), false, x.getInt("b")))
         "wheel" -> b.wheel(MouseWheelEvent(panel, MouseEvent.MOUSE_WHEEL, System.currentTimeMillis(), x.getInt("mods"), x.getInt("x"), x.getInt("y"), 0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, x.getInt("by"), x.getInt("n")))
         "edit" -> { asked = System.nanoTime(); b.focusedFrame?.let { f -> when (x.getString("what")) { "c" -> f.executeJavaScript(TAKE.replace("MARK", mark), "", 0); "v" -> f.executeJavaScript("document.execCommand('insertText', false, ${JSONObject.quote(x.getString("text"))})", "", 0); "x" -> f.executeJavaScript(TAKE.replace("MARK", mark) + ";document.execCommand('delete')", "", 0); "a" -> f.selectAll(); "z" -> f.undo(); "y" -> f.redo() } } }
-        "key" -> { val id = x.getInt("id"); val code = x.getInt("code"); val mods = x.getInt("mods"); key(id, code, mods, x.getInt("char"))?.let { b.key(KeyEvent(panel, id, System.currentTimeMillis(), mods, code, it)) } }
+        "key" -> { val id = x.getInt("id"); val code = x.getInt("code"); val mods = x.getInt("mods"); if (WINDOWS) b.key(KeyEvent(panel, id, System.currentTimeMillis(), mods, code, x.getInt("char").toChar().let { if (it == '\n') '\r' else it }).also { runCatching { SCAN.setLong(it, x.optLong("scan")) } }) else key(id, code, mods, x.getInt("char"))?.let { b.key(KeyEvent(panel, id, System.currentTimeMillis(), mods, code, it)) } }
         "focus" -> b.setFocus(x.getBoolean("on"))
         "go" -> { opener.set(null); b.mainFrame?.executeJavaScript("console.debug('$ALIVE')", "", 0) ?: say("alive"); b.loadURL(x.getString("url")) }; "back" -> b.goBack(); "again" -> b.reload(); "fetch" -> b.startDownload(x.getString("url"))
         "stop" -> { names.keys.forEach { stopping += it } }

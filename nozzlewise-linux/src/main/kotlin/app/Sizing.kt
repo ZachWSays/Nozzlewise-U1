@@ -46,9 +46,12 @@ object Sizing {
     /** Before the first window opens. */
     fun start(own: Int, save: (Int) -> Unit) {
         this.own = own.takeIf { it in CHOICES } ?: 0; this.save = save
+        if (WINDOWS) return look(java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration)
         runCatching { val t = Toolkit.getDefaultToolkit(); desktop = percent(said(t.getDesktopProperty(DPI)) ?: resource(resources())); t.addPropertyChangeListener(DPI) { e -> said(e.newValue)?.let { java.awt.EventQueue.invokeLater { desktop = percent(it) } } } }
             .onFailure { android.util.Log.w("PrintDeck", "The desktop's scaling isn't known", it) }
     }
+    /** Windows tells it for each screen, and Java passes it on. */
+    fun look(c: java.awt.GraphicsConfiguration?) { if (WINDOWS && c != null) desktop = percent(c.defaultTransform.scaleX * 96) }
     private fun said(v: Any?) = (v as? Int)?.takeIf { it > 0 }?.let { it / 1024.0 }
     private fun resources(): String? = runCatching {
         val k = Class.forName("sun.awt.X11.XToolkit"); val root = k.getDeclaredMethod("getDefaultRootWindow").apply { isAccessible = true }.invoke(null) as Long
@@ -62,7 +65,7 @@ object Sizing {
 /** Everything in a window at the size of [Sizing], whatever Java itself makes of the screen, and open to [Fingers]. */
 @Composable
 fun FrameWindowScope.Sized(content: @Composable () -> Unit) {
-    LaunchedEffect(window) { try { while (!window.isShowing) delay(50); Fingers.on(window); awaitCancellation() } finally { Fingers.off(window) } }
+    LaunchedEffect(window) { try { while (!window.isShowing) delay(50); if (WINDOWS) { Sizing.look(window.graphicsConfiguration); window.addPropertyChangeListener("graphicsConfiguration") { Sizing.look(window.graphicsConfiguration) } } else Fingers.on(window); awaitCancellation() } finally { Fingers.off(window) } }
     val d = LocalDensity.current; CompositionLocalProvider(LocalDensity provides Density(Sizing.percent / 100f, d.fontScale), content = content)
 }
 
@@ -74,5 +77,5 @@ fun SizePanel() = Panel {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (listOf(0) + Sizing.CHOICES).forEach { p -> FilterChip(Sizing.own == p, { Sizing.choose(p) }, { Text(if (p == 0) "Automatic" else "$p%") }) }
     }
-    Quiet(if (Sizing.own == 0) "Follows your desktop's scaling and text size, now ${Sizing.desktop}%." else "Your desktop asks for ${Sizing.desktop}%.")
+    Quiet(if (Sizing.own == 0) if (WINDOWS) "Follows the scale of your screen in Windows, now ${Sizing.desktop}%." else "Follows your desktop's scaling and text size, now ${Sizing.desktop}%." else "Your desktop asks for ${Sizing.desktop}%.")
 }

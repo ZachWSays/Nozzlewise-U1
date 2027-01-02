@@ -37,4 +37,16 @@ class InstallTest {
         val t = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\nwlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\neth0\t00000000\tFE00A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\neth0\t0000A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n"
         assertEquals(listOf("eth0" to "192.168.0.254", "wlan0" to "192.168.1.1"), Nets.routers(t).toList()); assertEquals(0, Nets.routers("").size)
     }
+    @Test fun `knows the router on Windows, in any language`() {
+        val t = "===\r\nSchnittstellenliste\r\nIPv4-Routentabelle\r\n     Netzwerkziel    Netzwerkmaske          Gateway    Schnittstelle Metrik\r\n          0.0.0.0          0.0.0.0      192.168.0.1    192.168.0.20     45\r\n          0.0.0.0          0.0.0.0      192.168.1.1     192.168.1.7     25\r\n  0.0.0.0  0.0.0.0  Auf Verbindung  10.0.0.2  5\r\n===\r\n"
+        assertEquals(listOf("192.168.1.7" to "192.168.1.1", "192.168.0.20" to "192.168.0.1"), Win.routers(t).toList()); assertEquals(0, Win.routers("").size)
+    }
+    @Test fun `reads what an installer for Windows holds`() {
+        fun wide(s: String) = s.flatMap { listOf(it.code.toByte(), 0) }.toByteArray()
+        val f = java.io.File.createTempFile("setup", ".exe"); val end = ByteArray(2)
+        f.writeBytes("MZ".toByteArray() + ByteArray(100) + wide("InternalName") + end + ByteArray(2) + wide("nozzlewise") + end + wide("ProductVersion") + end + wide("0.2.40") + end + ByteArray(40))
+        assertEquals("nozzlewise" to "0.2.40", Win.details(f)); assertEquals("nozzlewise" to "0.2.40", Pack.Setup.inside(f)); f.writeText("MZ nothing"); assertNull(Win.details(f)); f.writeText("no"); assertNull(Win.details(f)); f.delete()
+        // The real one, when there is one to look at.
+        java.io.File("../../nozzlewise-linux/dist").listFiles { x -> x.name.endsWith("-setup.exe") }?.forEach { x -> val (name, v) = Win.details(x)!!; assertEquals(x.name, "$name-$v-setup.exe") }
+    }
 }

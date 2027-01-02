@@ -24,8 +24,8 @@ import java.util.concurrent.LinkedBlockingQueue
 /** Chromium, fetched once from Maven Central: with it inside, every download of Nozzlewise would be twice the size. */
 object BrowserKit {
     private const val VERSION = "jcef-17e805a+cef-152.0.6+g708dc14+chromium-152.0.7977.83"
-    private const val SHA = "83f427992cd783fb6f3d499fdf275675187818aa7ca9c4a2a4d43af534a8bdfc"
-    private val from = System.getProperty("nozzlewise.kit") ?: "https://repo1.maven.org/maven2/me/friwi/jcef-natives-linux-amd64/$VERSION/jcef-natives-linux-amd64-$VERSION.jar"
+    private val SHA = if (WINDOWS) "0dc2ce28766d267f551398e24af7a9bec244b888e651bd97a14ac2d128550875" else "83f427992cd783fb6f3d499fdf275675187818aa7ca9c4a2a4d43af534a8bdfc"; private val KIND = if (WINDOWS) "jcef-natives-windows-amd64" else "jcef-natives-linux-amd64"
+    private val from = System.getProperty("nozzlewise.kit") ?: "https://repo1.maven.org/maven2/me/friwi/$KIND/$VERSION/$KIND-$VERSION.jar"
     private val home get() = File(Folders.data, "browser")
     val folder get() = File(home, "chromium-" + VERSION.substringAfterLast('-'))
     val here get() = File(folder, "ready").exists()
@@ -41,8 +41,8 @@ object BrowserKit {
             if (sum.digest().joinToString("") { "%02x".format(it) } != SHA) return "The browser that arrived isn't the one Nozzlewise expects, so it was thrown away. Try again."
             val out = File(part, "out").apply { mkdirs() }; val tar = File(part, "kit.tar.gz")
             java.util.zip.ZipFile(jar).use { z -> val e = z.entries().asSequence().first { it.name.endsWith(".tar.gz") }; z.getInputStream(e).use { i -> tar.outputStream().use { i.copyTo(it) } } }; jar.delete(); tell(95)
-            if (started("tar", "xzf", tar.path, "-C", out.path).start().waitFor() != 0) return "The browser couldn't be unpacked. The disk may be full."
-            File(out, "ready").writeText(VERSION); home.listFiles { f -> f.name.startsWith("chromium-") }?.forEach { it.deleteRecursively() }; if (!out.renameTo(folder)) return "The browser couldn't be put in its place."
+            if (started(if (WINDOWS) Win.own("tar.exe") else "tar", "xzf", tar.path, "-C", out.path).start().waitFor() != 0) return "The browser couldn't be unpacked. The disk may be full."
+            File(out, "ready").writeText(VERSION); home.listFiles { f -> f.name.startsWith("chromium-") }?.forEach { it.deleteRecursively() }; if (!moved(out, folder)) return "The browser couldn't be put in its place."
             return null
         } catch (e: IOException) { return "The download stopped: ${e.message ?: "the connection was lost"}. Try again." } finally { part.deleteRecursively() }
     }
@@ -75,7 +75,9 @@ class Browser(first: String, wide: Int, high: Int, scale: Double, proxy: String?
     @Volatile private var closed = false
 
     init {
-        val own = System.getProperty("jpackage.app-path"); val me = if (own != null) listOf(own) else listOf(File(System.getProperty("java.home"), "bin/java").path, "--add-exports=java.desktop/sun.awt=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"), "app.printdeck.MainKt")
+        // Windows doesn't let go of a file that is in use. So what earlier browsers left is cleared away now; those still open stay.
+        if (WINDOWS) Folders.cache.listFiles { f -> f.name.startsWith("frames") && f != frames }?.forEach { it.delete() }
+        val own = System.getProperty("jpackage.app-path"); val me = if (own != null) listOf(own) else listOf(File(System.getProperty("java.home"), if (WINDOWS) "bin\\java.exe" else "bin/java").path, "--add-exports=java.desktop/sun.awt=ALL-UNNAMED", "--add-opens=java.desktop/java.awt.event=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"), "app.printdeck.MainKt")
         process = started(me + "--browser").apply { environment().let { it["_JAVA_OPTIONS"] = listOfNotNull(it["_JAVA_OPTIONS"], "-Xmx160m -XX:+UseSerialGC -XX:TieredStopAtLevel=1").joinToString(" ") } } // it only passes things on
             .redirectError(File(Folders.cache.also { it.mkdirs() }, "browser.log")).start()
         // Two browsers can't share one place for their cookies: the second would never show anything. So this one waits until the one before it has ended, which takes some 3 seconds.
@@ -84,14 +86,14 @@ class Browser(first: String, wide: Int, high: Int, scale: Double, proxy: String?
             .put("url", first).put("w", wide).put("h", high).put("scale", scale).put("proxy", proxy.orEmpty()).put("key", key.orEmpty()).put("ads", if (proxy == null) File(Folders.data, "browser/ads").path else "").put("block", block).toString()
         Thread({ runCatching { before?.waitFor(8, java.util.concurrent.TimeUnit.SECONDS); process.outputStream.bufferedWriter().use { w -> while (!closed) { val l = orders.take(); if (l.isEmpty()) break; w.write(l); w.newLine(); if (orders.isEmpty()) w.flush() } } } }, "browser orders").apply { isDaemon = true; start() }
         Thread({
-            val shared = RandomAccessFile(frames, "rw").use { f -> f.setLength(Frames.EACH); f.channel.map(FileChannel.MapMode.READ_ONLY, 0, Frames.EACH) }; val row = ByteArray(Frames.TILE * Frames.TILE * 4)
+            val shared = RandomAccessFile(frames, "rw").use { f -> if (f.length() != Frames.EACH) f.setLength(Frames.EACH); f.channel.map(FileChannel.MapMode.READ_ONLY, 0, Frames.EACH) }; val row = ByteArray(Frames.TILE * Frames.TILE * 4)
             runCatching { process.inputStream.bufferedReader().forEachLine { l -> if (l.startsWith(Frames.MARK)) runCatching { JSONObject(l.substring(Frames.MARK.length)) }.getOrNull()?.let { o ->
                 if (o.getString("is") == "picture") {
                     val w = o.getInt("w"); val h = o.getInt("h"); val ts = o.getJSONArray("tiles"); val across = (w + Frames.TILE - 1) / Frames.TILE
                     val fresh = List(ts.length()) { val t = ts.getInt(it); val x = t % across * Frames.TILE; val y = t / across * Frames.TILE; val tw = minOf(Frames.TILE, w - x); val th = minOf(Frames.TILE, h - y)
                         for (r in 0 until th) shared.get(((y + r) * w + x) * 4, row, r * tw * 4, tw * 4)
                         t to Image.makeRaster(ImageInfo(tw, th, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), row, tw * 4) }
-                    java.awt.EventQueue.invokeLater { if (closed) fresh.forEach { it.second.close() } else { picture.take(w, h, fresh); order("shown") } }
+                    java.awt.EventQueue.invokeLater { if (closed) fresh.forEach { it.second.close() } else { picture.take(w, h, fresh); if (BuildConfig.TEST_SERVER) count(w, h); order("shown") } }
                 } else java.awt.EventQueue.invokeLater { hear(o) }
             } } }
             frames.delete(); if (!closed) { Log.w("PrintDeck", "The browser ended"); java.awt.EventQueue.invokeLater { over = true; failed = true; loading = false; news("over", JSONObject()) } }
@@ -117,6 +119,9 @@ class Browser(first: String, wide: Int, high: Int, scale: Double, proxy: String?
     fun back() { failed = false; order("back") }
     fun again() { failed = false; order("again") }
     /** It ends by itself once it hears nothing more, and is helped along if it doesn't. */
+    private var since = System.nanoTime(); private var shown = 0
+    /** How many pictures a second arrive, for the log of a test. */
+    private fun count(w: Int, h: Int) { shown++; val t = System.nanoTime(); if (t - since > 1_000_000_000) { Log.i("PrintDeck", "Browser: ${shown * 1_000_000_000L / (t - since)} pictures a second, $w x $h"); since = t; shown = 0 } }
     fun close() { if (closed) return; orders += ""; closed = true; picture.clear(); val p = process; Thread({ if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) { p.descendants().forEach { it.destroyForcibly() }; p.destroyForcibly() }; frames.delete() }, "browser end").apply { isDaemon = true; start() } }
     fun kill() { closed = true; process.descendants().forEach { it.destroyForcibly() }; process.destroyForcibly(); frames.delete() }
 }

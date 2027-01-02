@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"tailscale.com/envknob"
-	_ "tailscale.com/feature/androidbin" // interface list, DNS and CA roots inside Android's sandbox
 	"tailscale.com/ipn"
 	"tailscale.com/tsnet"
 )

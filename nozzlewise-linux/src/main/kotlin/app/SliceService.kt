@@ -16,9 +16,9 @@ object Orca {
     } catch (e: java.io.IOException) { -1 to "" }
     val flatpak by lazy { ask("flatpak", "--version").first == 0 }
     /** Whether it can be used, as its version, or null. */
-    fun version(): String? = if (own != null) "test" else if (!flatpak) null else ask("flatpak", "info", ID).takeIf { it.first == 0 }?.second?.lines()?.firstNotNullOfOrNull { l -> l.substringAfter("Version:", "").trim().ifEmpty { null } } ?: null
+    fun version(): String? = if (own != null) "test" else if (WINDOWS) OrcaKit.version() else if (!flatpak) null else ask("flatpak", "info", ID).takeIf { it.first == 0 }?.second?.lines()?.firstNotNullOfOrNull { l -> l.substringAfter("Version:", "").trim().ifEmpty { null } } ?: null
     /** [room] is a folder it may read and write. It gets no network and no window. */
-    fun command(room: File): List<String> = own?.split(' ') ?: listOf("flatpak", "run", "--unshare=network", "--nosocket=x11", "--nosocket=wayland", "--nosocket=fallback-x11", "--filesystem=${room.path}", "--command=orca-slicer", ID)
+    fun command(room: File): List<String> = own?.split(' ') ?: if (WINDOWS) OrcaKit.command(room) else listOf("flatpak", "run", "--unshare=network", "--nosocket=x11", "--nosocket=wayland", "--nosocket=fallback-x11", "--filesystem=${room.path}", "--command=orca-slicer", ID)
 
     /** Gets it from Flathub, for this person only. [tell] hears how far it is, from 0 to 100. Answers what went wrong, or null. */
     fun fetch(keep: (Process) -> Unit, tell: (Int) -> Unit): String? {
@@ -43,12 +43,13 @@ class SliceService(private val dir: File) {
         try {
             val began = System.nanoTime(); val p = SliceProfile(File(dir, "profile.json").readText()); p.trouble?.let { return fail(it) }
             val place = JSONObject(File(dir, "place.json").readText()); val tools = place.getJSONArray("nozzles").doubles().map { it.toInt() }.toSet()
-            val pipe = File(dir, "progress"); val piped = runCatching { started("mkfifo", pipe.path).start().waitFor() == 0 }.getOrDefault(false)
+            val pipe = File(dir, "progress"); val piped = !WINDOWS && runCatching { started("mkfifo", pipe.path).start().waitFor() == 0 }.getOrDefault(false)
             val c = Orca.command(dir) + listOf("--slice", "1", "--arrange", "0", "--orient", "0", "--allow-newer-file", "--debug", "1", "--outputdir", dir.path) + (if (piped) listOf("--pipe", pipe.path) else emptyList()) + File(dir, "model.3mf").path
-            val b = started(c).directory(dir).redirectErrorStream(true).redirectOutput(File(dir, "log.txt")).redirectInput(File("/dev/null")); b.environment().keys.removeAll(setOf("DISPLAY", "WAYLAND_DISPLAY"))
+            val b = started(c).directory(dir).redirectErrorStream(true).redirectOutput(File(dir, "log.txt")).redirectInput(File(if (WINDOWS) "NUL" else "/dev/null")); b.environment().keys.removeAll(setOf("DISPLAY", "WAYLAND_DISPLAY"))
             if (stopped) return
             val run = try { b.start() } catch (e: java.io.IOException) { return fail("OrcaSlicer isn't on this computer. Get it on the Slice page.") }
             process = run; if (stopped) return stop()
+            if (!piped) tell(Said.At(10, "Slicing")) // on Windows it doesn't say how far it is
             // Opened for both ways, so that neither end waits for the other for ever.
             if (piped) Thread({ runCatching { java.io.RandomAccessFile(pipe, "rw").use { f ->
                 val from = java.io.FileInputStream(f.fd).bufferedReader()

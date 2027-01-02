@@ -37,6 +37,7 @@ class Notifier(private val ctx: Context) {
     fun settleHands(id: String) = cancel(id to HAND)
 
     private fun post(at: Pair<String, Int>, title: String, text: String, urgent: Boolean, photo: Bitmap? = null, does: Map<String, Pair<String, () -> Unit>> = emptyMap(), open: () -> Unit) = work.execute {
+        if (WINDOWS) return@execute toast(at, title, text, urgent, photo, does, open)
         val picture = photo?.let { b -> runCatching { File(ctx.cacheDir, "alert-${at.first.hashCode()}-${at.second}.png").also { f -> f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 90, it) } } }.getOrNull() }
         val c = mutableListOf("notify-send", "--app-name=${BuildConfig.NAME}", "--icon=${BuildConfig.APP}", "--urgency=" + if (urgent) "critical" else "normal", "--hint=string:desktop-entry:${BuildConfig.APP}")
         if (picture != null) c += "--hint=string:image-path:${picture.toURI()}"
@@ -49,7 +50,18 @@ class Notifier(private val ctx: Context) {
                 Thread({ val said = runCatching { r.readLine()?.trim() }.getOrNull(); if (said != null) java.awt.EventQueue.invokeLater { if (said == "default") open() else does[said]?.second?.invoke() } }, "notification").apply { isDaemon = true; start() } }
         } catch (e: java.io.IOException) { Log.w("PrintDeck", "No notifications: notify-send is missing", e) }
     }
+    /** On Windows the program of the tray icon shows it. A click comes back as a word that only this copy knows: see [Desk.offers]. */
+    private fun toast(at: Pair<String, Int>, title: String, text: String, urgent: Boolean, photo: Bitmap?, does: Map<String, Pair<String, () -> Unit>>, open: () -> Unit) {
+        val name = "${Integer.toHexString(at.first.hashCode())}-${at.second}"; old.remove(name)?.forEach(Desk.offers::remove)
+        val words = ArrayList<String>(); fun offer(f: () -> Unit) = java.util.UUID.randomUUID().toString().also { words += it; Desk.offers[it] = f }
+        // Windows shows a picture it has seen under the same name again, so each gets its own.
+        ctx.cacheDir.listFiles { f -> f.name.startsWith("alert-$name-") }?.forEach { it.delete() }
+        val picture = photo?.let { b -> runCatching { File(ctx.cacheDir, "alert-$name-${System.currentTimeMillis()}.png").also { f -> f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 90, it) } } }.getOrNull() }
+        val o = org.json.JSONObject().put("tag", name).put("title", title).put("text", text).put("urgent", urgent).put("open", offer(open)).put("buttons", org.json.JSONArray(does.values.map { (t, f) -> org.json.JSONObject().put("text", t).put("word", offer(f)) }))
+        if (picture != null) o.put("picture", picture.path); old[name] = words; Tray.notice(org.json.JSONObject().put("toast", o))
+    }
     private fun cancel(at: Pair<String, Int>) = work.execute {
+        if (WINDOWS) { val name = "${Integer.toHexString(at.first.hashCode())}-${at.second}"; old.remove(name)?.let { it.forEach(Desk.offers::remove); Tray.notice(org.json.JSONObject().put("gone", name)) }; return@execute }
         val id = shown.remove(at) ?: return@execute
         runCatching { started("gdbus", "call", "--session", "--dest=org.freedesktop.Notifications", "--object-path=/org/freedesktop/Notifications", "--method=org.freedesktop.Notifications.CloseNotification", "$id")
             .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor(5, TimeUnit.SECONDS) }
@@ -61,6 +73,7 @@ class Notifier(private val ctx: Context) {
         private val waiting = java.util.concurrent.CopyOnWriteArrayList<Process>()
         /** Nothing is left to hear a click once the app ends. Some desktops keep a notification for days, and notify-send with it. */
         fun finish() = waiting.forEach { it.destroy() }
+        private val old = HashMap<String, List<String>>() // the same
         private val shown = HashMap<Pair<String, Int>, Int>() // only touched by [work]
         /** Versions before 0.8, as on Mint 21, can only show, not take back or be clicked. */
         private val able by lazy { runCatching { started("notify-send", "--help").start().inputStream.bufferedReader().readText().contains("--action") }.getOrDefault(false) }

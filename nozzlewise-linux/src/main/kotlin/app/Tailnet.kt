@@ -17,8 +17,7 @@ fun interface Listener { fun onChange() }
 object Tailnet {
     private fun program(): File {
         System.getProperty("nozzlewise.net")?.let { return File(it) }
-        val r = System.getProperty("compose.application.resources.dir")
-        return File(r ?: throw IOException("The connection program is missing"), "nozzlewise-net")
+        return app.printdeck.Win.beside("nozzlewise-net") ?: throw IOException("The connection program is missing")
     }
     fun start(dir: String, name: String, control: String, l: Listener): Node = Node(started(program().path).redirectError(ProcessBuilder.Redirect.INHERIT).start(), l).apply {
         try { begin(dir, name, control) } catch (e: Exception) { close(); throw e }

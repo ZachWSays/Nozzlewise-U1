@@ -13,8 +13,9 @@ import java.nio.file.attribute.PosixFilePermissions
 /** Where the app keeps its things, readable by its owner only. */
 object Folders {
     private fun of(name: String, otherwise: String) = File(System.getenv(name)?.takeIf { it.startsWith("/") } ?: (System.getProperty("user.home") + otherwise), app.printdeck.BuildConfig.APP).also(::own)
-    val data by lazy { System.getProperty("nozzlewise.home")?.let { File(it, "data").also(::own) } ?: of("XDG_DATA_HOME", "/.local/share") }
-    val cache by lazy { System.getProperty("nozzlewise.home")?.let { File(it, "cache").also(::own) } ?: of("XDG_CACHE_HOME", "/.cache") }
+    val data by lazy { System.getProperty("nozzlewise.home")?.let { File(it, "data").also(::own) } ?: if (app.printdeck.WINDOWS) windows("data") else of("XDG_DATA_HOME", "/.local/share") }
+    private fun windows(part: String) = File(System.getenv("LOCALAPPDATA") ?: (System.getProperty("user.home") + "\\AppData\\Local"), app.printdeck.BuildConfig.APP + "\\" + part).also(::own)
+    val cache by lazy { System.getProperty("nozzlewise.home")?.let { File(it, "cache").also(::own) } ?: if (app.printdeck.WINDOWS) windows("cache") else of("XDG_CACHE_HOME", "/.cache") }
     fun own(f: File) { f.mkdirs(); runCatching { Files.setPosixFilePermissions(f.toPath(), PosixFilePermissions.fromString("rwx------")) } }
     /** Writes a file whole or not at all. */
     fun write(to: File, text: String) {
