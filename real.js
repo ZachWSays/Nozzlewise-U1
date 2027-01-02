@@ -33,6 +33,8 @@ const JUMP = {
     'Look at the infill': ['open:knob', 'Tap Slice, then pull the layer slider to the left.'],
     'Move the prime tower': ['open:egg', 'Tap Move, then drag the purple square on the plate.'],
     'Lay it on another side': ['open:hook', 'Tap Lay on a face, then tap a side of the hook.'],
+    'Change just one part': ['open:knob', 'Scroll down and tap Modifiers, then drag the shape over the part.'],
+    'Print a temperature tower': ['go:slice', 'Under Calibration prints tap Show them, then Temperature tower.'],
     'Vase mode': ['open:vase', 'Scroll down to Advanced settings, then Surface.'],
   },
   'On the printer': {
